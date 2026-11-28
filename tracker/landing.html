@@ -172,8 +172,8 @@
   .err { color: var(--bad); }
   .embed header h1, .embed #cfgbtn, .embed #themebtn, .embed #f-window { display: none; }
   /* Each view hides the other's parts; header and controls are shared. */
-  .view-pages #adwrap, .view-pages #adpagewrap, .view-pages #adfunnel, .view-pages #adheroes, .view-pages #adhourcard { display: none; }
-  .view-ads .wrap > *:not(header):not(.controls):not(#adwrap):not(#adpagewrap):not(#adfunnel):not(#adheroes):not(#adhourcard) { display: none !important; }
+  .view-pages #crwrap, .view-pages #crpagewrap, .view-pages #crfunnel, .view-pages #crheroes, .view-pages #crhourcard { display: none; }
+  .view-ads .wrap > *:not(header):not(.controls):not(#crwrap):not(#crpagewrap):not(#crfunnel):not(#crheroes):not(#crhourcard) { display: none !important; }
   .funnels { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
   .fn-title { font-size: 12px; font-weight: 600; margin-bottom: 8px; }
   .fn-row { display: grid; grid-template-columns: 190px 1fr 250px; gap: 10px;
@@ -185,10 +185,10 @@
   .fn-drop { margin: 1px 0 6px; padding-left: 200px; font-size: 11px; color: var(--text-2); }
   .fn-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
   @media (max-width: 560px) { .fn-drop { padding-left: 0; } .fn-row { grid-template-columns: 1fr; gap: 2px; } }
-  #adpagebody tr { cursor: pointer; }
-  #adpagebody tr.sel td { background: var(--muted); }
+  #crpagebody tr { cursor: pointer; }
+  #crpagebody tr.sel td { background: var(--muted); }
   .view-ads .controls > *:not(#f-window):not(#reload):not(#cfg) { display: none; }
-  .view-ads #adwrap .tablewrap { max-height: none !important; }
+  .view-ads #crwrap .tablewrap { max-height: none !important; }
   .chip { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 10.5px;
           border: 1px solid var(--border); color: var(--text-2); }
   .chip.bad { color: var(--cost); border-color: var(--cost); }
@@ -305,9 +305,9 @@
     </div>
   </div>
 
-  <div class="heroes" id="adheroes"></div>
+  <div class="heroes" id="crheroes"></div>
 
-  <div class="card" id="adfunnel" style="margin-bottom:12px">
+  <div class="card" id="crfunnel" style="margin-bottom:12px">
     <div class="c-head">
       <span><span class="c-title">Funnel</span>
         <span class="sub" style="margin-left:8px">how much of the store's sales this view
@@ -318,59 +318,59 @@
     <div class="funnels" id="funnels"></div>
   </div>
 
-  <div class="card" id="adhourcard" style="margin-bottom:12px" hidden>
+  <div class="card" id="crhourcard" style="margin-bottom:12px" hidden>
     <div class="c-head" style="flex-wrap:wrap">
       <span><span class="c-title">Hour by hour</span>
         <span class="sub" style="margin-left:8px">IST &middot; ads only &middot; each measure
           on its own scale &middot; hover a column for the hour</span></span>
     </div>
-    <div class="insights" id="adhour-insights"></div>
-    <div id="adhourpanels"></div>
+    <div class="insights" id="crhour-insights"></div>
+    <div id="crhourpanels"></div>
   </div>
 
-  <div class="card" id="adpagewrap" style="padding:0;margin-bottom:12px">
+  <div class="card" id="crpagewrap" style="padding:0;margin-bottom:12px">
     <div class="c-head" style="padding:12px 14px 0;flex-wrap:wrap">
       <span><span class="c-title">By landing page</span>
         <span class="sub" style="margin-left:8px">every ad counted on the page the ad map
           gives it &middot; an order belongs to the page its ad sent the buyer to
           &middot; click a page to see its ads</span></span>
-      <span class="c-note" id="adpagenote"></span>
+      <span class="c-note" id="crpagenote"></span>
     </div>
     <div class="tablewrap" style="max-height:520px;overflow-y:auto">
-      <table id="adpagetable">
-        <thead id="adpagehead"></thead>
-        <tbody id="adpagebody"></tbody>
+      <table id="crpagetable">
+        <thead id="crpagehead"></thead>
+        <tbody id="crpagebody"></tbody>
       </table>
     </div>
   </div>
 
-  <div class="card" id="adwrap" style="padding:0;margin-bottom:12px">
+  <div class="card" id="crwrap" style="padding:0;margin-bottom:12px">
     <div class="c-head" style="padding:12px 14px 0;flex-wrap:wrap">
       <span><span class="c-title">Landing Pages by Ads</span>
         <span class="sub" style="margin-left:8px">spend by ad id &middot; Shopify sessions
           and orders by utm_content &middot; landing page from the ad map</span></span>
       <span style="display:flex;gap:8px;align-items:center">
-        <span class="c-note" id="adnote"></span>
-        <select id="adcheck" style="font:inherit;font-size:12px;padding:5px 8px;border-radius:8px;
+        <span class="c-note" id="crnote"></span>
+        <select id="crcheck" style="font:inherit;font-size:12px;padding:5px 8px;border-radius:8px;
                 border:1px solid var(--border);background:transparent;color:var(--text)">
           <option value="">All ads</option>
           <option value="mismatch">Page mismatch</option>
           <option value="unmapped">Not in ad map</option>
           <option value="match">Page matches</option>
         </select>
-        <input id="adfilter" placeholder="Filter: ad id, name or page"
+        <input id="crfilter" placeholder="Filter: ad id, name or page"
                style="font:inherit;font-size:12px;padding:5px 8px;border-radius:8px;
                       border:1px solid var(--border);background:transparent;color:var(--text);width:210px">
-        <button id="adexport">Export CSV</button>
+        <button id="crexport">Export CSV</button>
       </span>
     </div>
     <div class="tablewrap" style="max-height:560px;overflow-y:auto">
-      <table id="adtable">
-        <thead id="adhead"></thead>
-        <tbody id="adbody"></tbody>
+      <table id="crtable">
+        <thead id="crhead"></thead>
+        <tbody id="crbody"></tbody>
       </table>
     </div>
-    <div class="msg" id="admsg">Loading…</div>
+    <div class="msg" id="crmsg">Loading…</div>
   </div>
 
   <div class="card" style="padding:0">
@@ -397,7 +397,10 @@ const qs = new URLSearchParams(location.search);
 // backend field and the theme toggle.
 if (qs.get("embed")) document.documentElement.classList.add("embed");
 // One file, two views: the page view, and "Landing Pages by Ads".
-const VIEW_ADS = qs.get("view") === "ads";
+// "creatives", not "ads": ad blockers refuse a frame or request whose
+// URL says "ads", which left this whole view blank. "ads" still works
+// for links made before the rename.
+const VIEW_ADS = ["creatives", "ads"].includes(qs.get("view"));
 document.documentElement.classList.add(VIEW_ADS ? "view-ads" : "view-pages");
 function apiBase() {
   const fromUrl = qs.get("api");
@@ -820,7 +823,7 @@ function renderAdPages() {
   if (!ADS) return;
   const arr = k => pgSortKey === k ? ' <span class="arrow">' + (pgSortDir < 0 ? "▼" : "▲") + "</span>" : "";
   const start = i => i > 0 && PAGE_COLS[i].g !== PAGE_COLS[i - 1].g;
-  $("adpagehead").innerHTML =
+  $("crpagehead").innerHTML =
     '<tr class="bandrow"><th class="band"></th>' + AD_GROUPS.map(g =>
       '<th class="band band-' + g.g + '" colspan="' + PAGE_COLS.filter(c => c.g === g.g).length +
       '">' + esc(g.label) + "</th>").join("") + "</tr>" +
@@ -838,28 +841,30 @@ function renderAdPages() {
   const line = (r, label, cls, key) => '<tr class="' + cls + '"' + key + "><td>" + esc(label) + "</td>" +
     PAGE_COLS.map((c, i) => '<td class="tint-' + c.g + (start(i) ? " bandstart" : "") + '">' +
       esc(c.f(r[c.k], r)) + "</td>").join("") + "</tr>";
-  $("adpagebody").innerHTML =
+  $("crpagebody").innerHTML =
     line(Object.assign({ ad_count: ADS.ad_count }, ADS.totals), "All pages", "total", ' data-all="1"') +
     rows.map(r => line(r, r.landing_page_path || "Not in ad map",
       (adPage !== undefined && adPage === r.landing_page_path) ? "sel" : "",
       ' data-page="' + esc(r.landing_page_path == null ? "\u0000" : r.landing_page_path) + '"')).join("");
   const mapped = rows.filter(r => r.landing_page_path);
-  $("adpagenote").textContent = num(mapped.length) + " landing pages";
+  $("crpagenote").textContent = num(mapped.length) + " landing pages";
 }
 
 async function loadAds(from, to) {
-  $("admsg").hidden = false; $("admsg").className = "msg"; $("admsg").textContent = "Loading…";
+  $("crmsg").hidden = false; $("crmsg").className = "msg"; $("crmsg").textContent = "Loading…";
   try {
-    const res = await fetch(apiBase() + "/admin/analytics/landing-ads?day=" +
-      encodeURIComponent(to) + "&from_day=" + encodeURIComponent(from) + "&limit=2000");
+    const q = "?day=" + encodeURIComponent(to) + "&from_day=" + encodeURIComponent(from) + "&limit=2000";
+    let res = await fetch(apiBase() + "/admin/analytics/landing-creatives" + q);
+    // A backend from before the neutral path existed only has the old one.
+    if (res.status === 404) res = await fetch(apiBase() + "/admin/analytics/landing-ads" + q);
     if (res.status === 404) throw new Error("this backend does not serve per-ad data yet");
     if (!res.ok) throw new Error("HTTP " + res.status);
     ADS = await res.json();
   } catch (e) {
     ADS = null;
-    $("adhead").innerHTML = $("adbody").innerHTML = "";
-    $("admsg").className = "msg err";
-    $("admsg").textContent = "Landing Pages by Ads: " + e.message + ".";
+    $("crhead").innerHTML = $("crbody").innerHTML = "";
+    $("crmsg").className = "msg err";
+    $("crmsg").textContent = "Landing Pages by Ads: " + e.message + ".";
     return false;
   }
   adPage = undefined;
@@ -872,10 +877,10 @@ async function loadAds(from, to) {
 }
 
 function adRows() {
-  const q = $("adfilter").value.trim().toLowerCase();
+  const q = $("crfilter").value.trim().toLowerCase();
   let rows = ADS.ads;
   if (adPage !== undefined) rows = rows.filter(r => (r.landing_page_path ?? null) === adPage);
-  const want = $("adcheck").value;
+  const want = $("crcheck").value;
   if (want) rows = rows.filter(r => r.page_status === want);
   if (q) rows = rows.filter(r => (r.ad_id + " " + (r.ad_name || "") + " " +
                                   (r.landing_page_path || "")).toLowerCase().includes(q));
@@ -893,7 +898,7 @@ function renderAds() {
   if (!ADS) return;
   const arr = k => adSortKey === k ? ' <span class="arrow">' + (adSortDir < 0 ? "▼" : "▲") + "</span>" : "";
   const start = i => i > 0 && AD_COLS[i].g !== AD_COLS[i - 1].g;
-  $("adhead").innerHTML =
+  $("crhead").innerHTML =
     '<tr class="bandrow"><th class="band"></th>' + AD_GROUPS.map(g =>
       '<th class="band band-' + g.g + '" colspan="' + AD_COLS.filter(c => c.g === g.g).length +
       '">' + esc(g.label) + "</th>").join("") + "</tr>" +
@@ -906,7 +911,7 @@ function renderAds() {
     (c.html ? c.f(r[c.k], r) : esc(c.f(r[c.k], r))) + "</td>";
   const rows = adRows();
   const t = ADS.totals;
-  $("adbody").innerHTML =
+  $("crbody").innerHTML =
     '<tr class="total"><td>All ads (' + num(ADS.ad_count) + ")</td>" +
       AD_COLS.map((c, i) => (c.text || c.html) ? '<td class="tint-' + c.g + (start(i) ? " bandstart" : "") + '"></td>'
                                    : cell(c, i, t)).join("") + "</tr>" +
@@ -916,10 +921,10 @@ function renderAds() {
       'text-overflow:ellipsis;white-space:nowrap">' + esc(r.ad_name || "") + "</div></td>" +
       AD_COLS.map((c, i) => cell(c, i, r)).join("") + "</tr>").join("");
   const mapped = ADS.ads.filter(r => r.landing_page_path).length;
-  $("adnote").textContent = num(rows.length) + " of " + num(ADS.ad_count) + " ads · " +
+  $("crnote").textContent = num(rows.length) + " of " + num(ADS.ad_count) + " ads · " +
     num(ADS.ads.length - mapped) + " shown without a mapped page";
-  $("admsg").hidden = rows.length > 0;
-  if (!rows.length) { $("admsg").className = "msg"; $("admsg").textContent = "No ads in this window."; }
+  $("crmsg").hidden = rows.length > 0;
+  if (!rows.length) { $("crmsg").className = "msg"; $("crmsg").textContent = "No ads in this window."; }
 }
 let sortKey = "revenue";
 let sortDir = -1;
@@ -1235,7 +1240,7 @@ const tileHtml = ([l, v, s]) =>
 function renderAdHeroes() {
   if (!ADS) return;
   const t = ADS.totals;
-  $("adheroes").innerHTML = [
+  $("crheroes").innerHTML = [
     ["Ad spend", inr0(t.spend), num(ADS.ad_count) + " ads"],
     ["Ad sessions", num(t.sessions), num(t.visitors) + " visitors"],
     ["Bounce rate", pc1(t.bounce_rate), num(t.bounces) + " of " + num(t.sessions) + " sessions"],
@@ -1291,8 +1296,8 @@ function renderAdCharts() {
   const hours = ADS.hours || [];
   const live = liveHourFor(ADS.to_day);
   const sum = k => hours.reduce((a, r) => a + (r[k] || 0), 0);
-  hourInsights("adhour-insights", hours, "revenue", r => r.spend || 0, live);
-  hourPanels("adhourpanels", hours, [
+  hourInsights("crhour-insights", hours, "revenue", r => r.spend || 0, live);
+  hourPanels("crhourpanels", hours, [
     { label: "Sales from ads", colour: "--rev", fmt: inrK, get: r => r.revenue || 0,
       tip: r => inr0(r.revenue) + " · " + num(r.orders) + " orders" },
     { label: "Ad spend", colour: "--cost", fmt: inrK, get: r => r.spend || 0, tip: r => inr0(r.spend) },
@@ -1409,7 +1414,7 @@ $("csv").addEventListener("click", () => {
 // The tables are what a reader comes for, so they follow the funnel; the
 // hourly analysis waits behind its button and stays as it was last left.
 function setHours(open) {
-  $(VIEW_ADS ? "adhourcard" : "hourcard").hidden = !open;
+  $(VIEW_ADS ? "crhourcard" : "hourcard").hidden = !open;
   for (const b of document.querySelectorAll(".hourbtn")) {
     b.setAttribute("aria-pressed", String(open));
     b.textContent = open ? "Hide hour-by-hour" : "Hour-by-hour analysis";
@@ -1420,20 +1425,20 @@ for (const b of document.querySelectorAll(".hourbtn")) {
   b.addEventListener("click", () => {
     const open = b.getAttribute("aria-pressed") !== "true";
     setHours(open);
-    if (open) $(VIEW_ADS ? "adhourcard" : "hourcard").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    if (open) $(VIEW_ADS ? "crhourcard" : "hourcard").scrollIntoView({ behavior: "smooth", block: "nearest" });
   });
 }
 try { if (localStorage.getItem("tracker_landing_hours") === "1") setHours(true); } catch {}
 
 // --- by ad: sort, filter, export ---------------------------------------
-$("adhead").addEventListener("click", e => {
+$("crhead").addEventListener("click", e => {
   const k = (e.target.closest("th") || {}).dataset?.ak;
   if (!k) return;
   if (k === adSortKey) adSortDir = -adSortDir;
   else { adSortKey = k; adSortDir = (k === "ad_id" || k === "landing_page_path") ? 1 : -1; }
   renderAds();
 });
-$("adpagehead").addEventListener("click", e => {
+$("crpagehead").addEventListener("click", e => {
   const k = (e.target.closest("th") || {}).dataset?.pk;
   if (!k) return;
   if (k === pgSortKey) pgSortDir = -pgSortDir;
@@ -1442,7 +1447,7 @@ $("adpagehead").addEventListener("click", e => {
 });
 // Click a page to list only its ads below; click it again, or "All
 // pages", to clear.
-$("adpagebody").addEventListener("click", e => {
+$("crpagebody").addEventListener("click", e => {
   const tr = e.target.closest("tr");
   if (!tr) return;
   if (tr.dataset.all) adPage = undefined;
@@ -1452,11 +1457,11 @@ $("adpagebody").addEventListener("click", e => {
   }
   renderAdPages();
   renderAds();
-  if (adPage !== undefined) $("adwrap").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (adPage !== undefined) $("crwrap").scrollIntoView({ behavior: "smooth", block: "start" });
 });
-$("adfilter").addEventListener("input", renderAds);
-$("adcheck").addEventListener("change", renderAds);
-$("adexport").addEventListener("click", () => {
+$("crfilter").addEventListener("input", renderAds);
+$("crcheck").addEventListener("change", renderAds);
+$("crexport").addEventListener("click", () => {
   if (!ADS) return;
   const q = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
   const keys = ["ad_id", "ad_name", "campaign_name", "landing_page_url", "landing_page_path",
@@ -1467,7 +1472,7 @@ $("adexport").addEventListener("click", () => {
   const csv = [keys.join(",")].concat(adRows().map(r => keys.map(k => q(r[k])).join(","))).join("\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-  a.download = "landing-ads-" + ADS.from_day + "_" + ADS.to_day + ".csv";
+  a.download = "landing-by-ad-" + ADS.from_day + "_" + ADS.to_day + ".csv";
   a.click();
   URL.revokeObjectURL(a.href);
 });

@@ -15233,6 +15233,11 @@ def _ad_row(row: dict) -> LandingAdRow:
     return out
 
 
+# Two paths, one handler. Ad blockers drop any request whose URL has
+# "-ads" in it, which left this tab blank for anyone running one; the
+# dashboard calls the neutral path and the old one stays for callers
+# that already have it.
+@router.get("/landing-creatives", response_model=LandingAdsResponse)
 @router.get("/landing-ads", response_model=LandingAdsResponse)
 @cached_analytics(ttl=120.0)
 async def get_landing_ads(
