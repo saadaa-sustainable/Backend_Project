@@ -64,6 +64,8 @@ var COLOURS = {
 function onOpen() {
   SpreadsheetApp.getUi().createMenu("Report")
     .addItem("Refresh report", "refreshReport")
+    // Present only when the separate offer-analysis file has been added.
+    .addItem("Build offer analysis", "buildOfferAnalysis")
     .addItem("Refresh every hour", "installHourlyTrigger")
     .addItem("Stop hourly refresh", "removeHourlyTrigger")
     .addToUi();
