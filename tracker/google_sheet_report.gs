@@ -502,15 +502,15 @@ function renderComparison_(ss, camps) {
 
   function tot(c, fn) { return fn(c.R.total.t, c.R.total.p); }
   function perDay(fn) { return function (c) { return div_(tot(c, fn), c.days.length); }; }
-  var perDaySec = { title: "PER DAY", colour: "traffic", rows: [
+  var perDaySec = { title: "DAILY AVERAGE  (period total / days)", colour: "traffic", rows: [
     ["Days", "num", function (c) { return c.days.length; }],
-    ["Total sales per day", "inr", perDay(function (t) { return t.shopify_total_sales; }), true],
-    ["Orders per day", "num", perDay(function (t) { return t.orders; }), true],
-    ["Quantity per day", "num", perDay(function (t) { return t.pnl_qty; })],
-    ["Sessions per day", "num", perDay(function (t) { return t.sessions; })],
-    ["Ad spend per day", "inr", perDay(function (t) { return t.spend; }), true],
-    ["New customers per day", "num", perDay(function (t) { return t.new_customers; })],
-    ["Contribution margin per day", "inr", perDay(function (t, p) { return p.cm; }), true]
+    ["Average total sales per day", "inr", perDay(function (t) { return t.shopify_total_sales; }), true],
+    ["Average orders per day", "num", perDay(function (t) { return t.orders; }), true],
+    ["Average quantity per day", "num", perDay(function (t) { return t.pnl_qty; })],
+    ["Average sessions per day", "num", perDay(function (t) { return t.sessions; })],
+    ["Average ad spend per day", "inr", perDay(function (t) { return t.spend; }), true],
+    ["Average new customers per day", "num", perDay(function (t) { return t.new_customers; })],
+    ["Average contribution margin per day", "inr", perDay(function (t, p) { return p.cm; }), true]
   ] };
   var r = top + 2;
   function block(sec, getter) {
@@ -529,6 +529,20 @@ function renderComparison_(ss, camps) {
     r += values.length;
   }
   block(perDaySec, function (row, c) { return row[2](c); });
+  // Fixed basket counts, when their data is present (keyed by "from|to").
+  if (typeof BASKET_BY_PERIOD !== "undefined") {
+    var bk = function (c) { return BASKET_BY_PERIOD[c.days[0] + "|" + c.days[c.days.length - 1]]; };
+    var sum = function (a) { return a[0] + a[1] + a[2] + a[3]; };
+    var names = ["1 unit", "2 units", "3 units", "4+ units"], rows = [];
+    names.forEach(function (n, i) {
+      rows.push(["Orders with " + n, "num", function (c) { var a = bk(c); return a ? a[i] : null; }]);
+    });
+    names.forEach(function (n, i) {
+      rows.push(["Share with " + n, "pct", function (c) { var a = bk(c); return a ? a[i] / sum(a) : null; }]);
+    });
+    block({ title: "ORDERS BY BASKET SIZE  (checkout report; free coin and tote not counted)", colour: "sales", rows: rows },
+          function (row, c) { return row[2](c); });
+  }
   SECTIONS.forEach(function (sec) { block(sec, function (row, c) { return tot(c, row[2]); }); });
   sh.setFrozenRows(top);
   sh.setFrozenColumns(1);
