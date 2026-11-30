@@ -320,6 +320,9 @@ function refreshReport() {
   if (tFrom && tTo && tFrom <= tTo) renderTote_(ss, TOTE, "Tote Offer", tFrom, tTo);
   else renderTote_(ss, TOTE, "Tote Offer", starts[0], ends[ends.length - 1]);
 
+  // The offer analysis ships as a separate block of code; rebuild its tab when present.
+  if (typeof buildOfferAnalysis === "function") buildOfferAnalysis();
+
   ss.setActiveSheet(first);
   ss.toast("Refreshed: " + camps.map(function (c) {
     return c.name + " (" + c.days[0] + " to " + c.days[c.days.length - 1] + ")"; }).join(", ") + ".");
