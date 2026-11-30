@@ -227,6 +227,8 @@ function refreshReport() {
   var sh = ss.getSheetByName(REPORT) || ss.insertSheet(REPORT, 0);
   sh.getCharts().forEach(function (c) { sh.removeChart(c); });
   sh.clear();
+  sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();   // merges an earlier run left
+  sh.setFrozenRows(0); sh.setFrozenColumns(0);
   sh.setHiddenGridlines(true);
   sh.setColumnWidth(1, 290);
   for (var c = 2; c <= cols; c++) sh.setColumnWidth(c, 130);
@@ -274,8 +276,10 @@ function refreshReport() {
   var r = top + 1;
   SECTIONS.forEach(function (sec) {
     var colour = COLOURS[sec.colour];
-    sh.getRange(r, 1, 1, cols).merge().setValue(sec.title).setFontWeight("bold").setFontSize(9)
-      .setFontColor(colour).setBackground(tint_(colour, 0.20));
+    // Not merged: Sheets refuses to freeze the first column when a merged
+    // cell runs across it. The title sits in column A; the band is colour.
+    sh.getRange(r, 1, 1, cols).setBackground(tint_(colour, 0.20));
+    sh.getRange(r, 1).setValue(sec.title).setFontWeight("bold").setFontSize(9).setFontColor(colour);
     r++;
     var values = sec.rows.map(function (row) {
       return [row[0]].concat(R.days.map(function (d) { return blank_(row[2](d.t, d.p)); }),
