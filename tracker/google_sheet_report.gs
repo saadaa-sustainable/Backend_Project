@@ -340,15 +340,9 @@ function refreshReport() {
          .setOption("legend", { position: ranges.length > 1 ? "top" : "none" })
          .setOption("width", CW).setOption("height", CH)
          .setOption("lineWidth", 3).setOption("pointSize", 7)
-         .setOption("curveType", "none")
-         .setOption("vAxis", { format: format, minValue: 0, gridlines: { color: "#eef0f3" },
-                               textStyle: { color: "#5b6470", fontSize: 11 } })
-         .setOption("hAxis", { textStyle: { color: "#5b6470", fontSize: 11 } })
-         .setOption("chartArea", { left: 70, top: 55, width: "80%", height: "65%" });
-    // Every point carries its value, so the chart reads without hovering.
-    var series = {};
-    ranges.forEach(function (_, i) { series[i] = { dataLabel: "value", dataLabelPlacement: "above" }; });
-    b = b.setOption("series", series);
+         // Only options Sheets is known to accept. A per-series data
+         // label and an explicit chart area left every plot blank.
+         .setOption("vAxis", { format: format, minValue: 0 });
     var r0 = 4 + Math.floor(placed / PER_ROW) * ROWS_PER, c0 = 1 + (placed % PER_ROW) * COLS_PER;
     cs.insertChart(b.setPosition(r0, c0, 0, 0).build());
     placed++;
