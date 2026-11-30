@@ -22,11 +22,13 @@ var REPORT = "Consolidated Report";
 var SETTINGS = "Settings";
 var DATA = "Report data";      // feeds the charts; hidden
 var CHARTS = "Charts";           // the line plots
+var TOTE = "Tote Offer";         // orders that took the free tote bag
 
 // The Live P&L tab's defaults. Rates are fractions: 0.28 is 28%.
 var DEFAULTS = [
   ["Days", 3, "How many days to report (ending on the date below)"],
   ["Ending", "", "Last day, as YYYY-MM-DD. Blank = yesterday"],
+  ["From", "", "First day, as YYYY-MM-DD. If set, it replaces Days (e.g. 2026-10-30)"],
   ["COGS rate", 0.28, "Share of realisable sales"],
   ["Logistics per order", 120, "Rupees"],
   ["Payment fee rate", 0.01, "Share of realisable sales"],
@@ -72,8 +74,15 @@ function readSettings_(ss) {
     sh.getRange(1, 1, 1, 3).setValues([["Setting", "Value", "Note"]]).setFontWeight("bold");
     sh.getRange(2, 1, DEFAULTS.length, 3).setValues(DEFAULTS);
     sh.setColumnWidth(1, 200); sh.setColumnWidth(3, 340);
-    sh.getRange(3, 2).setNumberFormat("@");          // the date stays text
+    sh.getRange(3, 2, 2, 1).setNumberFormat("@");    // the two dates stay text
   }
+  var have = sh.getRange(1, 1, Math.max(1, sh.getLastRow()), 1).getValues().map(function (r) { return String(r[0]); });
+  DEFAULTS.forEach(function (d) {
+    if (have.indexOf(d[0]) < 0) {
+      sh.appendRow(d);
+      if (d[0] === "From" || d[0] === "Ending") sh.getRange(sh.getLastRow(), 2).setNumberFormat("@");
+    }
+  });
   var out = {};
   DEFAULTS.forEach(function (d) { out[d[0]] = d[1]; });
   sh.getRange(2, 1, Math.max(1, sh.getLastRow() - 1), 2).getValues().forEach(function (r) {
@@ -198,9 +207,17 @@ function fetchReport_(settings) {
   // Sheets may hand the end date back as a Date even from a text cell.
   var raw = settings["Ending"];
   var to = (raw instanceof Date) ? ymd_(raw) : String(raw || "").trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) to = addDays_(ymd_(new Date()), -1);
+  var today = ymd_(new Date());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) to = addDays_(today, -1);
+  if (to > today) to = today;                       // nothing has happened after today
+  var rawFrom = settings["From"];
+  var from = (rawFrom instanceof Date) ? ymd_(rawFrom) : String(rawFrom || "").trim();
   var days = [];
-  for (var i = n - 1; i >= 0; i--) days.push(addDays_(to, -i));
+  if (/^\d{4}-\d{2}-\d{2}$/.test(from) && from <= to) {
+    for (var d0 = from; d0 <= to && days.length < 62; d0 = addDays_(d0, 1)) days.push(d0);
+  } else {
+    for (var i = n - 1; i >= 0; i--) days.push(addDays_(to, -i));
+  }
 
   // The window as one request, then each day: the Total column is the
   // server's figure for the whole period, not a sum made here.
@@ -359,8 +376,87 @@ function refreshReport() {
   line("New customer %", [col(13)], [COLOURS.cust], "0.0%");
   line("Contribution margin", [col(9)], [COLOURS.pnl], SHORT);
 
+  renderTote_(ss, R.days[0].day, R.days[R.days.length - 1].day);
+
   ss.setActiveSheet(sh);
   ss.toast("Report refreshed for " + R.days[0].day + " to " + R.days[R.days.length - 1].day + ".");
+}
+
+/* ------------------------------ tote offer ------------------------------ */
+
+// Orders tagged FREETOTE or carrying a tote line item, day by day, for
+// the same window as the report.
+function renderTote_(ss, from, to) {
+  var sh = ss.getSheetByName(TOTE) || ss.insertSheet(TOTE, 2);
+  sh.clear();
+  sh.setHiddenGridlines(true);
+  sh.getRange(1, 1).setValue("Tote Offer").setFontSize(16).setFontWeight("bold");
+  sh.getRange(2, 1).setValue(label_(from) + "  →  " + label_(to) + "  ·  orders tagged FREETOTE or with a tote bag line item")
+    .setFontColor("#5b6470");
+
+  var res = UrlFetchApp.fetch(API + "/admin/analytics/tote-offer?from_day=" + from + "&day=" + to,
+                              { muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) {
+    sh.getRange(4, 1).setValue(res.getResponseCode() === 404
+      ? "The backend does not serve tote-offer data yet. It will appear here after the backend update is deployed."
+      : "Could not load tote-offer data (backend answered " + res.getResponseCode() + ").").setFontColor("#b26a00");
+    return;
+  }
+  var data = JSON.parse(res.getContentText()), T = data.total, colour = COLOURS.cust;
+  if (!data.days.length) { sh.getRange(4, 1).setValue("No tote-offer orders in this window."); return; }
+
+  // ---- KPI cards
+  var kpis = [
+    ["Tote orders", T.orders, "num"], ["Sales", T.sales, "inr"], ["AOV", T.aov, "inr"],
+    ["New customer %", T.new_share, "pct"], ["New customer orders", T.new_orders, "num"],
+    ["Units ordered", T.units, "num"], ["Tote bags given", T.tote_units, "num"],
+    ["Share of store orders", T.share_of_store_orders, "pct2"]
+  ];
+  kpis.forEach(function (kp, i) {
+    sh.setColumnWidth(i + 1, i === 0 ? 150 : 140);
+    sh.getRange(4, i + 1).setValue(kp[0].toUpperCase()).setFontSize(8).setFontColor("#ffffff")
+      .setBackground(colour).setFontWeight("bold");
+    sh.getRange(5, i + 1).setValue(blank_(kp[1])).setNumberFormat(FORMATS[kp[2]]).setFontSize(15)
+      .setFontWeight("bold").setHorizontalAlignment("left").setBackground(tint_(colour, 0.10));
+  });
+
+  // ---- day-wise table: a row per day that had an offer order, then the total
+  var cols = [
+    ["Day", null, function (r) { return r.day ? label_(r.day) : "Total"; }],
+    ["Orders", "num", function (r) { return r.orders; }],
+    ["Sales", "inr", function (r) { return r.sales; }],
+    ["AOV", "inr", function (r) { return r.aov; }],
+    ["Units", "num", function (r) { return r.units; }],
+    ["Tote bags", "num", function (r) { return r.tote_units; }],
+    ["Units / order", "dec", function (r) { return div_(r.units, r.orders); }],
+    ["New orders", "num", function (r) { return r.new_orders; }],
+    ["Repeat orders", "num", function (r) { return r.repeat_orders; }],
+    ["New customer %", "pct", function (r) { return r.new_share; }],
+    ["New customer sales", "inr", function (r) { return r.new_sales; }],
+    ["From Meta ads", "num", function (r) { return r.meta_orders; }],
+    ["Meta share", "pct", function (r) { return div_(r.meta_orders, r.orders); }],
+    ["Cancelled", "num", function (r) { return r.cancelled_orders; }],
+    ["Cancellation rate", "pct", function (r) { return div_(r.cancelled_orders, r.orders); }],
+    ["Store orders that day", "num", function (r) { return r.store_orders; }],
+    ["Share of store orders", "pct2", function (r) { return r.share_of_store_orders; }]
+  ];
+  var top = 8;
+  sh.getRange(top, 1, 1, cols.length).setValues([cols.map(function (c) { return c[0]; })])
+    .setFontWeight("bold").setFontSize(9).setFontColor(colour).setBackground(tint_(colour, 0.20))
+    .setHorizontalAlignment("right").setWrap(true);
+  sh.getRange(top, 1).setHorizontalAlignment("left");
+  var all = data.days.concat([T]);
+  var values = all.map(function (r) { return cols.map(function (c) { return blank_(c[2](r)); }); });
+  sh.getRange(top + 1, 1, values.length, cols.length).setValues(values).setBackground(tint_(colour, 0.06));
+  cols.forEach(function (c, i) {
+    if (i >= 8) sh.setColumnWidth(i + 1, 140);
+    if (c[1]) sh.getRange(top + 1, i + 1, values.length, 1).setNumberFormat(FORMATS[c[1]]).setHorizontalAlignment("right");
+  });
+  sh.getRange(top + values.length, 1, 1, cols.length).setFontWeight("bold").setBackground(tint_(colour, 0.14));
+  sh.getRange(top + values.length + 2, 1).setValue(
+    "New and repeat are counted for orders whose customer history is known. The current day is only as complete as the last nightly load.")
+    .setFontColor("#8b94a1").setFontSize(9);
+  sh.setFrozenRows(top);
 }
 
 function blank_(v) { return (v === null || v === undefined || (typeof v === "number" && !isFinite(v))) ? "" : v; }
