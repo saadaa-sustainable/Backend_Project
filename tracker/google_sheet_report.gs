@@ -504,7 +504,7 @@ function renderComparison_(ss, camps) {
   function perDay(fn) { return function (c) { return div_(tot(c, fn), c.days.length); }; }
   var perDaySec = { title: "DAILY AVERAGE  (period total / days)", colour: "traffic", rows: [
     ["Days", "num", function (c) { return c.days.length; }],
-    ["Average total sales per day", "inr", perDay(function (t) { return t.shopify_total_sales; }), true],
+    ["Average sales per day", "inr", perDay(function (t) { return t.shopify_total_sales; }), true],
     ["Average orders per day", "num", perDay(function (t) { return t.orders; }), true],
     ["Average quantity per day", "num", perDay(function (t) { return t.pnl_qty; })],
     ["Average sessions per day", "num", perDay(function (t) { return t.sessions; })],
