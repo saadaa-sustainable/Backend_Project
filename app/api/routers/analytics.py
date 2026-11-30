@@ -15314,6 +15314,128 @@ async def get_landing_ads(
         totals=totals, ad_count=int(total.get("ads") or 0), empty=not rows)
 
 
+# ---------------------------------------------------------------- tote offer
+# Orders that took the free tote bag: tagged FREETOTE, or carrying a tote
+# line item. The text match on line_items is only a cheap first cut --
+# what decides is the tag or a counted tote unit.
+_TOTE_OFFER_SQL = """
+WITH t AS (
+  SELECT so.order_id,
+         so.total_price                                          AS amount,
+         so.cancelled_at IS NOT NULL                             AS cancelled,
+         (so.processed_at AT TIME ZONE 'Asia/Kolkata')::date     AS day,
+         lower(btrim(coalesce(so.utm_source, '')))               AS src,
+         so.tags::text ILIKE '%FREETOTE%'                        AS tagged,
+         (SELECT COALESCE(SUM((e->'node'->>'quantity')::int), 0)
+            FROM jsonb_array_elements(
+                   CASE WHEN jsonb_typeof(so.line_items->'edges') = 'array'
+                        THEN so.line_items->'edges' ELSE '[]'::jsonb END) e)            AS units,
+         (SELECT COALESCE(SUM((e->'node'->>'quantity')::int), 0)
+            FROM jsonb_array_elements(
+                   CASE WHEN jsonb_typeof(so.line_items->'edges') = 'array'
+                        THEN so.line_items->'edges' ELSE '[]'::jsonb END) e
+           WHERE e->'node'->>'title' ILIKE '%tote%')                                    AS tote_units
+    FROM public.shopify_orders so
+   WHERE so.processed_at >= :lo AND so.processed_at < :hi
+     AND (so.tags::text ILIKE '%FREETOTE%' OR so.line_items::text ILIKE '%tote%')
+)
+SELECT t.day,
+       COUNT(*)                                                         AS orders,
+       COALESCE(SUM(t.amount), 0)                                       AS sales,
+       COALESCE(SUM(t.units), 0)                                        AS units,
+       COALESCE(SUM(t.tote_units), 0)                                   AS tote_units,
+       COUNT(*) FILTER (WHERE t.cancelled)                              AS cancelled_orders,
+       COUNT(*) FILTER (WHERE c.is_new_customer)                        AS new_orders,
+       COALESCE(SUM(t.amount) FILTER (WHERE c.is_new_customer), 0)      AS new_sales,
+       COUNT(*) FILTER (WHERE c.is_new_customer IS FALSE)               AS repeat_orders,
+       COALESCE(SUM(t.amount) FILTER (WHERE c.is_new_customer IS FALSE), 0) AS repeat_sales,
+       COUNT(*) FILTER (WHERE t.src IN ('meta','facebook','fb','ig','instagram')) AS meta_orders,
+       COUNT(*) FILTER (WHERE t.tagged)                                 AS tagged_orders
+  FROM t
+  LEFT JOIN public.order_customer_type c USING (order_id)
+ WHERE t.tagged OR t.tote_units > 0
+ GROUP BY t.day ORDER BY t.day
+"""
+
+_TOTE_ALL_ORDERS_SQL = """
+SELECT (processed_at AT TIME ZONE 'Asia/Kolkata')::date AS day, COUNT(*) AS orders
+  FROM public.shopify_orders
+ WHERE processed_at >= :lo AND processed_at < :hi
+ GROUP BY 1
+"""
+
+
+class ToteOfferRow(BaseModel):
+    day: date | None = None
+    orders: int = 0
+    sales: float = 0.0
+    #: Every unit on the order, the tote included.
+    units: int = 0
+    tote_units: int = 0
+    cancelled_orders: int = 0
+    new_orders: int = 0
+    new_sales: float = 0.0
+    repeat_orders: int = 0
+    repeat_sales: float = 0.0
+    meta_orders: int = 0
+    tagged_orders: int = 0
+    #: Every order the store took that day, for the offer's share of it.
+    store_orders: int = 0
+    aov: float | None = None
+    new_share: float | None = None
+    share_of_store_orders: float | None = None
+
+
+class ToteOfferResponse(BaseModel):
+    from_day: date
+    to_day: date
+    days: list[ToteOfferRow]
+    total: ToteOfferRow
+
+
+def _tote_ratios(r: ToteOfferRow) -> ToteOfferRow:
+    if r.orders:
+        r.aov = r.sales / r.orders
+        typed = r.new_orders + r.repeat_orders
+        r.new_share = (r.new_orders / typed) if typed else None
+    if r.store_orders:
+        r.share_of_store_orders = r.orders / r.store_orders
+    return r
+
+
+@router.get("/tote-offer", response_model=ToteOfferResponse)
+@cached_analytics(ttl=300.0)
+async def get_tote_offer(
+    session: SessionDep,
+    day: date | None = Query(default=None, description="Last IST day. Default: today."),
+    from_day: date | None = Query(default=None, description="First IST day. Default: `day`."),
+) -> ToteOfferResponse:
+    """Day by day, the orders that took the free tote bag.
+
+    An order counts when it is tagged FREETOTE or has a tote line item.
+    Read from shopify_orders, which the nightly fills, so the current
+    day is only as complete as the last ingest.
+    """
+    ist = timezone(timedelta(hours=5, minutes=30))
+    target = day or datetime.now(ist).date()
+    lo_day = min(from_day or target, target)
+    bounds = {"lo": datetime.combine(lo_day, datetime.min.time(), ist),
+              "hi": datetime.combine(target + timedelta(days=1), datetime.min.time(), ist)}
+    rows = (await session.execute(text(_TOTE_OFFER_SQL), bounds)).mappings().all()
+    store = {r["day"]: int(r["orders"] or 0) for r in
+             (await session.execute(text(_TOTE_ALL_ORDERS_SQL), bounds)).mappings().all()}
+
+    days = [_tote_ratios(ToteOfferRow(**{**dict(r), "store_orders": store.get(r["day"], 0)}))
+            for r in rows]
+    summed = ("orders", "sales", "units", "tote_units", "cancelled_orders", "new_orders",
+              "new_sales", "repeat_orders", "repeat_sales", "meta_orders", "tagged_orders")
+    total = ToteOfferRow(**{k: sum(getattr(d, k) for d in days) for k in summed})
+    # The store's orders across the WHOLE window, not only the offer's days:
+    # the share is of everything the store took in the period asked for.
+    total.store_orders = sum(store.values())
+    return ToteOfferResponse(from_day=lo_day, to_day=target, days=days, total=_tote_ratios(total))
+
+
 @router.get("/hourly-tracker", response_model=HourlyTrackerResponse)
 @cached_analytics(ttl=120.0)
 async def get_hourly_tracker(
