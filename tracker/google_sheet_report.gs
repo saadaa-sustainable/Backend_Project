@@ -11,6 +11,12 @@
  *      The first run asks for permission to fetch from the backend.
  *   4. Optional: Report -> Refresh every hour.
  *
+ * CAMPAIGNS live on the "Campaigns" tab the first run creates: one row
+ * per period, with a name and its first and last day. Each campaign gets
+ * its own report, charts and tote tabs, and a "Comparison" tab sets their
+ * totals side by side. Clear every row there to go back to one report
+ * for the last few days.
+ *
  * SETTINGS live on the "Settings" tab the first run creates: how many
  * days, the end date (blank = yesterday, the last complete day), and the
  * P&L assumptions. Change a value, then Report -> Refresh report.
@@ -23,6 +29,14 @@ var SETTINGS = "Settings";
 var DATA = "Report data";      // feeds the charts; hidden
 var CHARTS = "Charts";           // the line plots
 var TOTE = "Tote Offer";         // orders that took the free tote bag
+var CAMPAIGNS = "Campaigns";     // named periods, one row each
+var COMPARE = "Comparison";      // the campaigns' totals side by side
+
+// The periods asked for. Edit them on the Campaigns tab, not here.
+var DEFAULT_CAMPAIGNS = [
+  ["Dhanteras Campaign", "2026-10-30", "2026-11-06"],
+  ["27-29 Nov", "2026-11-27", "2026-11-29"]
+];
 
 // The Live P&L tab's defaults. Rates are fractions: 0.28 is 28%.
 var DEFAULTS = [
@@ -202,27 +216,66 @@ var FORMATS = {
   inr: "₹#,##0;-₹#,##0", num: "#,##0", pct: "0.0%", pct2: "0.00%", x: '0.00"×"', dec: "0.00"
 };
 
-function fetchReport_(settings) {
-  var n = Math.max(1, Math.min(31, parseInt(settings["Days"], 10) || 3));
-  // Sheets may hand the end date back as a Date even from a text cell.
-  var raw = settings["Ending"];
-  var to = (raw instanceof Date) ? ymd_(raw) : String(raw || "").trim();
-  var today = ymd_(new Date());
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) to = addDays_(today, -1);
-  if (to > today) to = today;                       // nothing has happened after today
-  var rawFrom = settings["From"];
-  var from = (rawFrom instanceof Date) ? ymd_(rawFrom) : String(rawFrom || "").trim();
-  var days = [];
-  if (/^\d{4}-\d{2}-\d{2}$/.test(from) && from <= to) {
-    for (var d0 = from; d0 <= to && days.length < 62; d0 = addDays_(d0, 1)) days.push(d0);
-  } else {
-    for (var i = n - 1; i >= 0; i--) days.push(addDays_(to, -i));
-  }
+var DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+// A cell that should hold a date, as YYYY-MM-DD or "". Sheets may hand a
+// date back as a Date even from a text cell.
+function dayOf_(raw) {
+  var v = (raw instanceof Date) ? ymd_(raw) : String(raw || "").trim();
+  return DAY_RE.test(v) ? v : "";
+}
+
+function daysBetween_(from, to) {
+  var today = ymd_(new Date());
+  if (to > today) to = today;                       // nothing has happened after today
+  var days = [];
+  for (var d = from; d <= to && days.length < 62; d = addDays_(d, 1)) days.push(d);
+  return days;
+}
+
+// The single-report window, from the Settings tab.
+function settingsDays_(settings) {
+  var today = ymd_(new Date());
+  var to = dayOf_(settings["Ending"]) || addDays_(today, -1);
+  if (to > today) to = today;
+  var from = dayOf_(settings["From"]);
+  if (from && from <= to) return daysBetween_(from, to);
+  var n = Math.max(1, Math.min(31, parseInt(settings["Days"], 10) || 3)), days = [];
+  for (var i = n - 1; i >= 0; i--) days.push(addDays_(to, -i));
+  return days;
+}
+
+// Named periods from the Campaigns tab: [{name, days}]. Empty when the
+// tab has no usable row.
+function readCampaigns_(ss) {
+  var sh = ss.getSheetByName(CAMPAIGNS);
+  if (!sh) {
+    sh = ss.insertSheet(CAMPAIGNS);
+    sh.getRange(1, 1, 1, 3).setValues([["Campaign", "From", "To"]]).setFontWeight("bold");
+    sh.getRange(2, 1, DEFAULT_CAMPAIGNS.length, 3).setNumberFormat("@").setValues(DEFAULT_CAMPAIGNS);
+    sh.getRange(2, 2, 50, 2).setNumberFormat("@");
+    sh.setColumnWidth(1, 220);
+    sh.getRange(1, 5).setValue("One row per period, dates as YYYY-MM-DD. Clear all rows for a single last-N-days report.")
+      .setFontColor("#8b94a1");
+  }
+  var out = [];
+  if (sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues().forEach(function (r) {
+    var name = String(r[0] || "").replace(/[\[\]\*\/\\\?:]/g, " ").trim().slice(0, 60);
+    var from = dayOf_(r[1]), to = dayOf_(r[2]);
+    if (!name || !from || !to || from > to) return;
+    var days = daysBetween_(from, to);
+    if (days.length) out.push({ name: name, days: days });
+  });
+  return out;
+}
+
+function fetchRange_(days, settings) {
   // The window as one request, then each day: the Total column is the
   // server's figure for the whole period, not a sum made here.
   var base = API + "/admin/analytics/hourly-tracker?";
-  var urls = [base + "from_day=" + days[0] + "&day=" + to].concat(days.map(function (d) { return base + "day=" + d; }));
+  var urls = [base + "from_day=" + days[0] + "&day=" + days[days.length - 1]]
+    .concat(days.map(function (d) { return base + "day=" + d; }));
   var res = UrlFetchApp.fetchAll(urls.map(function (u) { return { url: u, muteHttpExceptions: true }; }));
   var parsed = res.map(function (r, i) {
     if (r.getResponseCode() !== 200) throw new Error("Backend answered " + r.getResponseCode() + " for " + urls[i]);
@@ -239,10 +292,35 @@ function fetchReport_(settings) {
 function refreshReport() {
   var ss = SpreadsheetApp.getActive();
   var settings = readSettings_(ss);
-  var R = fetchReport_(settings);
+  var camps = readCampaigns_(ss);
+  var named = camps.length > 0;
+  if (!named) camps = [{ name: REPORT, days: settingsDays_(settings) }];
+
+  var first = null;
+  camps.forEach(function (c) {
+    c.R = fetchRange_(c.days, settings);
+    var sh = renderReport_(ss, c.R, named ? c.name : REPORT, named ? c.name : "Consolidated Report",
+                           named ? c.name + " - charts" : CHARTS, named ? "data - " + c.name : DATA);
+    first = first || sh;
+  });
+  if (named && camps.length > 1) renderComparison_(ss, camps);
+
+  // One tote tab, from the first campaign's start to the last one's end:
+  // the offer ran on its own dates, which need not sit inside a campaign.
+  var starts = camps.map(function (c) { return c.days[0]; }).sort();
+  var ends = camps.map(function (c) { return c.days[c.days.length - 1]; }).sort();
+  renderTote_(ss, TOTE, "Tote Offer", starts[0], ends[ends.length - 1]);
+
+  ss.setActiveSheet(first);
+  ss.toast("Refreshed: " + camps.map(function (c) {
+    return c.name + " (" + c.days[0] + " to " + c.days[c.days.length - 1] + ")"; }).join(", ") + ".");
+}
+
+// One period: its report tab, its charts tab and the hidden data behind them.
+function renderReport_(ss, R, reportName, title, chartsName, dataName) {
   var cols = R.days.length + 2;                       // measure + days + total
 
-  var sh = ss.getSheetByName(REPORT) || ss.insertSheet(REPORT, 0);
+  var sh = ss.getSheetByName(reportName) || ss.insertSheet(reportName, 0);
   sh.getCharts().forEach(function (c) { sh.removeChart(c); });
   sh.clear();
   sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();   // merges an earlier run left
@@ -252,7 +330,7 @@ function refreshReport() {
   for (var c = 2; c <= cols; c++) sh.setColumnWidth(c, 130);
 
   // ---- title
-  sh.getRange(1, 1).setValue("Consolidated Report").setFontSize(16).setFontWeight("bold");
+  sh.getRange(1, 1).setValue(title).setFontSize(16).setFontWeight("bold");
   sh.getRange(2, 1).setValue(label_(R.days[0].day) + "  →  " + label_(R.days[R.days.length - 1].day) + "  ·  IST")
     .setFontColor("#5b6470");
   sh.getRange(3, 1).setValue("Refreshed " + Utilities.formatDate(new Date(), TZ, "d MMM yyyy, HH:mm") + " IST")
@@ -316,7 +394,7 @@ function refreshReport() {
   sh.setFrozenColumns(1);
 
   // ---- chart data, on its own hidden tab
-  var ds = ss.getSheetByName(DATA) || ss.insertSheet(DATA);
+  var ds = ss.getSheetByName(dataName) || ss.insertSheet(dataName);
   ds.clear();
   var rows = [["Day", "Total sales", "Ad spend", "Orders", "ROAS", "AMER", "New customer orders",
                "Repeat customer orders", "Contribution margin", "AOV", "Conversion rate",
@@ -336,11 +414,11 @@ function refreshReport() {
   function col(i) { return ds.getRange(1, i, nRows, 1); }
 
   // ---- charts, on a tab of their own: line plots, three to a row
-  var cs = ss.getSheetByName(CHARTS) || ss.insertSheet(CHARTS, 1);
+  var cs = ss.getSheetByName(chartsName) || ss.insertSheet(chartsName, 1);
   cs.getCharts().forEach(function (c) { cs.removeChart(c); });
   cs.clear();
   cs.setHiddenGridlines(true);
-  cs.getRange(1, 1).setValue("Consolidated Report — trends").setFontSize(16).setFontWeight("bold");
+  cs.getRange(1, 1).setValue(title + " — trends").setFontSize(16).setFontWeight("bold");
   cs.getRange(2, 1).setValue(label_(R.days[0].day) + "  →  " + label_(R.days[R.days.length - 1].day) + "  ·  IST")
     .setFontColor("#5b6470");
   var CW = 470, CH = 300, PER_ROW = 3, COLS_PER = 5, ROWS_PER = 16;
@@ -376,21 +454,79 @@ function refreshReport() {
   line("New customer %", [col(13)], [COLOURS.cust], "0.0%");
   line("Contribution margin", [col(9)], [COLOURS.pnl], SHORT);
 
-  renderTote_(ss, R.days[0].day, R.days[R.days.length - 1].day);
+  return sh;
+}
 
-  ss.setActiveSheet(sh);
-  ss.toast("Report refreshed for " + R.days[0].day + " to " + R.days[R.days.length - 1].day + ".");
+/* ------------------------------ comparison ----------------------------- */
+
+// The campaigns' totals side by side. Campaigns differ in length, so the
+// first block puts the additive measures on a per-day footing.
+function renderComparison_(ss, camps) {
+  var sh = ss.getSheetByName(COMPARE) || ss.insertSheet(COMPARE, 0);
+  sh.clear();
+  sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();
+  sh.setFrozenRows(0); sh.setFrozenColumns(0);
+  sh.setHiddenGridlines(true);
+  var cols = camps.length + 1;
+  sh.setColumnWidth(1, 290);
+  for (var c = 2; c <= cols; c++) sh.setColumnWidth(c, 170);
+  sh.getRange(1, 1).setValue("Campaign comparison").setFontSize(16).setFontWeight("bold");
+  sh.getRange(2, 1).setValue("Period totals, with a per-day view because the campaigns differ in length")
+    .setFontColor("#5b6470");
+
+  var top = 4;
+  sh.getRange(top, 1, 1, cols).setValues([["Measure"].concat(camps.map(function (c) { return c.name; }))])
+    .setFontWeight("bold").setFontSize(9).setFontColor("#5b6470").setBackground("#f6f7f9")
+    .setHorizontalAlignment("right");
+  sh.getRange(top, 1).setHorizontalAlignment("left");
+  sh.getRange(top + 1, 1, 1, cols).setValues([["Dates"].concat(camps.map(function (c) {
+    return label_(c.days[0]) + " → " + label_(c.days[c.days.length - 1]); }))]).setHorizontalAlignment("right");
+  sh.getRange(top + 1, 1).setHorizontalAlignment("left");
+
+  function tot(c, fn) { return fn(c.R.total.t, c.R.total.p); }
+  function perDay(fn) { return function (c) { return div_(tot(c, fn), c.days.length); }; }
+  var perDaySec = { title: "PER DAY", colour: "traffic", rows: [
+    ["Days", "num", function (c) { return c.days.length; }],
+    ["Total sales per day", "inr", perDay(function (t) { return t.shopify_total_sales; }), true],
+    ["Orders per day", "num", perDay(function (t) { return t.orders; }), true],
+    ["Quantity per day", "num", perDay(function (t) { return t.pnl_qty; })],
+    ["Sessions per day", "num", perDay(function (t) { return t.sessions; })],
+    ["Ad spend per day", "inr", perDay(function (t) { return t.spend; }), true],
+    ["New customers per day", "num", perDay(function (t) { return t.new_customers; })],
+    ["Contribution margin per day", "inr", perDay(function (t, p) { return p.cm; }), true]
+  ] };
+  var r = top + 2;
+  function block(sec, getter) {
+    var colour = COLOURS[sec.colour];
+    sh.getRange(r, 1, 1, cols).setBackground(tint_(colour, 0.20));
+    sh.getRange(r, 1).setValue(sec.title).setFontWeight("bold").setFontSize(9).setFontColor(colour);
+    r++;
+    var values = sec.rows.map(function (row) {
+      return [row[0]].concat(camps.map(function (c) { return blank_(getter(row, c)); }));
+    });
+    sh.getRange(r, 1, values.length, cols).setValues(values).setBackground(tint_(colour, 0.06));
+    sec.rows.forEach(function (row, i) {
+      sh.getRange(r + i, 2, 1, cols - 1).setNumberFormat(FORMATS[row[1]]).setHorizontalAlignment("right");
+      if (row[3]) sh.getRange(r + i, 1, 1, cols).setFontWeight("bold").setBackground(tint_(colour, 0.13));
+    });
+    r += values.length;
+  }
+  block(perDaySec, function (row, c) { return row[2](c); });
+  SECTIONS.forEach(function (sec) { block(sec, function (row, c) { return tot(c, row[2]); }); });
+  sh.setFrozenRows(top);
+  sh.setFrozenColumns(1);
 }
 
 /* ------------------------------ tote offer ------------------------------ */
 
 // Orders tagged FREETOTE or carrying a tote line item, day by day, for
 // the same window as the report.
-function renderTote_(ss, from, to) {
-  var sh = ss.getSheetByName(TOTE) || ss.insertSheet(TOTE, 2);
+function renderTote_(ss, sheetName, title, from, to) {
+  var sh = ss.getSheetByName(sheetName) || ss.insertSheet(sheetName, 2);
   sh.clear();
+  sh.setFrozenRows(0);
   sh.setHiddenGridlines(true);
-  sh.getRange(1, 1).setValue("Tote Offer").setFontSize(16).setFontWeight("bold");
+  sh.getRange(1, 1).setValue(title).setFontSize(16).setFontWeight("bold");
   sh.getRange(2, 1).setValue(label_(from) + "  →  " + label_(to) + "  ·  orders tagged FREETOTE or with a tote bag line item")
     .setFontColor("#5b6470");
 
