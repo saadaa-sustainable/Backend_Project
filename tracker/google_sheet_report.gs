@@ -1,0 +1,346 @@
+/**
+ * Consolidated Report -- Google Sheets version.
+ *
+ * Builds the same day-by-day report as the tracker's Consolidated Report
+ * tab, inside a Google Sheet, from the same backend endpoint.
+ *
+ * INSTALL
+ *   1. Open a Google Sheet. Extensions -> Apps Script.
+ *   2. Delete what is there, paste this whole file, Save.
+ *   3. Reload the Sheet. A "Report" menu appears. Report -> Refresh report.
+ *      The first run asks for permission to fetch from the backend.
+ *   4. Optional: Report -> Refresh every hour.
+ *
+ * SETTINGS live on the "Settings" tab the first run creates: how many
+ * days, the end date (blank = yesterday, the last complete day), and the
+ * P&L assumptions. Change a value, then Report -> Refresh report.
+ */
+
+var API = "https://backend-project-mlk9.onrender.com";
+var TZ = "Asia/Kolkata";
+var REPORT = "Consolidated Report";
+var SETTINGS = "Settings";
+var DATA = "Report data";      // feeds the charts; hidden
+
+// The Live P&L tab's defaults. Rates are fractions: 0.28 is 28%.
+var DEFAULTS = [
+  ["Days", 3, "How many days to report (ending on the date below)"],
+  ["Ending", "", "Last day, as YYYY-MM-DD. Blank = yesterday"],
+  ["COGS rate", 0.28, "Share of realisable sales"],
+  ["Logistics per order", 120, "Rupees"],
+  ["Payment fee rate", 0.01, "Share of realisable sales"],
+  ["GST on ad spend", 0.18, "Share of ad spend"],
+  ["Exchange rate", 0.01, "Share of orders exchanged"],
+  ["Cost per exchange", 200, "Rupees"],
+  ["Silver coin cost", 500, "Rupees per coin"],
+  ["Further cancellation rate", 0, "Share of sales"],
+  ["RTO rate", 0, "Share of sales"],
+  ["Incremental returns rate", 0, "Share of sales"]
+];
+
+var COLOURS = {
+  sales: "#0f8a4d", traffic: "#7447c9", cust: "#0b7c8c", spend: "#1f5fd0", pnl: "#b26a00"
+};
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu("Report")
+    .addItem("Refresh report", "refreshReport")
+    .addItem("Refresh every hour", "installHourlyTrigger")
+    .addItem("Stop hourly refresh", "removeHourlyTrigger")
+    .addToUi();
+}
+
+function installHourlyTrigger() {
+  removeHourlyTrigger();
+  ScriptApp.newTrigger("refreshReport").timeBased().everyHours(1).create();
+  SpreadsheetApp.getActive().toast("The report will refresh every hour.");
+}
+
+function removeHourlyTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === "refreshReport") ScriptApp.deleteTrigger(t);
+  });
+}
+
+/* ------------------------------ settings ------------------------------ */
+
+function readSettings_(ss) {
+  var sh = ss.getSheetByName(SETTINGS);
+  if (!sh) {
+    sh = ss.insertSheet(SETTINGS);
+    sh.getRange(1, 1, 1, 3).setValues([["Setting", "Value", "Note"]]).setFontWeight("bold");
+    sh.getRange(2, 1, DEFAULTS.length, 3).setValues(DEFAULTS);
+    sh.setColumnWidth(1, 200); sh.setColumnWidth(3, 340);
+    sh.getRange(3, 2).setNumberFormat("@");          // the date stays text
+  }
+  var out = {};
+  DEFAULTS.forEach(function (d) { out[d[0]] = d[1]; });
+  sh.getRange(2, 1, Math.max(1, sh.getLastRow() - 1), 2).getValues().forEach(function (r) {
+    if (r[0] !== "" && r[1] !== "") out[String(r[0])] = r[1];
+  });
+  return out;
+}
+
+function ymd_(d) { return Utilities.formatDate(d, TZ, "yyyy-MM-dd"); }
+
+function addDays_(day, n) {
+  var p = day.split("-");
+  var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + n, 12));
+  return Utilities.formatDate(d, "UTC", "yyyy-MM-dd");
+}
+
+function label_(day) {
+  var p = day.split("-");
+  return Utilities.formatDate(new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], 12)), "UTC", "EEE d MMM");
+}
+
+/* --------------------------------- data -------------------------------- */
+
+function div_(a, b) { return b ? a / b : null; }
+
+// The Live P&L tab's model.
+function pnl_(t, s) {
+  var sales = t.shopify_total_sales != null ? t.shopify_total_sales : (t.pnl_sales || 0);
+  var orders = t.pnl_orders || 0;
+  var coinQty = t.silver_coin_qty != null ? t.silver_coin_qty : (t.silver_coin_orders || 0);
+  var adSpend = t.spend || 0;
+  var after = sales - (t.pnl_refunds || 0);
+  var allowances = after * (Number(s["Further cancellation rate"]) + Number(s["RTO rate"]) +
+                            Number(s["Incremental returns rate"]));
+  var net = after - allowances;
+  var gst = Number(s["GST on ad spend"]);
+  var p = {
+    sales: sales, allowances: allowances, net: net,
+    cogs: net * Number(s["COGS rate"]),
+    logistics: orders * Number(s["Logistics per order"]),
+    pgFees: net * Number(s["Payment fee rate"]),
+    adSpend: adSpend, adGst: adSpend * gst,
+    exchange: orders * Number(s["Exchange rate"]) * Number(s["Cost per exchange"]),
+    coins: coinQty * Number(s["Silver coin cost"])
+  };
+  p.cm = net - (p.cogs + p.logistics + p.pgFees + p.adSpend + p.adGst + p.exchange + p.coins);
+  p.cmPct = div_(p.cm, net);
+  p.cmPerOrder = div_(p.cm, orders);
+  var preAd = p.cm + p.adSpend + p.adGst;
+  p.beRoas = preAd > 0 ? sales * (1 + gst) / preAd : null;
+  return p;
+}
+
+// kind: inr | num | pct | pct2 | x | dec.  neg: shown as a deduction.
+var SECTIONS = [
+  { title: "SALES", colour: "sales", rows: [
+    ["Gross sales", "inr", function (t) { return t.shopify_gross_sales; }],
+    ["Discounts", "inr", function (t) { return t.shopify_discounts; }],
+    ["Sales reversals", "inr", function (t) { return t.shopify_returns; }],
+    ["Net sales", "inr", function (t) { return t.ql_net_sales; }],
+    ["Taxes", "inr", function (t) { return t.shopify_taxes; }],
+    ["Total sales", "inr", function (t) { return t.shopify_total_sales; }, true]
+  ] },
+  { title: "ORDERS AND QUANTITY", colour: "sales", rows: [
+    ["Orders", "num", function (t) { return t.orders; }, true],
+    ["Quantity ordered", "num", function (t) { return t.pnl_qty; }],
+    ["Units per order", "dec", function (t) { return div_(t.pnl_qty, t.pnl_orders); }],
+    ["AOV", "inr", function (t) { return div_(t.shopify_total_sales, t.orders); }, true],
+    ["Cancelled orders", "num", function (t) { return t.pnl_cancelled_orders; }],
+    ["Cancellation rate", "pct", function (t) { return div_(t.pnl_cancelled_orders, t.pnl_orders); }]
+  ] },
+  { title: "TRAFFIC AND CONVERSION", colour: "traffic", rows: [
+    ["Sessions", "num", function (t) { return t.sessions; }],
+    ["Paid share of sessions", "pct", function (t) { return div_(t.sessions_paid, t.sessions); }],
+    ["Conversion rate", "pct2", function (t) { return div_(t.orders, t.sessions); }, true],
+    ["Sales per session", "inr", function (t) { return div_(t.shopify_total_sales, t.sessions); }]
+  ] },
+  { title: "NEW VS REPEAT CUSTOMERS", colour: "cust", rows: [
+    ["New customer orders", "num", function (t) { return t.new_customers; }],
+    ["Repeat customer orders", "num", function (t) { return Math.max(0, (t.orders || 0) - (t.new_customers || 0)); }],
+    ["New customer %", "pct", function (t) { return div_(t.new_customers, t.orders); }, true],
+    ["New customer sales", "inr", function (t) { return t.new_customer_revenue; }],
+    ["Repeat customer sales", "inr", function (t) { return Math.max(0, (t.revenue_attributed || 0) - (t.new_customer_revenue || 0)); }]
+  ] },
+  { title: "AD SPEND", colour: "spend", rows: [
+    ["Meta", "inr", function (t) { return t.meta_spend; }],
+    ["Google", "inr", function (t) { return t.google_spend; }],
+    ["Kwikchat", "inr", function (t) { return t.kwikchat_spend; }],
+    ["Total ad spend", "inr", function (t) { return t.spend; }, true],
+    ["Ad spend / order", "inr", function (t) { return div_(t.spend, t.orders); }, true],
+    ["Cost per new customer", "inr", function (t) { return div_(t.spend, t.new_customers); }],
+    ["Cost per session", "dec", function (t) { return div_(t.spend, t.sessions); }]
+  ] },
+  { title: "EFFICIENCY", colour: "spend", rows: [
+    ["ROAS  (total sales / ad spend)", "x", function (t) { return div_(t.shopify_total_sales, t.spend); }, true],
+    ["AMER  (new-customer sales / ad spend)", "x", function (t) { return div_(t.new_customer_revenue, t.spend); }, true],
+    ["Break-even ROAS  (modelled)", "x", function (t, p) { return p.beRoas; }]
+  ] },
+  { title: "P&L  (modelled below Total sales)", colour: "pnl", rows: [
+    ["Total sales", "inr", function (t, p) { return p.sales; }],
+    ["Allowances", "inr", function (t, p) { return -p.allowances; }],
+    ["Realisable sales", "inr", function (t, p) { return p.net; }],
+    ["COGS", "inr", function (t, p) { return -p.cogs; }],
+    ["Logistics", "inr", function (t, p) { return -p.logistics; }],
+    ["Payment fees", "inr", function (t, p) { return -p.pgFees; }],
+    ["Ad spend", "inr", function (t, p) { return -p.adSpend; }],
+    ["GST on ad spend", "inr", function (t, p) { return -p.adGst; }],
+    ["Exchanges", "inr", function (t, p) { return -p.exchange; }],
+    ["Silver coin", "inr", function (t, p) { return -p.coins; }],
+    ["Contribution margin", "inr", function (t, p) { return p.cm; }, true],
+    ["Contribution margin %", "pct", function (t, p) { return p.cmPct; }, true],
+    ["Contribution / order", "inr", function (t, p) { return p.cmPerOrder; }]
+  ] }
+];
+
+var FORMATS = {
+  inr: "₹#,##0;-₹#,##0", num: "#,##0", pct: "0.0%", pct2: "0.00%", x: '0.00"×"', dec: "0.00"
+};
+
+function fetchReport_(settings) {
+  var n = Math.max(1, Math.min(31, parseInt(settings["Days"], 10) || 3));
+  // Sheets may hand the end date back as a Date even from a text cell.
+  var raw = settings["Ending"];
+  var to = (raw instanceof Date) ? ymd_(raw) : String(raw || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) to = addDays_(ymd_(new Date()), -1);
+  var days = [];
+  for (var i = n - 1; i >= 0; i--) days.push(addDays_(to, -i));
+
+  // The window as one request, then each day: the Total column is the
+  // server's figure for the whole period, not a sum made here.
+  var base = API + "/admin/analytics/hourly-tracker?";
+  var urls = [base + "from_day=" + days[0] + "&day=" + to].concat(days.map(function (d) { return base + "day=" + d; }));
+  var res = UrlFetchApp.fetchAll(urls.map(function (u) { return { url: u, muteHttpExceptions: true }; }));
+  var parsed = res.map(function (r, i) {
+    if (r.getResponseCode() !== 200) throw new Error("Backend answered " + r.getResponseCode() + " for " + urls[i]);
+    return JSON.parse(r.getContentText()).today || {};
+  });
+  return {
+    days: days.map(function (d, i) { return { day: d, t: parsed[i + 1], p: pnl_(parsed[i + 1], settings) }; }),
+    total: { t: parsed[0], p: pnl_(parsed[0], settings) }
+  };
+}
+
+/* -------------------------------- render ------------------------------- */
+
+function refreshReport() {
+  var ss = SpreadsheetApp.getActive();
+  var settings = readSettings_(ss);
+  var R = fetchReport_(settings);
+  var cols = R.days.length + 2;                       // measure + days + total
+
+  var sh = ss.getSheetByName(REPORT) || ss.insertSheet(REPORT, 0);
+  sh.getCharts().forEach(function (c) { sh.removeChart(c); });
+  sh.clear();
+  sh.setHiddenGridlines(true);
+  sh.setColumnWidth(1, 290);
+  for (var c = 2; c <= cols; c++) sh.setColumnWidth(c, 130);
+
+  // ---- title
+  sh.getRange(1, 1).setValue("Consolidated Report").setFontSize(16).setFontWeight("bold");
+  sh.getRange(2, 1).setValue(label_(R.days[0].day) + "  →  " + label_(R.days[R.days.length - 1].day) + "  ·  IST")
+    .setFontColor("#5b6470");
+  sh.getRange(3, 1).setValue("Refreshed " + Utilities.formatDate(new Date(), TZ, "d MMM yyyy, HH:mm") + " IST")
+    .setFontColor("#8b94a1").setFontSize(9);
+
+  // ---- KPI cards: a label row over a value row, six to a line
+  var T = R.total.t, P = R.total.p;
+  var kpis = [
+    ["Total sales", T.shopify_total_sales, "inr", "sales"],
+    ["Orders", T.orders, "num", "sales"],
+    ["AOV", div_(T.shopify_total_sales, T.orders), "inr", "sales"],
+    ["Quantity ordered", T.pnl_qty, "num", "sales"],
+    ["Conversion rate", div_(T.orders, T.sessions), "pct2", "traffic"],
+    ["New customer %", div_(T.new_customers, T.orders), "pct", "cust"],
+    ["Ad spend", T.spend, "inr", "spend"],
+    ["Ad spend / order", div_(T.spend, T.orders), "inr", "spend"],
+    ["ROAS", div_(T.shopify_total_sales, T.spend), "x", "spend"],
+    ["AMER", div_(T.new_customer_revenue, T.spend), "x", "spend"],
+    ["Contribution margin", P.cm, "inr", "pnl"],
+    ["Contribution margin %", P.cmPct, "pct", "pnl"]
+  ];
+  var kpiCols = 6, kpiTop = 5;
+  for (var k = 0; k < kpiCols; k++) sh.setColumnWidth(cols + 2 + k, 150);
+  kpis.forEach(function (kp, i) {
+    var row = kpiTop + Math.floor(i / kpiCols) * 3, col = cols + 2 + (i % kpiCols);
+    sh.getRange(row, col).setValue(kp[0].toUpperCase()).setFontSize(8).setFontColor("#ffffff")
+      .setBackground(COLOURS[kp[3]]).setFontWeight("bold").setHorizontalAlignment("left");
+    sh.getRange(row + 1, col).setValue(kp[1] == null ? "" : kp[1]).setNumberFormat(FORMATS[kp[2]])
+      .setFontSize(15).setFontWeight("bold").setHorizontalAlignment("left")
+      .setBackground(tint_(COLOURS[kp[3]], 0.10));
+  });
+
+  // ---- day-wise table
+  var top = 5;
+  var head = ["Measure"].concat(R.days.map(function (d) { return label_(d.day); }), ["Total"]);
+  sh.getRange(top, 1, 1, cols).setValues([head]).setFontWeight("bold").setFontSize(9)
+    .setFontColor("#5b6470").setBackground("#f6f7f9").setHorizontalAlignment("right");
+  sh.getRange(top, 1).setHorizontalAlignment("left");
+  var r = top + 1;
+  SECTIONS.forEach(function (sec) {
+    var colour = COLOURS[sec.colour];
+    sh.getRange(r, 1, 1, cols).merge().setValue(sec.title).setFontWeight("bold").setFontSize(9)
+      .setFontColor(colour).setBackground(tint_(colour, 0.20));
+    r++;
+    var values = sec.rows.map(function (row) {
+      return [row[0]].concat(R.days.map(function (d) { return blank_(row[2](d.t, d.p)); }),
+                             [blank_(row[2](R.total.t, R.total.p))]);
+    });
+    sh.getRange(r, 1, values.length, cols).setValues(values).setBackground(tint_(colour, 0.06));
+    sec.rows.forEach(function (row, i) {
+      sh.getRange(r + i, 2, 1, cols - 1).setNumberFormat(FORMATS[row[1]]).setHorizontalAlignment("right");
+      if (row[3]) sh.getRange(r + i, 1, 1, cols).setFontWeight("bold").setBackground(tint_(colour, 0.13));
+    });
+    r += values.length;
+  });
+  sh.getRange(top, cols, r - top, 1).setFontWeight("bold")
+    .setBorder(null, true, null, null, null, null, "#c9ced6", SpreadsheetApp.BorderStyle.SOLID);
+  sh.setFrozenRows(top);
+  sh.setFrozenColumns(1);
+
+  // ---- chart data, on its own hidden tab
+  var ds = ss.getSheetByName(DATA) || ss.insertSheet(DATA);
+  ds.clear();
+  var rows = [["Day", "Total sales", "Ad spend", "Orders", "ROAS", "AMER", "New customer orders",
+               "Repeat customer orders", "Contribution margin", "AOV", "Conversion rate"]];
+  R.days.forEach(function (d) {
+    var t = d.t;
+    rows.push([label_(d.day), t.shopify_total_sales || 0, t.spend || 0, t.orders || 0,
+               div_(t.shopify_total_sales, t.spend) || 0, div_(t.new_customer_revenue, t.spend) || 0,
+               t.new_customers || 0, Math.max(0, (t.orders || 0) - (t.new_customers || 0)), d.p.cm || 0,
+               div_(t.shopify_total_sales, t.orders) || 0, div_(t.orders, t.sessions) || 0]);
+  });
+  ds.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
+  ds.hideSheet();
+  var nRows = rows.length;
+  var day = ds.getRange(1, 1, nRows, 1);
+  function col(i) { return ds.getRange(1, i, nRows, 1); }
+
+  // ---- charts, to the right of the table, under the cards
+  var chartCol = cols + 2, chartRow = kpiTop + 7;
+  function chart(title, ranges, type, colours, rowOffset, colOffset, stacked) {
+    var b = sh.newChart().setChartType(type).addRange(day);
+    ranges.forEach(function (x) { b = b.addRange(x); });
+    b = b.setNumHeaders(1).setOption("title", title).setOption("colors", colours)
+         .setOption("legend", { position: ranges.length > 1 ? "top" : "none" })
+         .setOption("width", 440).setOption("height", 260)
+         .setOption("vAxis", { minValue: 0 });
+    if (stacked) b = b.setOption("isStacked", true);
+    sh.insertChart(b.setPosition(chartRow + rowOffset, chartCol + colOffset, 0, 0).build());
+  }
+  var COL = Charts.ChartType.COLUMN;
+  chart("Total sales and ad spend", [col(2), col(3)], COL, [COLOURS.sales, COLOURS.spend], 0, 0);
+  chart("ROAS and AMER", [col(5), col(6)], COL, [COLOURS.spend, "#8fb0ea"], 0, 3);
+  chart("New vs repeat customer orders", [col(7), col(8)], COL, [COLOURS.cust, "#8b94a1"], 14, 0, true);
+  chart("Contribution margin", [col(9)], COL, [COLOURS.pnl], 14, 3);
+  chart("AOV", [col(10)], COL, [COLOURS.sales], 28, 0);
+  chart("Conversion rate", [col(11)], COL, [COLOURS.traffic], 28, 3);
+
+  ss.setActiveSheet(sh);
+  ss.toast("Report refreshed for " + R.days[0].day + " to " + R.days[R.days.length - 1].day + ".");
+}
+
+function blank_(v) { return (v === null || v === undefined || (typeof v === "number" && !isFinite(v))) ? "" : v; }
+
+// A colour mixed towards white: tint_("#0f8a4d", 0.1) is a 10% wash.
+function tint_(hex, amount) {
+  var n = parseInt(hex.slice(1), 16);
+  function ch(v) { return Math.round(255 - (255 - v) * amount); }
+  var out = (ch(n >> 16 & 255) << 16) | (ch(n >> 8 & 255) << 8) | ch(n & 255);
+  return "#" + ("000000" + out.toString(16)).slice(-6);
+}
