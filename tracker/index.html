@@ -1030,6 +1030,7 @@
       <button id="view-qty" role="tab" aria-selected="false">Quantity</button>
       <button id="view-land" role="tab" aria-selected="false">Landing Pages</button>
       <button id="view-landcr" role="tab" aria-selected="false">Landing Pages by Ads</button>
+      <button id="view-report" role="tab" aria-selected="false">Consolidated Report</button>
     </div>
     <div class="f dpf" id="f-day"><span class="k">Period</span>
       <button type="button" class="dpb" id="day-btn" aria-haspopup="dialog"
@@ -1123,6 +1124,13 @@
   <!-- shortcut: landing.html is embedded whole rather than merged in, so its
        ids, styles and fetches cannot collide with this page's. Merge it when
        the two need to share the Period control. -->
+  <!-- report.html, embedded whole like the landing views. It has its
+       own Days and Ending controls, so the Period above is hidden. -->
+  <div id="reportcard" hidden>
+    <iframe id="reportframe" title="Consolidated Report"
+            style="width:100%;height:calc(100vh - 130px);min-height:640px;border:0;display:block"></iframe>
+  </div>
+
   <div id="landcrcard" hidden>
     <iframe id="landcrframe" title="Landing Pages by Ads"
             style="width:100%;height:calc(100vh - 130px);min-height:640px;border:0;display:block"></iframe>
@@ -2307,6 +2315,7 @@ function applyView() {
   $("view-qty").setAttribute("aria-selected", String(VIEW === "qty"));
   $("view-land").setAttribute("aria-selected", String(VIEW === "land"));
   $("view-landcr").setAttribute("aria-selected", String(VIEW === "landcr"));
+  $("view-report").setAttribute("aria-selected", String(VIEW === "report"));
   // Hiding only. Showing is the drawing code's job, so a card with
   // nothing to show stays hidden rather than flashing empty -- and
   // render() below re-applies the gate anyway.
@@ -2317,6 +2326,7 @@ function applyView() {
   if (VIEW !== "qty") $("qtycard").hidden = true;
   $("landcard").hidden = VIEW !== "land";
   $("landcrcard").hidden = VIEW !== "landcr";
+  $("reportcard").hidden = VIEW !== "report";
   // The footnote belongs to the Hourly Tracker and explains ITS
   // columns. Left on screen under another section it describes figures
   // that are not there, which is worse than no note at all. render()
@@ -2332,7 +2342,7 @@ function applyView() {
   // now has ONE block that does -- the shipment standing -- so its
   // Period control comes back while Compare stays away: nothing on
   // that tab is measured against another window.
-  const dayless = VIEW === "inv";
+  const dayless = VIEW === "inv" || VIEW === "report";
   $("f-day").hidden = dayless || false;
   // Landing Pages reads the Period like every other tab, but measures
   // nothing against another window.
@@ -2342,6 +2352,11 @@ function applyView() {
   if (VIEW === "inv") $("f-day").hidden = true;
   // Inventory does not move hour to hour and is a separate request, so
   // it is fetched once and then redrawn from memory.
+  if (VIEW === "report") {
+    const f = $("reportframe");
+    if (!f.getAttribute("src")) f.src = "report.html?embed=1&api=" + encodeURIComponent(apiBase());
+    return;
+  }
   if (VIEW === "inv") { loadInventory(); return; }
   if (VIEW === "coin") { loadCoins(); return; }
   if (VIEW === "qty") { loadQty(); return; }
@@ -2360,6 +2375,7 @@ $("view-coin").onclick = () => { if (VIEW !== "coin") { VIEW = "coin"; applyView
 $("view-qty").onclick = () => { if (VIEW !== "qty") { VIEW = "qty"; applyView(); } };
 $("view-land").onclick = () => { if (VIEW !== "land") { VIEW = "land"; applyView(); } };
 $("view-landcr").onclick = () => { if (VIEW !== "landcr") { VIEW = "landcr"; applyView(); } };
+$("view-report").onclick = () => { if (VIEW !== "report") { VIEW = "report"; applyView(); } };
 
 // The day row and every hour row both come through here, so the summary
 // cannot drift from the breakdown beneath it.
@@ -5798,7 +5814,7 @@ $("theme").onclick = () => {
   el.setAttribute("data-theme", next);
   try { localStorage.setItem("tracker_theme", next); } catch {}
   // Same origin, so the embedded Landing Pages view follows the toggle.
-  for (const id of ["landframe", "landcrframe"]) {
+  for (const id of ["landframe", "landcrframe", "reportframe"]) {
     try { $(id).contentDocument.documentElement.dataset.theme = next; } catch {}
   }
 };
