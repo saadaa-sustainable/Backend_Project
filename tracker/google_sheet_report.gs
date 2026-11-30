@@ -43,6 +43,8 @@ var DEFAULTS = [
   ["Days", 3, "How many days to report (ending on the date below)"],
   ["Ending", "", "Last day, as YYYY-MM-DD. Blank = yesterday"],
   ["From", "", "First day, as YYYY-MM-DD. If set, it replaces Days (e.g. 2026-10-30)"],
+  ["Tote offer from", "2026-11-19", "First day the tote offer was live, as YYYY-MM-DD"],
+  ["Tote offer to", "2026-11-20", "Last day the tote offer was live. Blank both for the campaigns' span"],
   ["COGS rate", 0.28, "Share of realisable sales"],
   ["Logistics per order", 120, "Rupees"],
   ["Payment fee rate", 0.01, "Share of realisable sales"],
@@ -88,13 +90,15 @@ function readSettings_(ss) {
     sh.getRange(1, 1, 1, 3).setValues([["Setting", "Value", "Note"]]).setFontWeight("bold");
     sh.getRange(2, 1, DEFAULTS.length, 3).setValues(DEFAULTS);
     sh.setColumnWidth(1, 200); sh.setColumnWidth(3, 340);
-    sh.getRange(3, 2, 2, 1).setNumberFormat("@");    // the two dates stay text
+    sh.getRange(3, 2, 4, 1).setNumberFormat("@");    // the date cells stay text
   }
   var have = sh.getRange(1, 1, Math.max(1, sh.getLastRow()), 1).getValues().map(function (r) { return String(r[0]); });
   DEFAULTS.forEach(function (d) {
     if (have.indexOf(d[0]) < 0) {
       sh.appendRow(d);
-      if (d[0] === "From" || d[0] === "Ending") sh.getRange(sh.getLastRow(), 2).setNumberFormat("@");
+      if (/^(From|Ending|Tote offer)/.test(d[0])) {
+        sh.getRange(sh.getLastRow(), 2).setNumberFormat("@").setValue(d[1]);
+      }
     }
   });
   var out = {};
@@ -309,7 +313,10 @@ function refreshReport() {
   // the offer ran on its own dates, which need not sit inside a campaign.
   var starts = camps.map(function (c) { return c.days[0]; }).sort();
   var ends = camps.map(function (c) { return c.days[c.days.length - 1]; }).sort();
-  renderTote_(ss, TOTE, "Tote Offer", starts[0], ends[ends.length - 1]);
+  // ...unless Settings names the offer's own dates, which it does by default.
+  var tFrom = dayOf_(settings["Tote offer from"]), tTo = dayOf_(settings["Tote offer to"]);
+  if (tFrom && tTo && tFrom <= tTo) renderTote_(ss, TOTE, "Tote Offer", tFrom, tTo);
+  else renderTote_(ss, TOTE, "Tote Offer", starts[0], ends[ends.length - 1]);
 
   ss.setActiveSheet(first);
   ss.toast("Refreshed: " + camps.map(function (c) {
