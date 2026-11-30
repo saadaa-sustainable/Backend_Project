@@ -317,7 +317,9 @@ function refreshReport() {
   var ends = camps.map(function (c) { return c.days[c.days.length - 1]; }).sort();
   // ...unless Settings names the offer's own dates, which it does by default.
   var tFrom = dayOf_(settings["Tote offer from"]), tTo = dayOf_(settings["Tote offer to"]);
-  if (tFrom && tTo && tFrom <= tTo) renderTote_(ss, TOTE, "Tote Offer", tFrom, tTo);
+  // A fixed comparison, when its code is present, replaces the live tote tab.
+  if (typeof buildToteComparison === "function") buildToteComparison();
+  else if (tFrom && tTo && tFrom <= tTo) renderTote_(ss, TOTE, "Tote Offer", tFrom, tTo);
   else renderTote_(ss, TOTE, "Tote Offer", starts[0], ends[ends.length - 1]);
 
   // The offer analysis ships as a separate block of code; rebuild its tab when present.
