@@ -21,6 +21,7 @@ var TZ = "Asia/Kolkata";
 var REPORT = "Consolidated Report";
 var SETTINGS = "Settings";
 var DATA = "Report data";      // feeds the charts; hidden
+var CHARTS = "Charts";           // the line plots
 
 // The Live P&L tab's defaults. Rates are fractions: 0.28 is 28%.
 var DEFAULTS = [
@@ -301,13 +302,15 @@ function refreshReport() {
   var ds = ss.getSheetByName(DATA) || ss.insertSheet(DATA);
   ds.clear();
   var rows = [["Day", "Total sales", "Ad spend", "Orders", "ROAS", "AMER", "New customer orders",
-               "Repeat customer orders", "Contribution margin", "AOV", "Conversion rate"]];
+               "Repeat customer orders", "Contribution margin", "AOV", "Conversion rate",
+               "Ad spend / order", "New customer %", "Quantity ordered"]];
   R.days.forEach(function (d) {
     var t = d.t;
     rows.push([label_(d.day), t.shopify_total_sales || 0, t.spend || 0, t.orders || 0,
                div_(t.shopify_total_sales, t.spend) || 0, div_(t.new_customer_revenue, t.spend) || 0,
                t.new_customers || 0, Math.max(0, (t.orders || 0) - (t.new_customers || 0)), d.p.cm || 0,
-               div_(t.shopify_total_sales, t.orders) || 0, div_(t.orders, t.sessions) || 0]);
+               div_(t.shopify_total_sales, t.orders) || 0, div_(t.orders, t.sessions) || 0,
+               div_(t.spend, t.orders) || 0, div_(t.new_customers, t.orders) || 0, t.pnl_qty || 0]);
   });
   ds.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
   ds.hideSheet();
@@ -315,25 +318,52 @@ function refreshReport() {
   var day = ds.getRange(1, 1, nRows, 1);
   function col(i) { return ds.getRange(1, i, nRows, 1); }
 
-  // ---- charts, to the right of the table, under the cards
-  var chartCol = cols + 2, chartRow = kpiTop + 7;
-  function chart(title, ranges, type, colours, rowOffset, colOffset, stacked) {
-    var b = sh.newChart().setChartType(type).addRange(day);
+  // ---- charts, on a tab of their own: line plots, three to a row
+  var cs = ss.getSheetByName(CHARTS) || ss.insertSheet(CHARTS, 1);
+  cs.getCharts().forEach(function (c) { cs.removeChart(c); });
+  cs.clear();
+  cs.setHiddenGridlines(true);
+  cs.getRange(1, 1).setValue("Consolidated Report — trends").setFontSize(16).setFontWeight("bold");
+  cs.getRange(2, 1).setValue(label_(R.days[0].day) + "  →  " + label_(R.days[R.days.length - 1].day) + "  ·  IST")
+    .setFontColor("#5b6470");
+  var CW = 470, CH = 300, PER_ROW = 3, COLS_PER = 5, ROWS_PER = 16;
+  for (var cc = 1; cc <= PER_ROW * COLS_PER; cc++) cs.setColumnWidth(cc, Math.round((CW + 20) / COLS_PER));
+  var placed = 0;
+  // format: a Google Charts number pattern for the axis and the point labels.
+  function line(title, ranges, colours, format) {
+    var b = cs.newChart().setChartType(Charts.ChartType.LINE).addRange(day);
     ranges.forEach(function (x) { b = b.addRange(x); });
-    b = b.setNumHeaders(1).setOption("title", title).setOption("colors", colours)
+    b = b.setNumHeaders(1)
+         .setOption("title", title)
+         .setOption("titleTextStyle", { fontSize: 14, bold: true, color: "#15181c" })
+         .setOption("colors", colours)
          .setOption("legend", { position: ranges.length > 1 ? "top" : "none" })
-         .setOption("width", 440).setOption("height", 260)
-         .setOption("vAxis", { minValue: 0 });
-    if (stacked) b = b.setOption("isStacked", true);
-    sh.insertChart(b.setPosition(chartRow + rowOffset, chartCol + colOffset, 0, 0).build());
+         .setOption("width", CW).setOption("height", CH)
+         .setOption("lineWidth", 3).setOption("pointSize", 7)
+         .setOption("curveType", "none")
+         .setOption("vAxis", { format: format, minValue: 0, gridlines: { color: "#eef0f3" },
+                               textStyle: { color: "#5b6470", fontSize: 11 } })
+         .setOption("hAxis", { textStyle: { color: "#5b6470", fontSize: 11 } })
+         .setOption("chartArea", { left: 70, top: 55, width: "80%", height: "65%" });
+    // Every point carries its value, so the chart reads without hovering.
+    var series = {};
+    ranges.forEach(function (_, i) { series[i] = { dataLabel: "value", dataLabelPlacement: "above" }; });
+    b = b.setOption("series", series);
+    var r0 = 4 + Math.floor(placed / PER_ROW) * ROWS_PER, c0 = 1 + (placed % PER_ROW) * COLS_PER;
+    cs.insertChart(b.setPosition(r0, c0, 0, 0).build());
+    placed++;
   }
-  var COL = Charts.ChartType.COLUMN;
-  chart("Total sales and ad spend", [col(2), col(3)], COL, [COLOURS.sales, COLOURS.spend], 0, 0);
-  chart("ROAS and AMER", [col(5), col(6)], COL, [COLOURS.spend, "#8fb0ea"], 0, 3);
-  chart("New vs repeat customer orders", [col(7), col(8)], COL, [COLOURS.cust, "#8b94a1"], 14, 0, true);
-  chart("Contribution margin", [col(9)], COL, [COLOURS.pnl], 14, 3);
-  chart("AOV", [col(10)], COL, [COLOURS.sales], 28, 0);
-  chart("Conversion rate", [col(11)], COL, [COLOURS.traffic], 28, 3);
+  var RUPEE = "₹#,##0", SHORT = "short";
+  line("Total sales and ad spend", [col(2), col(3)], [COLOURS.sales, COLOURS.spend], SHORT);
+  line("Orders", [col(4)], [COLOURS.sales], "#,##0");
+  line("Quantity ordered", [col(14)], [COLOURS.sales], "#,##0");
+  line("ROAS and AMER", [col(5), col(6)], [COLOURS.spend, "#8fb0ea"], '0.00"×"');
+  line("Ad spend / order", [col(12)], [COLOURS.spend], RUPEE);
+  line("AOV", [col(10)], [COLOURS.sales], RUPEE);
+  line("Conversion rate", [col(11)], [COLOURS.traffic], "0.00%");
+  line("New vs repeat customer orders", [col(7), col(8)], [COLOURS.cust, "#8b94a1"], "#,##0");
+  line("New customer %", [col(13)], [COLOURS.cust], "0.0%");
+  line("Contribution margin", [col(9)], [COLOURS.pnl], SHORT);
 
   ss.setActiveSheet(sh);
   ss.toast("Report refreshed for " + R.days[0].day + " to " + R.days[R.days.length - 1].day + ".");
