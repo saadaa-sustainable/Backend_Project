@@ -330,7 +330,8 @@ function renderReport_(ss, R, reportName, title, chartsName, dataName) {
   var cols = R.days.length + 2;                       // measure + days + total
 
   var sh = ss.getSheetByName(reportName) || ss.insertSheet(reportName, 0);
-  sh.getCharts().forEach(function (c) { sh.removeChart(c); });
+  // A chart whose data tab was deleted throws "Sheet ... not found" on removal.
+  try { sh.getCharts().forEach(function (c) { sh.removeChart(c); }); } catch (e) {}
   sh.clear();
   sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();   // merges an earlier run left
   sh.setFrozenRows(0); sh.setFrozenColumns(0);
@@ -423,9 +424,11 @@ function renderReport_(ss, R, reportName, title, chartsName, dataName) {
   function col(i) { return ds.getRange(1, i, nRows, 1); }
 
   // ---- charts, on a tab of their own: line plots, three to a row
-  var cs = ss.getSheetByName(chartsName) || ss.insertSheet(chartsName, 1);
-  cs.getCharts().forEach(function (c) { cs.removeChart(c); });
-  cs.clear();
+  // Rebuilt from scratch: removing a chart whose data tab was deleted throws
+  // "Sheet ... not found", and deleting the tab does not.
+  var oldCharts = ss.getSheetByName(chartsName);
+  if (oldCharts) ss.deleteSheet(oldCharts);
+  var cs = ss.insertSheet(chartsName, 1);
   cs.setHiddenGridlines(true);
   cs.getRange(1, 1).setValue(title + " — trends").setFontSize(16).setFontWeight("bold");
   cs.getRange(2, 1).setValue(label_(R.days[0].day) + "  →  " + label_(R.days[R.days.length - 1].day) + "  ·  IST")
