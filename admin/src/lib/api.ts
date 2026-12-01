@@ -3970,6 +3970,60 @@ export function fetchLandingHourly(
   );
 }
 
+/** One Meta ad, or (in `pages`) one landing page with its ads rolled up.
+ *  Spend is by ad id; sessions and orders by the ad id in utm_content. */
+export interface LandingAdRow {
+  ad_id: string;
+  ad_name: string | null;
+  campaign_name: string | null;
+  /** The page the ad map names for the ad. Null when the ad is unmapped. */
+  landing_page_path: string | null;
+  spend: number;
+  impressions: number;
+  sessions: number;
+  bounce_rate: number | null;
+  atc_rate: number | null;
+  /** Where most of the ad's sessions really landed, per Shopify. */
+  seen_page: string | null;
+  /** match | mismatch | unmapped | no_sessions */
+  page_status: string | null;
+  orders: number;
+  revenue: number;
+  new_sales: number;
+  rep_sales: number;
+  quantity: number;
+  cvr: number | null;
+  roas: number | null;
+  /** Present on page rows only. */
+  ad_count?: number;
+}
+
+export interface LandingAdsResponse {
+  funnel: { store_sales: number; ad_sales: number; mapped_sales: number };
+  pages: LandingAdRow[];
+  ads: LandingAdRow[];
+  totals: LandingAdRow;
+  ad_count: number;
+  from_day: string;
+  to_day: string;
+  empty: boolean;
+}
+
+/** "landing-creatives", not "landing-ads": ad blockers drop any request
+ *  whose URL contains "-ads". */
+export function fetchLandingAds(
+  params: { day?: string; from_day?: string; limit?: number } = {},
+): Promise<LandingAdsResponse> {
+  const qs = new URLSearchParams();
+  if (params.day) qs.set("day", params.day);
+  if (params.from_day) qs.set("from_day", params.from_day);
+  if (params.limit) qs.set("limit", String(params.limit));
+  const q = qs.toString();
+  return request<LandingAdsResponse>(
+    `/admin/analytics/landing-creatives${q ? `?${q}` : ""}`,
+  );
+}
+
 /* ------------------------------------------------------------------ *
  * Kwikchat spend import                                              *
  * ------------------------------------------------------------------ */
