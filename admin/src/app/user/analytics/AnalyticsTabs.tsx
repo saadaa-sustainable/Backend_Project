@@ -32,6 +32,7 @@ const UntestedAssets = dynamic(() => import("./UntestedAssets").then((m) => m.Un
 const CampaignTracker = dynamic(() => import("./CampaignTracker").then((m) => m.CampaignTracker), { loading: TabLoading });
 const HourlyTracker = dynamic(() => import("./HourlyTracker").then((m) => m.HourlyTracker), { loading: TabLoading });
 const HourlyLanding = dynamic(() => import("./HourlyLanding").then((m) => m.HourlyLanding), { loading: TabLoading });
+const HourlyLandingAds = dynamic(() => import("./HourlyLandingAds").then((m) => m.HourlyLandingAds), { loading: TabLoading });
 const LivePnlSection = dynamic(() => import("./LivePnlSection").then((m) => m.LivePnlSection), { loading: TabLoading });
 const ShopifyAnalytics = dynamic(() => import("./ShopifyAnalytics").then((m) => m.ShopifyAnalytics), { loading: TabLoading });
 const Help = dynamic(() => import("./Help").then((m) => m.Help), { loading: TabLoading });
@@ -67,6 +68,8 @@ const TAB_META: Record<Tab, { label: string; render: () => React.ReactNode }> = 
   "hourly-tracker": { label: "Hourly Tracker", render: () => <HourlyTracker /> },
   // Next to Hourly Tracker, deliberately: same hours, one level down.
   "hourly-landing": { label: "Hourly Landing Pages", render: () => <HourlyLanding /> },
+  // "landing-by-ads", not "...-ads" at the end: ad blockers hide those.
+  "landing-by-ads": { label: "Landing Pages by Ads", render: () => <HourlyLandingAds /> },
   "live-pnl": { label: "Live P&L", render: () => <LivePnlSection /> },
   instagram: { label: "Instagram", render: () => <Instagram /> },
   "shopify-analytics": { label: "Shopify Analytics", render: () => <ShopifyAnalytics /> },
