@@ -21,8 +21,11 @@ def db():
             revenue REAL, days_to_convert INTEGER, total_sessions INTEGER);
         CREATE TABLE insights_daily_by_ad(ad_id TEXT, day TEXT, spend REAL);
         CREATE TABLE insights_daily_by_adset(adset_id TEXT, day TEXT, spend REAL);
-        CREATE TABLE ad_lifecycle(ad_id TEXT, ad_name TEXT);
+        CREATE TABLE insights_daily_by_campaign(campaign_id TEXT, day TEXT, spend REAL);
+        -- Each ad's parents: ad set and campaign roll the AD up through these.
+        CREATE TABLE ad_lifecycle(ad_id TEXT, ad_name TEXT, adset_id TEXT, campaign_id TEXT);
         CREATE TABLE meta_adsets(adset_id TEXT, adset_name TEXT);
+        CREATE TABLE meta_campaigns(campaign_id TEXT, campaign_name TEXT);
         -- utm_content holds ad NAMES and third-party tokens as well as
         -- ad ids, so the ad grain resolves through this before grouping.
         -- See scripts/refresh_ad_token_resolution.py.
@@ -56,13 +59,18 @@ def db():
         conn.execute("INSERT INTO insights_daily_by_ad VALUES (?,?,?)", (entity, day, amount))
         conn.execute("INSERT INTO insights_daily_by_adset VALUES (?,?,?)", (entity, day, amount * 2))
     for entity in ("a", "b", "c", "d", "e", "idle"):
-        conn.execute("INSERT INTO ad_lifecycle VALUES (?,?)", (entity, "Ad " + entity))
+        # One ad per ad set, named alike; ads a and b share campaign X.
+        conn.execute("INSERT INTO ad_lifecycle VALUES (?,?,?,?)",
+                     (entity, "Ad " + entity, entity, "X" if entity in "ab" else "Y"))
         conn.execute("INSERT INTO meta_adsets VALUES (?,?)", (entity, "Set " + entity))
         # Every id resolves to itself, which is the ordinary case: these
         # fixtures use ids, so the resolver must be a pass-through and
         # leave every figure in this file unchanged.
         conn.execute("INSERT INTO ad_token_resolution VALUES (?,?,?,?,?)",
                      (entity, entity, "id", "Ad " + entity, None))
+    for camp, amount in (("X", 5000), ("Y", 3000)):
+        conn.execute("INSERT INTO meta_campaigns VALUES (?,?)", (camp, "Campaign " + camp))
+        conn.execute("INSERT INTO insights_daily_by_campaign VALUES (?,?,?)", (camp, "2026-10-01", amount))
     # 'unknown' is a token nothing resolves -- it must survive the join
     # rather than being dropped, since those are real orders.
     conn.execute("INSERT INTO ad_token_resolution VALUES (?,?,?,?,?)",
@@ -112,6 +120,35 @@ def test_only_one_journey_side_does_not_claim_both_spends(db, grain):
     assert rows["c"]["last_click_spend"] > 0
     assert rows["c"]["first_click_roas"] is None
     assert rows["c"]["last_click_roas"] is None  # Below the ₹1,000 floor.
+
+
+def test_campaign_grain_is_the_ads_rolled_up_to_their_campaign(db):
+    rows = query(db, "campaign")
+    assert set(rows) == {"X", "Y"}
+    # a and b opened 600 + 400; d, e and idle opened 500 + 0 + 90.
+    assert rows["X"]["first_click_revenue"] == 1000
+    assert rows["Y"]["first_click_revenue"] == 590
+    assert rows["X"]["last_click_revenue"] == 1190
+    assert rows["Y"]["last_click_revenue"] == 400
+    # Same paired orders as ad grain, so both columns total alike.
+    # The three id grains are the same orders at three levels.
+    ad, adset = query(db, "ad"), query(db, "adset")
+    for col in ("first_click_revenue", "last_click_revenue"):
+        assert (sum(r[col] for r in rows.values()) == sum(r[col] for r in ad.values())
+                == sum(r[col] for r in adset.values()) == 1590)
+    assert rows["X"]["label"] == "Campaign X"
+    assert rows["X"]["first_click_roas"] == pytest.approx(1000 / 5000)
+
+
+def test_an_ad_meta_never_told_us_about_is_in_none_of_the_three_levels(db):
+    # A third-party token in utm_content has no campaign, so counting it
+    # at ad level alone would make the levels disagree.
+    db.execute("INSERT INTO shopify_order_clicks VALUES (?,?,?,?,?,?,?,?,?,?)",
+               ("2026-10-01 12:00:00", "kwik", "kwik", "tok", "tok", "tok", "tok", 700, 1, 1))
+    for grain in ("ad", "adset", "campaign"):
+        rows = query(db, grain)
+        assert "tok" not in rows
+        assert sum(r["first_click_revenue"] for r in rows.values()) == 1590
 
 
 def test_missing_spend_and_zero_revenue_do_not_change_order_presence(db):

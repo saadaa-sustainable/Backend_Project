@@ -1194,7 +1194,7 @@ export interface FirstClickRow {
    *  resolves, falling back to the raw id where it does not. */
   label: string;
   /** Meta's own ad id, at ad grain, where the entity is an id Meta has told
-   *  us about. Null at source and ad set grain, and null for the kwikengage,
+   *  us about. Null at source, ad set and campaign grain, and null for the kwikengage,
    *  sagepilot-ai, affiliate and google tokens that share utm_content with
    *  real ad ids — a dash there, never a token dressed up as an ad id. */
   ad_id: string | null;
@@ -1261,7 +1261,7 @@ export interface FirstClickResponse {
 }
 
 export interface FirstClickParams {
-  /** "source" | "ad" | "adset" — what the journey's two ends are keyed on. */
+  /** "source" | "ad" | "adset" | "campaign" — what the journey's two ends are keyed on. */
   grain?: string;
   from_date?: string;
   to_date?: string;

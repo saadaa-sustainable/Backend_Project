@@ -47,12 +47,13 @@ import { SectionHeader, FilterRule, FilterCell, FieldLabel, FigureBand, filterCo
  *  inside one channel, between its own creatives, and the source view
  *  hides every one of them.
  *
- *  Campaign is absent on purpose — GA4's campaign id carries a
- *  per-session suffix, so first and last never match and the grain
- *  reported every campaign handing off 100% of its orders. */
+ *  Ad set and campaign are the ad rolled up to its own parents, never
+ *  GA4's campaign id — that carries a per-session suffix, so first and
+ *  last never match and every campaign looked like a 100% hand-off. */
 const GRAIN_OPTIONS: { value: string; label: string }[] = [
   { value: "ad", label: "Ad" },
   { value: "adset", label: "Ad set" },
+  { value: "campaign", label: "Campaign" },
   { value: "source", label: "Source" },
 ];
 
@@ -224,7 +225,7 @@ export function FirstClick() {
   }, [chartView, grain, fromDate, toDate]);
 
   const pct = ordersTotal ? (reattributed * 100) / ordersTotal : 0;
-  const grainNoun = grain === "ad" ? "Ad" : grain === "adset" ? "Ad set" : "Source";
+  const grainNoun = grain === "ad" ? "Ad" : grain === "adset" ? "Ad set" : grain === "campaign" ? "Campaign" : "Source";
 
   /** One scale for both series, so a day's opened and closed columns are
    *  read against each other rather than each against its own max.

@@ -36,7 +36,7 @@ def test_the_day_wise_endpoint_is_registered_apart_from_the_table():
     # A separate endpoint, not a third `basis`: at window level the clamp
     # produces exactly the numbers `basis='order'` already gives, so a
     # third option on that selector would be an inert control.
-    assert set(analytics._FIRST_CLICK_GRAINS) == {"source", "ad", "adset"}
+    assert set(analytics._FIRST_CLICK_GRAINS) == {"source", "ad", "adset", "campaign"}
     assert "first_touch_clamped" not in str(analytics.FirstClickResponse.model_fields)
 
 
@@ -59,7 +59,7 @@ async def test_an_unknown_grain_is_refused_before_any_query(grain, monkeypatch):
 
     with pytest.raises(HTTPException) as e:
         await analytics.get_first_click_daily.__wrapped__(
-            type("S", (), {"execute": forbidden})(), grain="campaign")
+            type("S", (), {"execute": forbidden})(), grain="account")
     assert e.value.status_code == 400
 
 
