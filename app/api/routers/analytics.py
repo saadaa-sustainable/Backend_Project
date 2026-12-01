@@ -2528,32 +2528,33 @@ class SourceBreakdown(BaseModel):
 # itself carries, mapped to an ad by shopify_order_attribution. GA4's
 # own last click was a second, conflicting answer and has been dropped
 # from the database entirely.
+# An ad's campaign: its own, else the one its sibling ads in the same
+# ad set carry (ad_lifecycle leaves campaign_id empty on some ads).
+_FC_CAMP_F = "COALESCE(pf.p_campaign, cf.c_campaign)"
+_FC_CAMP_L = "COALESCE(pl.p_campaign, cl.c_campaign)"
+
 _FIRST_CLICK_GRAINS = {
     "source": ("COALESCE(NULLIF(btrim(first_source), ''), '(none)')",
                "COALESCE(NULLIF(btrim(last_source), ''), '(none)')"),
-    # Resolved, not raw. utm_content is whatever the ad's URL template
-    # produced, so the column holds ad ids, ad NAMES, third-party tokens
-    # and the occasional unexpanded {{ad.id}}. A name never matched
-    # ad_lifecycle, so those orders sat under a row labelled with the
-    # raw name, carrying no spend and therefore no ROAS, while the real
-    # ad's row was missing that revenue. ad_token_resolution maps a name
-    # back to its id where that is unambiguous and leaves it alone where
-    # it is not -- see scripts/refresh_ad_token_resolution.py.
-    "ad":      ("COALESCE(rf.resolved_ad_id, first_ad_id)",
-                "COALESCE(rl.resolved_ad_id, last_ad_id)"),
-    # Ad set and campaign are the AD rolled up to its own parents, read
-    # from ad_lifecycle, so the three id grains describe the same orders
-    # at three levels. The order's own ad set id is the fallback where
-    # the ad does not resolve; the campaign then comes from that ad set.
-    "adset":    ("COALESCE(pf.p_adset, first_adset_id)",
-                 "COALESCE(pl.p_adset, last_adset_id)"),
+    # The three id grains are ONE set of orders at three levels: an end
+    # counts only when its ad is one Meta has told us about AND that ad's
+    # campaign is known, so ad, ad set and campaign total the same revenue.
+    # Kwikengage, sagepilot and google tokens share utm_content with real
+    # ad ids; they have no campaign, so they are in none of the three.
+    #
+    # The ad is resolved, not raw: utm_content also holds ad NAMES, which
+    # ad_token_resolution maps back to an id where that is unambiguous --
+    # see scripts/refresh_ad_token_resolution.py.
+    #
     # Never GA4's own campaign columns. first_campaign_id carries a
     # per-session suffix ("..._v2_s02", "..._v2_s03"), so first and last
     # could never be equal and every campaign looked as though it handed
-    # off 100% of its orders; first_campaign resolves against
-    # meta_campaigns for only a quarter of its values.
-    "campaign": ("COALESCE(pf.p_campaign, cf.c_campaign)",
-                 "COALESCE(pl.p_campaign, cl.c_campaign)"),
+    # off 100% of its orders.
+    "ad":       (f"CASE WHEN {_FC_CAMP_F} IS NOT NULL THEN pf.p_ad END",
+                 f"CASE WHEN {_FC_CAMP_L} IS NOT NULL THEN pl.p_ad END"),
+    "adset":    (f"CASE WHEN {_FC_CAMP_F} IS NOT NULL THEN pf.p_adset END",
+                 f"CASE WHEN {_FC_CAMP_L} IS NOT NULL THEN pl.p_adset END"),
+    "campaign": (_FC_CAMP_F, _FC_CAMP_L),
 }
 
 # Each ad's parents, read once and narrow: ad_lifecycle is wide, and the
@@ -2570,30 +2571,27 @@ _FIRST_CLICK_PARENT_CTE = (
 
 def _first_click_cte(grain: str) -> str:
     """The CTEs the grain's joins read, or '' when it needs none."""
-    return _FIRST_CLICK_PARENT_CTE if grain in ("adset", "campaign") else ""
+    return "" if grain == "source" else _FIRST_CLICK_PARENT_CTE
 
 
 def _first_click_joins(grain: str) -> str:
     """Joins onto shopify_order_clicks that the grain's two keys read.
 
-    Every joined column has a name of its own, so the unqualified columns
-    the queries select (revenue, first_source, ...) stay unambiguous.
+    The same joins at every id grain, which is what keeps the three on
+    the same orders. Every joined column has a name of its own, so the
+    unqualified columns the queries select (revenue, first_source, ...)
+    stay unambiguous. Both sides are always joined: the pair predicate
+    on one side names the other.
     """
     if grain == "source":
         return ""
-    # BOTH aliases on BOTH sides. Each side only needs its own to build
-    # its entity, but the pair predicate names the other one, so a side
-    # that joined only its own raised "missing FROM-clause entry for rl".
-    sql = ("  LEFT JOIN public.ad_token_resolution rf ON rf.token = first_ad_id\n"
-           "  LEFT JOIN public.ad_token_resolution rl ON rl.token = last_ad_id\n")
-    if grain == "ad":
-        return sql
-    sql += ("  LEFT JOIN fc_parent pf ON pf.p_ad = COALESCE(rf.resolved_ad_id, first_ad_id)\n"
-            "  LEFT JOIN fc_parent pl ON pl.p_ad = COALESCE(rl.resolved_ad_id, last_ad_id)\n")
-    if grain == "campaign":
-        sql += ("  LEFT JOIN fc_camp cf ON cf.c_adset = COALESCE(pf.p_adset, first_adset_id)\n"
-                "  LEFT JOIN fc_camp cl ON cl.c_adset = COALESCE(pl.p_adset, last_adset_id)\n")
-    return sql
+    return (
+        "  LEFT JOIN public.ad_token_resolution rf ON rf.token = first_ad_id\n"
+        "  LEFT JOIN public.ad_token_resolution rl ON rl.token = last_ad_id\n"
+        "  LEFT JOIN fc_parent pf ON pf.p_ad = COALESCE(rf.resolved_ad_id, first_ad_id)\n"
+        "  LEFT JOIN fc_parent pl ON pl.p_ad = COALESCE(rl.resolved_ad_id, last_ad_id)\n"
+        "  LEFT JOIN fc_camp cf ON cf.c_adset = pf.p_adset\n"
+        "  LEFT JOIN fc_camp cl ON cl.c_adset = pl.p_adset\n")
 
 
 def _first_click_sql(grain: str, basis: str = "order",
@@ -2772,10 +2770,9 @@ def _first_click_sql(grain: str, basis: str = "order",
                      "       NULL::numeric AS lifetime_first_click_roas")
     else:
         sp_tbl, sp_key = spend_tables[grain]
-        # Ad grain keeps the raw id here, as it always has; the rolled-up
-        # grains use the same key as the window so the two ROAS columns
-        # describe the same entity.
-        fc_key, fc_join = ("first_ad_id", "") if grain == "ad" else (first_k, first_join)
+        # The same key as the window, so the two ROAS columns describe
+        # the same entity and the same rule about which orders count.
+        fc_key, fc_join = first_k, first_join
         life_cte = (
             f"life_spend AS (\n"
             f"  SELECT {sp_key} AS k, SUM(spend) AS lifetime_spend\n"

@@ -131,11 +131,24 @@ def test_campaign_grain_is_the_ads_rolled_up_to_their_campaign(db):
     assert rows["X"]["last_click_revenue"] == 1190
     assert rows["Y"]["last_click_revenue"] == 400
     # Same paired orders as ad grain, so both columns total alike.
-    ad = query(db, "ad")
+    # The three id grains are the same orders at three levels.
+    ad, adset = query(db, "ad"), query(db, "adset")
     for col in ("first_click_revenue", "last_click_revenue"):
-        assert sum(r[col] for r in rows.values()) == sum(r[col] for r in ad.values()) == 1590
+        assert (sum(r[col] for r in rows.values()) == sum(r[col] for r in ad.values())
+                == sum(r[col] for r in adset.values()) == 1590)
     assert rows["X"]["label"] == "Campaign X"
     assert rows["X"]["first_click_roas"] == pytest.approx(1000 / 5000)
+
+
+def test_an_ad_meta_never_told_us_about_is_in_none_of_the_three_levels(db):
+    # A third-party token in utm_content has no campaign, so counting it
+    # at ad level alone would make the levels disagree.
+    db.execute("INSERT INTO shopify_order_clicks VALUES (?,?,?,?,?,?,?,?,?,?)",
+               ("2026-10-01 12:00:00", "kwik", "kwik", "tok", "tok", "tok", "tok", 700, 1, 1))
+    for grain in ("ad", "adset", "campaign"):
+        rows = query(db, grain)
+        assert "tok" not in rows
+        assert sum(r["first_click_revenue"] for r in rows.values()) == 1590
 
 
 def test_missing_spend_and_zero_revenue_do_not_change_order_presence(db):
