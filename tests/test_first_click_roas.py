@@ -23,7 +23,7 @@ def test_threshold_is_the_measured_one():
     assert analytics._ROAS_MIN_SPEND == 1000
 
 
-@pytest.mark.parametrize("grain", ["ad", "adset"])
+@pytest.mark.parametrize("grain", ["ad", "adset", "campaign"])
 def test_id_grains_guard_the_denominator(grain):
     sql = analytics._first_click_sql(grain)
     assert "first_click_roas" in sql and "last_click_roas" in sql
@@ -74,7 +74,7 @@ def test_direction_is_validated_by_a_literal():
 
 def test_every_sortable_column_is_a_real_output_column():
     """A header cannot offer a sort the inner SELECT does not produce."""
-    for grain in ("ad", "adset", "source"):
+    for grain in ("ad", "adset", "campaign", "source"):
         sql = analytics._first_click_sql(grain)
         for key in analytics._FIRST_CLICK_SORTS.values():
             # spend and the two ROAS columns are aliased even at source

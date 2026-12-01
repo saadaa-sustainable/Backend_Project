@@ -2541,23 +2541,59 @@ _FIRST_CLICK_GRAINS = {
     # it is not -- see scripts/refresh_ad_token_resolution.py.
     "ad":      ("COALESCE(rf.resolved_ad_id, first_ad_id)",
                 "COALESCE(rl.resolved_ad_id, last_ad_id)"),
-    "adset":   ("first_adset_id",   "last_adset_id"),
+    # Ad set and campaign are the AD rolled up to its own parents, read
+    # from ad_lifecycle, so the three id grains describe the same orders
+    # at three levels. The order's own ad set id is the fallback where
+    # the ad does not resolve; the campaign then comes from that ad set.
+    "adset":    ("COALESCE(pf.p_adset, first_adset_id)",
+                 "COALESCE(pl.p_adset, last_adset_id)"),
+    # Never GA4's own campaign columns. first_campaign_id carries a
+    # per-session suffix ("..._v2_s02", "..._v2_s03"), so first and last
+    # could never be equal and every campaign looked as though it handed
+    # off 100% of its orders; first_campaign resolves against
+    # meta_campaigns for only a quarter of its values.
+    "campaign": ("COALESCE(pf.p_campaign, cf.c_campaign)",
+                 "COALESCE(pl.p_campaign, cl.c_campaign)"),
 }
 
-#: Campaign grain is deliberately absent.
-#:
-#: GA4's first_campaign_id carries a per-session suffix --
-#: "120233707955260431_v2_s02" and "..._v2_s03" are the same campaign
-#: seen in two sessions -- so first and last can never be equal, and
-#: every campaign looked as though it handed off 100% of its orders:
-#: an artifact of the id format and not true.
-#:
-#: The sibling column first_campaign holds a bare numeric id that does
-#: match more often (8,569 against 6,762), but only 121 of its 478
-#: distinct values resolve against meta_campaigns, and none against
-#: meta_adsets or ad_lifecycle. Neither column is a campaign key this
-#: can stand behind, so the grain is left out rather than shipped
-#: looking authoritative.
+# Each ad's parents, read once and narrow: ad_lifecycle is wide, and the
+# joins below would otherwise scan it once per side.
+_FIRST_CLICK_PARENT_CTE = (
+    "fc_parent AS MATERIALIZED (\n"
+    "  SELECT ad_id AS p_ad, adset_id AS p_adset, campaign_id AS p_campaign\n"
+    "    FROM ad_lifecycle\n"
+    "), fc_camp AS MATERIALIZED (\n"
+    "  SELECT p_adset AS c_adset, MIN(p_campaign) AS c_campaign\n"
+    "    FROM fc_parent WHERE p_campaign IS NOT NULL GROUP BY p_adset\n"
+    ")")
+
+
+def _first_click_cte(grain: str) -> str:
+    """The CTEs the grain's joins read, or '' when it needs none."""
+    return _FIRST_CLICK_PARENT_CTE if grain in ("adset", "campaign") else ""
+
+
+def _first_click_joins(grain: str) -> str:
+    """Joins onto shopify_order_clicks that the grain's two keys read.
+
+    Every joined column has a name of its own, so the unqualified columns
+    the queries select (revenue, first_source, ...) stay unambiguous.
+    """
+    if grain == "source":
+        return ""
+    # BOTH aliases on BOTH sides. Each side only needs its own to build
+    # its entity, but the pair predicate names the other one, so a side
+    # that joined only its own raised "missing FROM-clause entry for rl".
+    sql = ("  LEFT JOIN public.ad_token_resolution rf ON rf.token = first_ad_id\n"
+           "  LEFT JOIN public.ad_token_resolution rl ON rl.token = last_ad_id\n")
+    if grain == "ad":
+        return sql
+    sql += ("  LEFT JOIN fc_parent pf ON pf.p_ad = COALESCE(rf.resolved_ad_id, first_ad_id)\n"
+            "  LEFT JOIN fc_parent pl ON pl.p_ad = COALESCE(rl.resolved_ad_id, last_ad_id)\n")
+    if grain == "campaign":
+        sql += ("  LEFT JOIN fc_camp cf ON cf.c_adset = COALESCE(pf.p_adset, first_adset_id)\n"
+                "  LEFT JOIN fc_camp cl ON cl.c_adset = COALESCE(pl.p_adset, last_adset_id)\n")
+    return sql
 
 
 def _first_click_sql(grain: str, basis: str = "order",
@@ -2602,16 +2638,9 @@ def _first_click_sql(grain: str, basis: str = "order",
     # shrinking.
     pair = (f"     AND {first_k} IS NOT NULL AND {last_k} IS NOT NULL\n"
             if paired_only else "")
-    # ad_token_resolution carries no column named like the ones the
-    # SELECTs reference unqualified (revenue, first_source, ...), so the
-    # join needs no table alias on ga4_order_attribution itself.
-    # BOTH aliases on BOTH sides. Each side only needs its own to build
-    # its entity, but the pair predicate names the other one, so a side
-    # that joined only its own raised "missing FROM-clause entry for rl".
-    both = ("  LEFT JOIN public.ad_token_resolution rf ON rf.token = first_ad_id\n"
-            "  LEFT JOIN public.ad_token_resolution rl ON rl.token = last_ad_id\n"
-            if grain == "ad" else "")
-    first_join = last_join = both
+    first_join = last_join = _first_click_joins(grain)
+    parent_cte = _first_click_cte(grain)
+    parent_cte = parent_cte + ", " if parent_cte else ""
     roas_min = _ROAS_MIN_SPEND
     # Source is never NULL after the COALESCE above; every id grain can
     # be, when an order's journey never touched a paid click at that end.
@@ -2658,6 +2687,7 @@ def _first_click_sql(grain: str, basis: str = "order",
     names = {
         "ad":       ("ad_lifecycle",         "ad_id",       "ad_name"),
         "adset":    ("public.meta_adsets",   "adset_id",    "adset_name"),
+        "campaign": ("public.meta_campaigns", "campaign_id", "campaign_name"),
     }
     # Aggregate the entity's actual spend over the selected window ONCE.
     # Each attribution side includes it only if the entity appears at that
@@ -2675,6 +2705,7 @@ def _first_click_sql(grain: str, basis: str = "order",
     spend_tables = {
         "ad":    ("public.insights_daily_by_ad",    "ad_id"),
         "adset": ("public.insights_daily_by_adset", "adset_id"),
+        "campaign": ("public.insights_daily_by_campaign", "campaign_id"),
     }
     if grain == "source":
         spend_col, spend_join = "NULL::numeric", ""
@@ -2741,15 +2772,18 @@ def _first_click_sql(grain: str, basis: str = "order",
                      "       NULL::numeric AS lifetime_first_click_roas")
     else:
         sp_tbl, sp_key = spend_tables[grain]
-        fc_key = "first_ad_id" if grain == "ad" else "first_adset_id"
+        # Ad grain keeps the raw id here, as it always has; the rolled-up
+        # grains use the same key as the window so the two ROAS columns
+        # describe the same entity.
+        fc_key, fc_join = ("first_ad_id", "") if grain == "ad" else (first_k, first_join)
         life_cte = (
             f"life_spend AS (\n"
             f"  SELECT {sp_key} AS k, SUM(spend) AS lifetime_spend\n"
             f"    FROM {sp_tbl} GROUP BY {sp_key}\n"
             f"), life_first AS (\n"
             f"  SELECT {fc_key} AS k, SUM(revenue) AS revenue, COUNT(*) AS orders\n"
-            f"    FROM public.shopify_order_clicks\n"
-            f"   WHERE {fc_key} IS NOT NULL GROUP BY {fc_key}\n"
+            f"    FROM public.shopify_order_clicks\n{fc_join}"
+            f"   WHERE {fc_key} IS NOT NULL GROUP BY 1\n"
             f"), ")
         # Slightly conservative by construction: spend history starts
         # 2025-12-29 but ga4_order_attribution starts 2026-01-01, so an
@@ -2761,7 +2795,7 @@ def _first_click_sql(grain: str, basis: str = "order",
         life_join = ("  LEFT JOIN life_spend ls ON ls.k = e.entity\n"
                      "  LEFT JOIN life_first lf ON lf.k = e.entity\n")
     return f"""
-WITH {life_cte}ends AS (
+WITH {parent_cte}{life_cte}ends AS (
   -- One SELECT per side rather than a shared scan, because `basis` can
   -- give each side a different date column. On the default they are the
   -- same predicate and this is the query it always was.
@@ -3071,7 +3105,9 @@ async def _first_click_head(session, grain: str, from_d: date, to_d: date):
     report a total it did not also measure the gap for.
     """
     first_k, last_k = _FIRST_CLICK_GRAINS[grain]
+    cte = _first_click_cte(grain)
     return (await session.execute(text(f"""
+        {"WITH " + cte if cte else ""}
         SELECT COUNT(*)::int AS orders_total,
                COUNT(*) FILTER (WHERE COALESCE(NULLIF(btrim(first_source),''),'(none)')
                              IS DISTINCT FROM
@@ -3093,8 +3129,7 @@ async def _first_click_head(session, grain: str, from_d: date, to_d: date):
                    WHERE {first_k} IS NOT NULL AND {last_k} IS NOT NULL), 0)
                  AS last_click_revenue_total
           FROM public.shopify_order_clicks
-          {"LEFT JOIN public.ad_token_resolution rf ON rf.token = first_ad_id" if grain == "ad" else ""}
-          {"LEFT JOIN public.ad_token_resolution rl ON rl.token = last_ad_id" if grain == "ad" else ""}
+          {_first_click_joins(grain)}
          WHERE order_at >= (CAST(:from_date AS date)::timestamp AT TIME ZONE 'Asia/Kolkata')
            AND order_at <  ((CAST(:to_date AS date) + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
     """), {"from_date": from_d, "to_date": to_d})).one()
@@ -3259,7 +3294,7 @@ async def get_first_click_daily(
     grain: str = Query(default="ad", description="One of " + ", ".join(_FIRST_CLICK_GRAINS)),
     entity: str | None = Query(
         default=None,
-        description="Scope to one ad id / ad set id / source. Omit for every "
+        description="Scope to one ad id / ad set id / campaign id / source. Omit for every "
                     "entity at this grain, which totals the window's orders.",
     ),
 ) -> FirstClickDailyResponse:
@@ -3288,8 +3323,9 @@ async def get_first_click_daily(
     if entity:
         params["entity"] = entity
 
+    cte = _first_click_cte(grain)
     sql = f"""
-    WITH b AS (
+    WITH {cte + "," if cte else ""} b AS (
         SELECT CAST(:from_date AS date) AS a, CAST(:to_date AS date) AS z
     ),
     o AS (
@@ -3298,9 +3334,8 @@ async def get_first_click_daily(
                g.revenue,
                {first_k} AS fk,
                {last_k}  AS lk
-          FROM public.shopify_order_clicks g, b
-          {"LEFT JOIN public.ad_token_resolution rf ON rf.token = g.first_ad_id" if grain == "ad" else ""}
-          {"LEFT JOIN public.ad_token_resolution rl ON rl.token = g.last_ad_id" if grain == "ad" else ""}
+          FROM public.shopify_order_clicks g CROSS JOIN b
+          {_first_click_joins(grain)}
          WHERE g.order_at >= (b.a::timestamp AT TIME ZONE 'Asia/Kolkata')
            AND g.order_at <  ((b.z + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
     ),
@@ -3336,8 +3371,7 @@ async def get_first_click_daily(
     # were free.
     spend_by_day: dict[date, float] = {}
     if grain != "source":
-        sp_tbl, sp_key = (("public.insights_daily_by_ad", "ad_id") if grain == "ad"
-                          else ("public.insights_daily_by_adset", "adset_id"))
+        sp_tbl, sp_key = (f"public.insights_daily_by_{grain}", f"{grain}_id")
         where = "WHERE day BETWEEN :from_date AND :to_date"
         if entity:
             where += f" AND {sp_key} = :entity"

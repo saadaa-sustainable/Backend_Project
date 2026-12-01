@@ -24,7 +24,7 @@ import pytest
 
 from app.api.routers import analytics
 
-GRAINS = ("ad", "adset", "source")
+GRAINS = ("ad", "adset", "campaign", "source")
 
 
 @pytest.mark.parametrize("grain", GRAINS)
@@ -52,7 +52,7 @@ def test_last_click_side_is_identical_under_both_bases(grain):
     assert a[a.index(marker):] == b[b.index(marker):]
 
 
-@pytest.mark.parametrize("grain", ("ad", "adset"))
+@pytest.mark.parametrize("grain", ("ad", "adset", "campaign"))
 def test_spend_window_is_untouched_by_basis(grain):
     """basis moves the revenue window, never the billing window."""
     for b in ("order", "first_touch"):
