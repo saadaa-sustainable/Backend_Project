@@ -117,7 +117,12 @@ async def test_api_uses_same_daily_source_for_preset_custom_sort_filters_and_tot
         meta_total_spend=11000, spend_through=NEXT)
     bounds = MagicMock()
     bounds.first.return_value = (DAY, NEXT)
-    results = ([bounds] if not custom else []) + [main, count, totals]
+    # Total sales per SKU from every order, then the paid total.
+    sold = MagicMock()
+    sold.all.return_value = [("SDCP", 25000, 25), ("SMCP", 5000, 5)]
+    paid = MagicMock()
+    paid.scalar_one.return_value = 10000
+    results = ([bounds] if not custom else []) + [main, count, totals, sold, paid]
     session = SimpleNamespace(execute=AsyncMock(side_effect=results))
     response = await analytics.get_cpis_utm(
         session, attribution_mode="value_weighted", only_matched=True, search="SDCP",
@@ -130,7 +135,9 @@ async def test_api_uses_same_daily_source_for_preset_custom_sort_filters_and_tot
     assert response.rows[0].headroom_vw == pytest.approx(59.25926)
     assert response.attributed_spend == 10000
     assert response.untethered_spend == 1000
-    calls = session.execute.call_args_list[-3:]
+    assert response.rows[0].total_revenue == 25000 and response.rows[0].total_units == 25
+    assert response.paid_revenue == 10000 and response.total_revenue == 30000
+    calls = session.execute.call_args_list[-5:-2]
     for call in calls[:2]:
         sql, params = call.args
         assert "public.cpis_value_weighted_daily" in str(sql)
