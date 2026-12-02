@@ -1911,6 +1911,17 @@ export interface CpisUtmResponse {
    *  attributed_orders column counts orders CONTAINING that SKU, so
    *  summing it across SKUs double-counts mixed baskets; this does not. */
   attributed_orders_distinct: number | null;
+  /** How the allocated spend reached a product (Equal / Order only):
+   *  straight from a one-product page, shared by a mixed page's orders,
+   *  or the fallback share (no link, or no order on the page). */
+  spend_direct?: number | null;
+  spend_shared?: number | null;
+  spend_fallback?: number | null;
+  /** Meta orders in the window and how many name a known ad. Only those
+   *  can carry spend; the rest are unattributed Meta orders. */
+  meta_orders?: number | null;
+  meta_orders_identified?: number | null;
+  meta_revenue_unidentified?: number | null;
 }
 
 export interface CpisUtmParams {

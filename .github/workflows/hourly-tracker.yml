@@ -160,6 +160,23 @@ jobs:
           echo "Running: scripts/fetch_hourly_tracker.py $ARGS"
           python scripts/fetch_hourly_tracker.py $ARGS
 
+      # CPIS places an ad's spend by its landing page. An ad launched
+      # since the last Ads Manager export has none on file, so look it up
+      # from Meta: the creative first, then the rendered preview (which
+      # is what needs a browser). Before the landing-page step so that
+      # step sees the new links too.
+      - name: Fill missing ad landing links
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_SYNC: ${{ secrets.DATABASE_URL_SYNC }}
+          META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+          META_API_VERSION: ${{ secrets.META_API_VERSION }}
+        run: |
+          pip install playwright beautifulsoup4
+          playwright install --with-deps chromium
+          python scripts/fill_ad_landing_map.py --write
+
       # The same hours, one level down: which LANDING PAGE the hour
       # belonged to. Separate table, separate step, because the Meta
       # half is ad-level x hourly and costs ~70 requests for a day

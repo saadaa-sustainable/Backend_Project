@@ -6072,6 +6072,40 @@ async def _get_cpis_reconciliation(
     return dict(result.mappings().one())
 
 
+def _cpis_placement_sql(custom: bool) -> str:
+    """How the window's spend reached a product, and how many Meta orders
+    name the ad they came from. Only an order that names a known ad can
+    carry spend; the rest are Meta orders we cannot tie to an ad."""
+    src = ("cpis_by_sku_daily WHERE day BETWEEN :wf AND :wt" if custom
+           else "cpis_by_sku_utm WHERE window_key = :window")
+    return f"""
+SELECT (SELECT COALESCE(SUM(spend_direct), 0) FROM {src})   AS spend_direct,
+       (SELECT COALESCE(SUM(spend_fallback), 0) FROM {src}) AS spend_fallback,
+       COUNT(*)                                             AS meta_orders,
+       COUNT(*) FILTER (WHERE known)                        AS meta_orders_identified,
+       COALESCE(SUM(total_price) FILTER (WHERE NOT known), 0) AS meta_revenue_unidentified
+  FROM (SELECT so.total_price::numeric AS total_price,
+               (so.utm_content ~ '^[0-9]{{10,20}}$' AND EXISTS (
+                    SELECT 1 FROM ad_lifecycle al WHERE al.ad_id = so.utm_content)) AS known,
+               {META_SOURCE_SQL.format().replace("utm_source", "so.utm_source")} AS meta_source
+          FROM shopify_orders so
+         WHERE so.processed_at >= (CAST(:wf AS date)::timestamp AT TIME ZONE 'Asia/Kolkata')
+           AND so.processed_at <  ((CAST(:wt AS date) + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+           AND COALESCE(so.financial_status, '') <> 'VOIDED') x
+ WHERE known OR meta_source
+"""
+
+
+@cached_analytics(until_nightly=True)
+async def _get_cpis_placement(
+    session: AsyncSession, wf: date, wt: date, window: str, custom: bool,
+) -> dict[str, Any]:
+    result = await session.execute(
+        text(_cpis_placement_sql(custom)), {"wf": wf, "wt": wt, "window": window},
+    )
+    return dict(result.mappings().one())
+
+
 class CpisUtmResponse(BaseModel):
     rows: list[CpisUtmRow]
     total: int
@@ -6114,6 +6148,17 @@ class CpisUtmResponse(BaseModel):
     untethered_ad_unknown: float | None
     untethered_lag: float | None
     untethered_no_conversion: float | None
+    #: How the allocated spend reached a product (Equal / Order only):
+    #: straight from a page that stands for one product, shared by the
+    #: orders of a mixed page, or the fallback share (no link, no order).
+    spend_direct: float | None = None
+    spend_shared: float | None = None
+    spend_fallback: float | None = None
+    #: Meta orders in the window, and how many name a known ad. Only
+    #: those can carry spend; the rest are unattributed Meta orders.
+    meta_orders: int | None = None
+    meta_orders_identified: int | None = None
+    meta_revenue_unidentified: float | None = None
 
 
 @router.get("/cpis-utm", response_model=CpisUtmResponse)
@@ -7091,6 +7136,7 @@ async def get_cpis_utm(
     untethered_no_conversion: float | None = None
     spend_through: date | None = None
     attributed_orders_distinct: int | None = None
+    placement: dict[str, Any] | None = None
     if wf and wt:
         # The reconciliation strip is independent of pagination/search.
         # Cache its complete, original population by allocation mode + dates.
@@ -7115,6 +7161,8 @@ async def get_cpis_utm(
             untethered_lag = max(
                 0.0, untethered_spend - untethered_ad_unknown - untethered_no_conversion
             )
+            placement = await _get_cpis_placement(
+                session, wf, wt, window, bool(from_date and to_date))
 
     return CpisUtmResponse(
         rows=rows,
@@ -7128,6 +7176,16 @@ async def get_cpis_utm(
         untethered_no_conversion=untethered_no_conversion,
         spend_through=spend_through,
         attributed_orders_distinct=attributed_orders_distinct,
+        **({} if placement is None else {
+            "spend_direct": float(placement["spend_direct"]),
+            "spend_fallback": float(placement["spend_fallback"]),
+            "spend_shared": max(0.0, (attributed_spend or 0.0)
+                                - float(placement["spend_direct"])
+                                - float(placement["spend_fallback"])),
+            "meta_orders": placement["meta_orders"],
+            "meta_orders_identified": placement["meta_orders_identified"],
+            "meta_revenue_unidentified": float(placement["meta_revenue_unidentified"]),
+        }),
     )
 
 

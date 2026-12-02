@@ -416,6 +416,8 @@ function CpisView() {
   const [untetheredParts, setUntetheredParts] = useState<{
     adUnknown: number | null; lag: number | null; noConversion: number | null;
   }>({ adUnknown: null, lag: null, noConversion: null });
+  // How the spend was placed and how many Meta orders name their ad.
+  const [placement, setPlacement] = useState<CpisPlacement | null>(null);
   const [settledKey, setSettledKey] = useState<string | null>(null);
   const [loadedFiltersKey, setLoadedFiltersKey] = useState<string | null>(null);
   const [loadedRangeKey, setLoadedRangeKey] = useState<string | null>(null);
@@ -468,6 +470,14 @@ function CpisView() {
         setUntetheredSpend(res.untethered_spend);
         setSpendThrough(res.spend_through);
         setAttributedOrders(res.attributed_orders_distinct);
+        setPlacement(res.meta_orders == null ? null : {
+          direct: res.spend_direct ?? 0,
+          shared: res.spend_shared ?? 0,
+          fallback: res.spend_fallback ?? 0,
+          metaOrders: res.meta_orders,
+          identified: res.meta_orders_identified ?? 0,
+          unidentifiedRevenue: res.meta_revenue_unidentified ?? 0,
+        });
         setUntetheredParts({
           adUnknown: res.untethered_ad_unknown,
           lag: res.untethered_lag,
@@ -724,6 +734,7 @@ function CpisView() {
             attributedSpend={attributedSpend}
             untetheredSpend={untetheredSpend}
             untetheredParts={untetheredParts}
+            placement={placement}
             dayMatched={attributionMode === "value_weighted" || Boolean(fromDate && toDate)}
             /* The day the spend figure actually reaches, not the day
                the user asked for. Meta lands insights in arrears, so a
@@ -1725,6 +1736,11 @@ function CategoryFlagPill({ category }: { category: string }) {
  *  All numbers come from the name-matched columns (ads whose ad_name
  *  contains the master SKU) and the product/inventory context, since UTM
  *  attribution is deferred to the per-color-variant view. */
+type CpisPlacement = {
+  direct: number; shared: number; fallback: number;
+  metaOrders: number; identified: number; unidentifiedRevenue: number;
+};
+
 function CpisKpiStrip({
   rows,
   attributedOrders,
@@ -1734,6 +1750,7 @@ function CpisKpiStrip({
   attributedSpend,
   untetheredSpend,
   untetheredParts,
+  placement,
   dayMatched,
 }: {
   rows: CpisUtmRow[];
@@ -1751,6 +1768,7 @@ function CpisKpiStrip({
   attributedSpend: number | null;
   untetheredSpend: number | null;
   untetheredParts: { adUnknown: number | null; lag: number | null; noConversion: number | null };
+  placement: CpisPlacement | null;
 }) {
   // KPI tiles follow the same toggle the table uses so they always
   // reconcile with what's rendered below:
@@ -1836,6 +1854,19 @@ function CpisKpiStrip({
   // "Rs 0 (0%)", which was most of the length.
   const untetheredInfo = (() => {
     if (!isFractional || untetheredSpend === null || metaTotalSpend === null) return undefined;
+    // Spend follows the ad's landing page: say which route it took.
+    if (placement && placement.direct + placement.fallback > 0) {
+      const share = (n: number) =>
+        metaTotalSpend > 0 ? `${((n / metaTotalSpend) * 100).toFixed(1)}%` : "";
+      const out = [
+        `Of ${fmtINRCompact(metaTotalSpend)} spent:`,
+        `• ${fmtINRCompact(placement.direct)} (${share(placement.direct)}) — the ad's page is one product, so it takes the whole spend`,
+        `• ${fmtINRCompact(placement.shared)} (${share(placement.shared)}) — a mixed page, shared by the orders its ads brought`,
+        `• ${fmtINRCompact(placement.fallback)} (${share(placement.fallback)}) — no link or no order, shared by all Meta ad orders`,
+      ];
+      if (untetheredSpend >= 1) out.push(`• ${fmtINRCompact(untetheredSpend)} — not placed`);
+      return out.join("\n");
+    }
     const { adUnknown, lag, noConversion } = untetheredParts;
     if (adUnknown === null || lag === null || noConversion === null) {
       return `${fmtINRCompact(attributedSpend ?? 0)} allocated by same-day product revenue. `
@@ -1892,6 +1923,22 @@ function CpisKpiStrip({
             </span>
           ),
         },
+        ...(isFractional && placement
+          ? [{
+              label: "Meta orders",
+              value: fmtNumCompact(placement.metaOrders),
+              basis: (
+                <span title={"Only an order that names its ad can carry spend. "
+                  + `Orders with no ad id: ${fmtINRCompact(placement.unidentifiedRevenue)} in sales.`}>
+                  {`${fmtNumCompact(placement.identified)} with an ad id`
+                    + ` · ${fmtNumCompact(placement.metaOrders - placement.identified)} without`
+                    + (placement.metaOrders > 0
+                      ? ` (${(100 - (placement.identified / placement.metaOrders) * 100).toFixed(1)}%)`
+                      : "")}
+                </span>
+              ),
+            }]
+          : []),
         { label: "NCP", value: fmtNumCompact(totalNcp), basis: windowLabel },
         {
           label: "Cost / NCP (blended)",
