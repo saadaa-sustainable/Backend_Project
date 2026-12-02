@@ -477,6 +477,8 @@ function CpisView() {
           metaOrders: res.meta_orders,
           identified: res.meta_orders_identified ?? 0,
           unidentifiedRevenue: res.meta_revenue_unidentified ?? 0,
+          paidRevenue: res.paid_revenue ?? null,
+          totalRevenue: res.total_revenue ?? null,
         });
         setUntetheredParts({
           adUnknown: res.untethered_ad_unknown,
@@ -813,7 +815,7 @@ function CpisView() {
                 <th colSpan={6} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
                   Whole orders
                 </th>
-                <th colSpan={9} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
+                <th colSpan={10} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
                   This product only
                 </th>
                 <th colSpan={5} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
@@ -982,7 +984,8 @@ function CpisView() {
                   </span>
                 </th>
                 <th className="border-l border-border-soft px-3 py-3 text-right" title="Units of THIS SKU sold in those orders. An order holding 3 counts as 3.">Units Sold</th>
-                <th className="px-3 py-3 text-right" title="Sales value of THIS SKU's units only. The rest of the basket is Halo Rev.">Product Sales</th>
+                <th className="px-3 py-3 text-right" title="Paid revenue: sales value of THIS SKU's units in orders that name a Meta ad. The rest of the basket is Halo Rev.">Paid Sales</th>
+                <th className="px-3 py-3 text-right" title="Total revenue: sales value of THIS SKU's units in every order of the period, whatever brought it. Paid Sales is the part ad orders sold.">Total Sales</th>
                 <th className="px-3 py-3 text-right" title="Average selling price net — LC Revenue ÷ LC Units.">Avg Price</th>
                 <th className="px-3 py-3 text-right" title="Average units of THIS SKU per order. What separates Cost/Order from Cost/Unit.">Units / Order</th>
                 <th className="px-3 py-3 text-right" title="Ad spend ÷ LC Units — what one UNIT cost to sell. Compare against ASP Net and Break-even CPIS.">
@@ -1259,6 +1262,7 @@ function CpisView() {
                         {/* ── unit level ── */}
                         <td className={`border-l border-border-soft ${num}`}>{fmtNumFull(row.attributed_units)}</td>
                         <td className={num}>{fmtINRFull(row.attributed_revenue)}</td>
+                        <td className={num}>{row.total_revenue == null ? "—" : fmtINRFull(row.total_revenue)}</td>
                         <td className={num}>{fmtINRFull(row.avg_selling_price)}</td>
                         <td className={num}>
                           {row.lc_avg_qty_per_order !== null ? row.lc_avg_qty_per_order.toFixed(2) : "—"}
@@ -1401,7 +1405,7 @@ function CpisView() {
               ))}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={48} className="px-4 py-6 text-center text-text-secondary">
+                  <td colSpan={49} className="px-4 py-6 text-center text-text-secondary">
                     No SKUs match these filters.
                   </td>
                 </tr>
@@ -1739,6 +1743,7 @@ function CategoryFlagPill({ category }: { category: string }) {
 type CpisPlacement = {
   direct: number; shared: number; fallback: number;
   metaOrders: number; identified: number; unidentifiedRevenue: number;
+  paidRevenue: number | null; totalRevenue: number | null;
 };
 
 function CpisKpiStrip({
@@ -1938,6 +1943,30 @@ function CpisKpiStrip({
                 </span>
               ),
             }]
+          : []),
+        ...(isFractional && placement?.paidRevenue != null && placement.totalRevenue != null
+          ? [
+              {
+                label: "Paid revenue",
+                value: fmtINRCompact(placement.paidRevenue),
+                basis: (
+                  <span title="Product sales in orders that name a Meta ad, at list price.">
+                    {placement.totalRevenue > 0
+                      ? `${((placement.paidRevenue / placement.totalRevenue) * 100).toFixed(0)}% of total revenue`
+                      : "from Meta ad orders"}
+                  </span>
+                ),
+              },
+              {
+                label: "Total revenue",
+                value: fmtINRCompact(placement.totalRevenue),
+                basis: (
+                  <span title="Product sales in every order of the period, whatever brought it, at list price.">
+                    all orders, every source
+                  </span>
+                ),
+              },
+            ]
           : []),
         { label: "NCP", value: fmtNumCompact(totalNcp), basis: windowLabel },
         {

@@ -179,6 +179,49 @@ GROUP BY t.full_url, t.ad_id, t.order_day, t.order_id, t.master_sku,
 """.replace("{ad_url}", AD_LANDING_URL_SQL)
 
 
+# Every order, whatever brought it: what each product sold in total, to
+# set beside what the ads sold. Same lines, same list-price basis and
+# the same exclusions as SQL_LINES, minus the ad filter.
+DDL_SALES = """
+CREATE TABLE IF NOT EXISTS sku_sales_daily (
+    master_sku  text NOT NULL,
+    day         date NOT NULL,
+    orders      integer,
+    units       integer,
+    revenue     numeric,
+    PRIMARY KEY (master_sku, day)
+);
+CREATE INDEX IF NOT EXISTS ix_ssd_day ON sku_sales_daily(day)
+"""
+
+SQL_SALES = """
+WITH lines AS (
+  SELECT so.order_id,
+         (so.processed_at AT TIME ZONE 'Asia/Kolkata')::date AS day,
+         edge->'node'->>'sku' AS variant_sku,
+         COALESCE((edge->'node'->>'quantity')::int, 0) AS qty,
+         COALESCE((edge->'node'->'originalUnitPriceSet'->'shopMoney'->>'amount')::numeric, 0) AS unit_price
+  FROM shopify_orders so,
+       LATERAL jsonb_array_elements(so.line_items->'edges') edge
+  WHERE so.processed_at >= (%(since)s::date::timestamp AT TIME ZONE 'Asia/Kolkata')
+    AND COALESCE(so.financial_status, '') <> 'VOIDED'
+    AND jsonb_typeof(so.line_items->'edges') = 'array'
+    AND edge->'node'->>'sku' IS NOT NULL
+),
+parsed AS (
+  SELECT order_id, day, qty, unit_price,
+         SUBSTRING(regexp_replace(variant_sku, '_[A-Za-z0-9]+$', '') FROM 1
+                   FOR GREATEST(1, length(regexp_replace(variant_sku, '_[A-Za-z0-9]+$', '')) - 2)
+         ) AS master_sku
+  FROM lines
+)
+SELECT master_sku, day, COUNT(DISTINCT order_id), SUM(qty)::int, SUM(qty * unit_price)
+FROM parsed
+WHERE master_sku ~ '^(SD|SM|SU)[A-Z]{1,4}$' AND unit_price > 0
+GROUP BY 1, 2
+"""
+
+
 # Per-day-per-ad Meta spend, since --since. Anchor for day-scoped allocation.
 #
 # 2026-09-03 rewrite: reads from public.insights_daily_by_ad (the
@@ -332,6 +375,15 @@ def main() -> None:
                     rows,
                     template="(" + ",".join(["%s"] * 15) + ")",
                 )
+
+                print("[step 4] total sales per (sku, day), every order ...", flush=True)
+                cur.execute(DDL_SALES)
+                cur.execute(SQL_SALES, {"since": since})
+                sales = cur.fetchall()
+                cur.execute("TRUNCATE sku_sales_daily")
+                psycopg2.extras.execute_values(
+                    cur, "INSERT INTO sku_sales_daily (master_sku, day, orders, units, revenue) VALUES %s", sales)
+                print(f"          -> {len(sales):,} rows", flush=True)
 
                 cur.execute("SELECT MIN(day), MAX(day), COUNT(DISTINCT master_sku), SUM(ad_spend), SUM(ad_spend_vw) FROM cpis_by_sku_daily")
                 mn, mx, n_sku, s_eq, s_vw = cur.fetchone()

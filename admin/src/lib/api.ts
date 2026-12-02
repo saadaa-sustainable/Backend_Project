@@ -1860,6 +1860,10 @@ export interface CpisUtmRow {
    *  unit-count twin of order_revenue; equals attributed_units +
    *  halo_units. */
   order_units: number | null;
+  /** Everything this SKU sold in the window, from every order.
+   *  attributed_revenue is the part that orders naming a Meta ad sold. */
+  total_revenue?: number | null;
+  total_units?: number | null;
   acos: number | null;
   acos_vw: number | null;
   break_even_cpis: number | null;
@@ -1922,6 +1926,10 @@ export interface CpisUtmResponse {
   meta_orders?: number | null;
   meta_orders_identified?: number | null;
   meta_revenue_unidentified?: number | null;
+  /** Product sales over every SKU: from orders naming a Meta ad, and
+   *  from all orders. */
+  paid_revenue?: number | null;
+  total_revenue?: number | null;
 }
 
 export interface CpisUtmParams {

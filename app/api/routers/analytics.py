@@ -5669,6 +5669,10 @@ class CpisUtmRow(BaseModel):
     #: Total units in those same baskets -- the unit-count twin of
     #: order_revenue. attributed_units counts only this SKU's units.
     order_units: int | None = None
+    #: Everything this SKU sold in the window, whatever brought the order
+    #: (sku_sales_daily). attributed_revenue is the part ad orders sold.
+    total_revenue: float | None = None
+    total_units: int | None = None
     lc_avg_order_value: float | None
     lc_avg_qty_per_order: float | None
     # Spend-trend sparkline: 30 daily spend values (most recent day
@@ -6159,6 +6163,10 @@ class CpisUtmResponse(BaseModel):
     meta_orders: int | None = None
     meta_orders_identified: int | None = None
     meta_revenue_unidentified: float | None = None
+    #: Product sales over every SKU: from orders that name a Meta ad, and
+    #: from all orders. Same lines and list-price basis, so they compare.
+    paid_revenue: float | None = None
+    total_revenue: float | None = None
 
 
 @router.get("/cpis-utm", response_model=CpisUtmResponse)
@@ -7164,10 +7172,25 @@ async def get_cpis_utm(
             placement = await _get_cpis_placement(
                 session, wf, wt, window, bool(from_date and to_date))
 
+    paid_revenue: float | None = None
+    total_revenue: float | None = None
+    if wf and wt:
+        sold = {r[0]: (float(r[1] or 0), int(r[2] or 0)) for r in (await session.execute(text(
+            "SELECT master_sku, SUM(revenue), SUM(units) FROM sku_sales_daily "
+            "WHERE day BETWEEN :wf AND :wt GROUP BY master_sku"), {"wf": wf, "wt": wt})).all()}
+        for row in rows:
+            row.total_revenue, row.total_units = sold.get(row.master_sku, (0.0, 0))
+        total_revenue = sum(v[0] for v in sold.values())
+        paid_revenue = float((await session.execute(text(
+            "SELECT COALESCE(SUM(attributed_revenue), 0) FROM cpis_by_sku_daily "
+            "WHERE day BETWEEN :wf AND :wt"), {"wf": wf, "wt": wt})).scalar_one())
+
     return CpisUtmResponse(
         rows=rows,
         total=total,
         attribution_mode=attribution_mode,
+        paid_revenue=paid_revenue,
+        total_revenue=total_revenue,
         meta_total_spend=meta_total_spend,
         attributed_spend=attributed_spend,
         untethered_spend=untethered_spend,
