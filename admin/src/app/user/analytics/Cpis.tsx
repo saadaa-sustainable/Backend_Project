@@ -13,6 +13,8 @@ import {
   fetchCpisSpendTrends,
   fetchCpisDailySeries,
   fetchCpisUtm,
+  fetchCpisUntaggedAds,
+  type CpisUntaggedAd,
   type CpisDataFreshness,
   type CpisSpendTrendResponse,
 } from "@/lib/api";
@@ -416,6 +418,8 @@ function CpisView() {
   const [untetheredParts, setUntetheredParts] = useState<{
     adUnknown: number | null; lag: number | null; noConversion: number | null;
   }>({ adUnknown: null, lag: null, noConversion: null });
+  // How the spend was placed and how many Meta orders name their ad.
+  const [placement, setPlacement] = useState<CpisPlacement | null>(null);
   const [settledKey, setSettledKey] = useState<string | null>(null);
   const [loadedFiltersKey, setLoadedFiltersKey] = useState<string | null>(null);
   const [loadedRangeKey, setLoadedRangeKey] = useState<string | null>(null);
@@ -468,6 +472,17 @@ function CpisView() {
         setUntetheredSpend(res.untethered_spend);
         setSpendThrough(res.spend_through);
         setAttributedOrders(res.attributed_orders_distinct);
+        setPlacement(res.meta_orders == null ? null : {
+          direct: res.spend_direct ?? 0,
+          shared: res.spend_shared ?? 0,
+          fallback: res.spend_fallback ?? 0,
+          metaOrders: res.meta_orders,
+          identified: res.meta_orders_identified ?? 0,
+          unidentifiedRevenue: res.meta_revenue_unidentified ?? 0,
+          paidRevenue: res.paid_revenue ?? null,
+          totalRevenue: res.total_revenue ?? null,
+          routes: res.product_routes ?? [],
+        });
         setUntetheredParts({
           adUnknown: res.untethered_ad_unknown,
           lag: res.untethered_lag,
@@ -724,6 +739,7 @@ function CpisView() {
             attributedSpend={attributedSpend}
             untetheredSpend={untetheredSpend}
             untetheredParts={untetheredParts}
+            placement={placement}
             dayMatched={attributionMode === "value_weighted" || Boolean(fromDate && toDate)}
             /* The day the spend figure actually reaches, not the day
                the user asked for. Meta lands insights in arrears, so a
@@ -737,6 +753,10 @@ function CpisView() {
                 : `Last ${window_}`
             }
           />
+        )}
+        {hasCurrentRange && rows.length > 0 && spendMatchMode === "utm_id" && (
+          <UntaggedAds key={`${window_}|${fromDate}|${toDate}`}
+            window={window_} fromDate={fromDate} toDate={toDate} />
         )}
       </CollapsibleSection>
 
@@ -802,7 +822,7 @@ function CpisView() {
                 <th colSpan={6} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
                   Whole orders
                 </th>
-                <th colSpan={9} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
+                <th colSpan={10} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
                   This product only
                 </th>
                 <th colSpan={5} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
@@ -971,7 +991,8 @@ function CpisView() {
                   </span>
                 </th>
                 <th className="border-l border-border-soft px-3 py-3 text-right" title="Units of THIS SKU sold in those orders. An order holding 3 counts as 3.">Units Sold</th>
-                <th className="px-3 py-3 text-right" title="Sales value of THIS SKU's units only. The rest of the basket is Halo Rev.">Product Sales</th>
+                <th className="px-3 py-3 text-right" title="Paid revenue: sales value of THIS SKU's units in orders that name a Meta ad. The rest of the basket is Halo Rev.">Paid Sales</th>
+                <th className="px-3 py-3 text-right" title="Total revenue: sales value of THIS SKU's units in every order of the period, whatever brought it. Paid Sales is the part ad orders sold.">Total Sales</th>
                 <th className="px-3 py-3 text-right" title="Average selling price net — LC Revenue ÷ LC Units.">Avg Price</th>
                 <th className="px-3 py-3 text-right" title="Average units of THIS SKU per order. What separates Cost/Order from Cost/Unit.">Units / Order</th>
                 <th className="px-3 py-3 text-right" title="Ad spend ÷ LC Units — what one UNIT cost to sell. Compare against ASP Net and Break-even CPIS.">
@@ -1248,6 +1269,7 @@ function CpisView() {
                         {/* ── unit level ── */}
                         <td className={`border-l border-border-soft ${num}`}>{fmtNumFull(row.attributed_units)}</td>
                         <td className={num}>{fmtINRFull(row.attributed_revenue)}</td>
+                        <td className={num}>{row.total_revenue == null ? "—" : fmtINRFull(row.total_revenue)}</td>
                         <td className={num}>{fmtINRFull(row.avg_selling_price)}</td>
                         <td className={num}>
                           {row.lc_avg_qty_per_order !== null ? row.lc_avg_qty_per_order.toFixed(2) : "—"}
@@ -1390,7 +1412,7 @@ function CpisView() {
               ))}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={48} className="px-4 py-6 text-center text-text-secondary">
+                  <td colSpan={49} className="px-4 py-6 text-center text-text-secondary">
                     No SKUs match these filters.
                   </td>
                 </tr>
@@ -1725,6 +1747,71 @@ function CategoryFlagPill({ category }: { category: string }) {
  *  All numbers come from the name-matched columns (ads whose ad_name
  *  contains the master SKU) and the product/inventory context, since UTM
  *  attribution is deferred to the per-color-variant view. */
+/** Ads with no product from their asset, name or a manual tag: the list
+ *  to tag by hand. Loaded when opened, not with the page. */
+function UntaggedAds({ window, fromDate, toDate }: {
+  window: CpisUtmWindow; fromDate: string | null | undefined; toDate: string | null | undefined;
+}) {
+  const [ads, setAds] = useState<CpisUntaggedAd[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => {
+    if (ads !== null) return;
+    fetchCpisUntaggedAds(fromDate && toDate ? { from_date: fromDate, to_date: toDate } : { window })
+      .then((res) => setAds(res.ads))
+      .catch(() => setError("Could not load the list."));
+  };
+  return (
+    <details className="mt-4 rounded border border-border-soft" onToggle={(e) => e.currentTarget.open && load()}>
+      <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
+        Ads to tag by hand{ads ? ` (${ads.length})` : ""}
+      </summary>
+      <div className="px-4 pb-4">
+        {error && <p className="text-sm text-text-secondary">{error}</p>}
+        {!error && ads === null && <p className="text-sm text-text-secondary">Loading…</p>}
+        {ads && ads.length === 0 && <p className="text-sm text-text-secondary">Every spending ad has a product.</p>}
+        {ads && ads.length > 0 && (
+          <>
+            <div className="mb-2 flex justify-end">
+              <ExportButton rows={ads} filename="cpis_ads_to_tag" />
+            </div>
+            <div className="max-h-96 overflow-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="sticky top-0 bg-surface text-xs uppercase text-text-secondary">
+                  <tr>
+                    <th className="px-3 py-2">Ad name</th>
+                    <th className="px-3 py-2">Why it has no product</th>
+                    <th className="px-3 py-2">Landing page</th>
+                    <th className="px-3 py-2 text-right">Spend</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ads.map((ad) => (
+                    <tr key={ad.ad_id} className="border-t border-border-soft">
+                      <td className="px-3 py-2" title={ad.ad_id}>{ad.ad_name ?? ad.ad_id}</td>
+                      <td className="px-3 py-2 text-text-secondary">{ad.reason ?? "—"}</td>
+                      <td className="px-3 py-2 text-text-secondary">
+                        {ad.landing_page_url ? ad.landing_page_url.replace(/^https?:\/\/[^/]+/, "").split("?")[0] || "/" : "—"}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">{fmtINRFull(ad.spend)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+    </details>
+  );
+}
+
+type CpisPlacement = {
+  direct: number; shared: number; fallback: number;
+  metaOrders: number; identified: number; unidentifiedRevenue: number;
+  paidRevenue: number | null; totalRevenue: number | null;
+  routes: { route: string; ads: number; spend: number }[];
+};
+
 function CpisKpiStrip({
   rows,
   attributedOrders,
@@ -1734,6 +1821,7 @@ function CpisKpiStrip({
   attributedSpend,
   untetheredSpend,
   untetheredParts,
+  placement,
   dayMatched,
 }: {
   rows: CpisUtmRow[];
@@ -1751,6 +1839,7 @@ function CpisKpiStrip({
   attributedSpend: number | null;
   untetheredSpend: number | null;
   untetheredParts: { adUnknown: number | null; lag: number | null; noConversion: number | null };
+  placement: CpisPlacement | null;
 }) {
   // KPI tiles follow the same toggle the table uses so they always
   // reconcile with what's rendered below:
@@ -1836,6 +1925,19 @@ function CpisKpiStrip({
   // "Rs 0 (0%)", which was most of the length.
   const untetheredInfo = (() => {
     if (!isFractional || untetheredSpend === null || metaTotalSpend === null) return undefined;
+    // Spend follows the ad's landing page: say which route it took.
+    if (placement && placement.direct + placement.fallback > 0) {
+      const share = (n: number) =>
+        metaTotalSpend > 0 ? `${((n / metaTotalSpend) * 100).toFixed(1)}%` : "";
+      const out = [
+        `Of ${fmtINRCompact(metaTotalSpend)} spent:`,
+        `• ${fmtINRCompact(placement.direct)} (${share(placement.direct)}) — the ad's page is one product, so it takes the whole spend`,
+        `• ${fmtINRCompact(placement.shared)} (${share(placement.shared)}) — a mixed page, shared by the orders its ads brought`,
+        `• ${fmtINRCompact(placement.fallback)} (${share(placement.fallback)}) — no link or no order, shared by all Meta ad orders`,
+      ];
+      if (untetheredSpend >= 1) out.push(`• ${fmtINRCompact(untetheredSpend)} — not placed`);
+      return out.join("\n");
+    }
     const { adUnknown, lag, noConversion } = untetheredParts;
     if (adUnknown === null || lag === null || noConversion === null) {
       return `${fmtINRCompact(attributedSpend ?? 0)} allocated by same-day product revenue. `
@@ -1863,6 +1965,24 @@ function CpisKpiStrip({
     }
     return lines.join("\n");
   })();
+
+  // Which step tied each ad to a product: asset, ad name, manual tag.
+  // "untagged" ads have none and stay on the landing-page rule.
+  const routes = placement?.routes ?? [];
+  const routeTotal = routes.reduce((sum, r) => sum + r.spend, 0);
+  const untagged = routes.find((r) => r.route === "untagged") ?? null;
+  const ROUTE_LABEL: Record<string, string> = {
+    asset: "by the asset code in the ad name",
+    ad_name: "by the product code in the ad name",
+    manual: "tagged by hand",
+    untagged: "no product yet — placed by landing page until tagged",
+  };
+  const routesInfo = routes.length
+    ? ["How each ad was tied to a product:",
+        ...[...routes].sort((a, b) => b.spend - a.spend).map((r) =>
+          `• ${fmtINRCompact(r.spend)} · ${fmtNumCompact(r.ads)} ads — ${ROUTE_LABEL[r.route] ?? r.route}`),
+      ].join("\n")
+    : undefined;
 
   /* Five emoji in rounded colour chips, each on its own bordered card.
      The chips carried no information -- purple for orders, teal for
@@ -1892,6 +2012,58 @@ function CpisKpiStrip({
             </span>
           ),
         },
+        ...(isFractional && placement
+          ? [{
+              label: "Meta orders",
+              value: fmtNumCompact(placement.metaOrders),
+              basis: (
+                <span title={"Only an order that names its ad can carry spend. "
+                  + `Orders with no ad id: ${fmtINRCompact(placement.unidentifiedRevenue)} in sales.`}>
+                  {`${fmtNumCompact(placement.identified)} with an ad id`
+                    + ` · ${fmtNumCompact(placement.metaOrders - placement.identified)} without`
+                    + (placement.metaOrders > 0
+                      ? ` (${(100 - (placement.identified / placement.metaOrders) * 100).toFixed(1)}%)`
+                      : "")}
+                </span>
+              ),
+            }]
+          : []),
+        ...(isFractional && untagged
+          ? [{
+              label: "Needs a product tag",
+              value: `${fmtNumCompact(untagged.ads)} ads`,
+              basis: (
+                <span title={routesInfo}>
+                  {`${fmtINRCompact(untagged.spend)} of spend`
+                    + (routeTotal > 0 ? ` (${((untagged.spend / routeTotal) * 100).toFixed(0)}%)` : "")}
+                </span>
+              ),
+            }]
+          : []),
+        ...(isFractional && placement?.paidRevenue != null && placement.totalRevenue != null
+          ? [
+              {
+                label: "Paid revenue",
+                value: fmtINRCompact(placement.paidRevenue),
+                basis: (
+                  <span title="Product sales in orders that name a Meta ad, at list price.">
+                    {placement.totalRevenue > 0
+                      ? `${((placement.paidRevenue / placement.totalRevenue) * 100).toFixed(0)}% of total revenue`
+                      : "from Meta ad orders"}
+                  </span>
+                ),
+              },
+              {
+                label: "Total revenue",
+                value: fmtINRCompact(placement.totalRevenue),
+                basis: (
+                  <span title="Product sales in every order of the period, whatever brought it, at list price.">
+                    all orders, every source
+                  </span>
+                ),
+              },
+            ]
+          : []),
         { label: "NCP", value: fmtNumCompact(totalNcp), basis: windowLabel },
         {
           label: "Cost / NCP (blended)",

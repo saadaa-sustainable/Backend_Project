@@ -5669,6 +5669,10 @@ class CpisUtmRow(BaseModel):
     #: Total units in those same baskets -- the unit-count twin of
     #: order_revenue. attributed_units counts only this SKU's units.
     order_units: int | None = None
+    #: Everything this SKU sold in the window, whatever brought the order
+    #: (sku_sales_daily). attributed_revenue is the part ad orders sold.
+    total_revenue: float | None = None
+    total_units: int | None = None
     lc_avg_order_value: float | None
     lc_avg_qty_per_order: float | None
     # Spend-trend sparkline: 30 daily spend values (most recent day
@@ -6072,6 +6076,125 @@ async def _get_cpis_reconciliation(
     return dict(result.mappings().one())
 
 
+def _cpis_placement_sql(custom: bool) -> str:
+    """How the window's spend reached a product, and how many Meta orders
+    name the ad they came from. Only an order that names a known ad can
+    carry spend; the rest are Meta orders we cannot tie to an ad."""
+    src = ("cpis_by_sku_daily WHERE day BETWEEN :wf AND :wt" if custom
+           else "cpis_by_sku_utm WHERE window_key = :window")
+    return f"""
+SELECT (SELECT COALESCE(SUM(spend_direct), 0) FROM {src})   AS spend_direct,
+       (SELECT COALESCE(SUM(spend_fallback), 0) FROM {src}) AS spend_fallback,
+       COUNT(*)                                             AS meta_orders,
+       COUNT(*) FILTER (WHERE known)                        AS meta_orders_identified,
+       COALESCE(SUM(total_price) FILTER (WHERE NOT known), 0) AS meta_revenue_unidentified
+  FROM (SELECT so.total_price::numeric AS total_price,
+               (so.utm_content ~ '^[0-9]{{10,20}}$' AND EXISTS (
+                    SELECT 1 FROM ad_lifecycle al WHERE al.ad_id = so.utm_content)) AS known,
+               {META_SOURCE_SQL.format().replace("utm_source", "so.utm_source")} AS meta_source
+          FROM shopify_orders so
+         WHERE so.processed_at >= (CAST(:wf AS date)::timestamp AT TIME ZONE 'Asia/Kolkata')
+           AND so.processed_at <  ((CAST(:wt AS date) + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+           AND COALESCE(so.financial_status, '') <> 'VOIDED') x
+ WHERE known OR meta_source
+"""
+
+
+@cached_analytics(until_nightly=True)
+async def _get_cpis_placement(
+    session: AsyncSession, wf: date, wt: date, window: str, custom: bool,
+) -> dict[str, Any]:
+    result = await session.execute(
+        text(_cpis_placement_sql(custom)), {"wf": wf, "wt": wt, "window": window},
+    )
+    return dict(result.mappings().one())
+
+
+_CPIS_ROUTES_SQL = """
+SELECT COALESCE(pm.route, 'untagged') AS route,
+       COUNT(DISTINCT i.ad_id)        AS ads,
+       COALESCE(SUM(i.spend), 0)      AS spend
+  FROM public.insights_daily_by_ad i
+  LEFT JOIN public.ad_product_map pm USING (ad_id)
+ WHERE i.day BETWEEN :wf AND :wt AND i.spend > 0
+ GROUP BY 1
+"""
+
+#: Ads that spent in the window and that neither an asset, the ad name
+#: nor a manual tag ties to a product -- the list to tag by hand.
+_CPIS_UNTAGGED_ADS_SQL = """
+SELECT i.ad_id, MAX(al.ad_name) AS ad_name, MAX(al.account_name) AS account_name,
+       MAX(pm.reason) AS reason, MAX(pm.asset_id) AS asset_id,
+       MAX(COALESCE(lm.landing_page_url, m.landing_page_url)) AS landing_page_url,
+       SUM(i.spend) AS spend
+  FROM public.insights_daily_by_ad i
+  LEFT JOIN public.ad_product_map pm USING (ad_id)
+  LEFT JOIN public.ad_lifecycle al USING (ad_id)
+  LEFT JOIN public.ad_landing_map lm USING (ad_id)
+  LEFT JOIN public.ad_media m USING (ad_id)
+ WHERE i.day BETWEEN :wf AND :wt AND i.spend > 0 AND pm.master_sku IS NULL
+ GROUP BY i.ad_id
+ ORDER BY SUM(i.spend) DESC
+ LIMIT :limit
+"""
+
+
+class CpisProductRoute(BaseModel):
+    #: asset | ad_name | manual | untagged
+    route: str
+    ads: int
+    spend: float
+
+
+@cached_analytics(until_nightly=True)
+async def _get_cpis_product_routes(session: AsyncSession, wf: date, wt: date) -> list[dict[str, Any]]:
+    result = await session.execute(text(_CPIS_ROUTES_SQL), {"wf": wf, "wt": wt})
+    return [dict(r) for r in result.mappings().all()]
+
+
+class CpisUntaggedAd(BaseModel):
+    ad_id: str
+    ad_name: str | None
+    account_name: str | None
+    reason: str | None
+    asset_id: str | None
+    landing_page_url: str | None
+    spend: float
+
+
+class CpisUntaggedAdsResponse(BaseModel):
+    window_from: date
+    window_to: date
+    ads: list[CpisUntaggedAd]
+
+
+@router.get("/cpis-utm/untagged-ads", response_model=CpisUntaggedAdsResponse)
+@cached_analytics(until_nightly=True)
+async def get_cpis_untagged_ads(
+    session: SessionDep,
+    window: Literal["7d", "30d", "90d"] = "30d",
+    from_date: date | None = None,
+    to_date: date | None = None,
+    limit: int = Query(default=500, ge=1, le=5000),
+) -> CpisUntaggedAdsResponse:
+    """Spending ads with no product from their asset, name or a manual
+    tag, largest spend first: the list to tag by hand."""
+    if from_date and to_date:
+        wf, wt = from_date, to_date
+    else:
+        bounds = (await session.execute(text(
+            "SELECT window_from, window_to FROM cpis_by_sku_utm WHERE window_key = :window LIMIT 1"),
+            {"window": window})).first()
+        if not bounds:
+            raise HTTPException(status_code=404, detail="No CPIS window computed yet.")
+        wf, wt = bounds[0], bounds[1]
+    rows = (await session.execute(
+        text(_CPIS_UNTAGGED_ADS_SQL), {"wf": wf, "wt": wt, "limit": limit})).mappings().all()
+    return CpisUntaggedAdsResponse(
+        window_from=wf, window_to=wt,
+        ads=[CpisUntaggedAd(**{**r, "spend": float(r["spend"] or 0)}) for r in rows])
+
+
 class CpisUtmResponse(BaseModel):
     rows: list[CpisUtmRow]
     total: int
@@ -6114,6 +6237,24 @@ class CpisUtmResponse(BaseModel):
     untethered_ad_unknown: float | None
     untethered_lag: float | None
     untethered_no_conversion: float | None
+    #: How the allocated spend reached a product (Equal / Order only):
+    #: straight from a page that stands for one product, shared by the
+    #: orders of a mixed page, or the fallback share (no link, no order).
+    spend_direct: float | None = None
+    spend_shared: float | None = None
+    spend_fallback: float | None = None
+    #: Meta orders in the window, and how many name a known ad. Only
+    #: those can carry spend; the rest are unattributed Meta orders.
+    meta_orders: int | None = None
+    meta_orders_identified: int | None = None
+    meta_revenue_unidentified: float | None = None
+    #: Product sales over every SKU: from orders that name a Meta ad, and
+    #: from all orders. Same lines and list-price basis, so they compare.
+    paid_revenue: float | None = None
+    total_revenue: float | None = None
+    #: Ads and spend by how the ad was tied to a product: its asset, its
+    #: name, a manual tag, or untagged (still on the landing-page rule).
+    product_routes: list[CpisProductRoute] | None = None
 
 
 @router.get("/cpis-utm", response_model=CpisUtmResponse)
@@ -7091,6 +7232,8 @@ async def get_cpis_utm(
     untethered_no_conversion: float | None = None
     spend_through: date | None = None
     attributed_orders_distinct: int | None = None
+    placement: dict[str, Any] | None = None
+    product_routes: list[dict[str, Any]] | None = None
     if wf and wt:
         # The reconciliation strip is independent of pagination/search.
         # Cache its complete, original population by allocation mode + dates.
@@ -7115,11 +7258,30 @@ async def get_cpis_utm(
             untethered_lag = max(
                 0.0, untethered_spend - untethered_ad_unknown - untethered_no_conversion
             )
+            placement = await _get_cpis_placement(
+                session, wf, wt, window, bool(from_date and to_date))
+            product_routes = await _get_cpis_product_routes(session, wf, wt)
+
+    paid_revenue: float | None = None
+    total_revenue: float | None = None
+    if wf and wt:
+        sold = {r[0]: (float(r[1] or 0), int(r[2] or 0)) for r in (await session.execute(text(
+            "SELECT master_sku, SUM(revenue), SUM(units) FROM sku_sales_daily "
+            "WHERE day BETWEEN :wf AND :wt GROUP BY master_sku"), {"wf": wf, "wt": wt})).all()}
+        for row in rows:
+            row.total_revenue, row.total_units = sold.get(row.master_sku, (0.0, 0))
+        total_revenue = sum(v[0] for v in sold.values())
+        paid_revenue = float((await session.execute(text(
+            "SELECT COALESCE(SUM(attributed_revenue), 0) FROM cpis_by_sku_daily "
+            "WHERE day BETWEEN :wf AND :wt"), {"wf": wf, "wt": wt})).scalar_one())
 
     return CpisUtmResponse(
         rows=rows,
         total=total,
         attribution_mode=attribution_mode,
+        paid_revenue=paid_revenue,
+        total_revenue=total_revenue,
+        product_routes=product_routes,
         meta_total_spend=meta_total_spend,
         attributed_spend=attributed_spend,
         untethered_spend=untethered_spend,
@@ -7128,6 +7290,16 @@ async def get_cpis_utm(
         untethered_no_conversion=untethered_no_conversion,
         spend_through=spend_through,
         attributed_orders_distinct=attributed_orders_distinct,
+        **({} if placement is None else {
+            "spend_direct": float(placement["spend_direct"]),
+            "spend_fallback": float(placement["spend_fallback"]),
+            "spend_shared": max(0.0, (attributed_spend or 0.0)
+                                - float(placement["spend_direct"])
+                                - float(placement["spend_fallback"])),
+            "meta_orders": placement["meta_orders"],
+            "meta_orders_identified": placement["meta_orders_identified"],
+            "meta_revenue_unidentified": float(placement["meta_revenue_unidentified"]),
+        }),
     )
 
 

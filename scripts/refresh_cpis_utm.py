@@ -1,18 +1,25 @@
-"""Populate cpis_by_sku_utm -- landing-page (URL-pooled) attribution.
+"""Populate cpis_by_sku_utm -- spend follows the ad's landing page.
 
-    1. Spend of every ad pointing at a page is pooled per page (the ad's
-       landing URL in ad_media, normalised by page_path).
-    2. Last-click ad orders (utm_content -> a Meta ad) share the spend of
-       the page their Shopify full_url landed on: equally per order
-       (ad_spend) or by order value (ad_spend_vw).
-    3. Inside an order the share goes to its line items by line value,
-       each line counted at face value for its master SKU.
+    0. An ad whose NAME gives a product -- its asset, else a product
+       code, else a manual tag (ad_product_map) -- gives that product its
+       whole spend. The steps below are for the ads still untagged.
+    1. Every ad has a landing page: the Ads Manager export
+       (ad_landing_map, as the hourly landing tracker uses), else the
+       creative's URL. Spend is pooled per page.
+    2. A page that stands for ONE product -- a product page, or a
+       collection with a single master SKU (sku_page_map) -- gives its
+       whole spend to that product.
+    3. Any other page (homepage, shop-all, campaign collections) is shared
+       by the last-click orders its ads brought (utm_content -> ad -> page):
+       equally per order (ad_spend) or by order value (ad_spend_vw), and
+       inside an order by line value.
+    4. What is left -- ads with no usable link, shared pages with no
+       order -- is shared the same way over every such order, so the
+       whole Meta spend of the window lands on a product.
 
-So a homepage, collection or campaign page (/collections/diwali-special/men)
-needs no product map: the orders say what was bought. Rs 0 lines (free
-gifts) are not items. Orders on a page with no ad spend are left out;
-spend on a page with no order, or on an ad with no store URL, stays
-unattributed. Both are printed per window.
+Orders, units and revenue count for the SKU bought, on every page. Rs 0
+lines (free gifts) are not items. See allocate_spend in
+app/services/gold/cpis.py.
 
 Halo = the rest of the basket (same orders), so per SKU
 attributed_revenue + halo_revenue = order_revenue. halo_spend stays 0:
@@ -40,7 +47,10 @@ import psycopg2  # noqa: E402
 import psycopg2.extras  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app.services.gold.cpis import page_path  # noqa: E402
+from app.services.gold.cpis import (  # noqa: E402
+    AD_PRODUCT_DDL, AD_SPEND_KEY_SQL, SINGLE_PRODUCT_PAGES_SQL, allocate_spend,
+    key_products, spend_key,
+)
 
 
 DSN = os.environ["DATABASE_URL_SYNC"].replace("postgresql+psycopg2://", "postgresql://")
@@ -81,7 +91,11 @@ ALTER TABLE cpis_by_sku_utm
     ADD COLUMN IF NOT EXISTS ad_spend_vw           numeric,
     ADD COLUMN IF NOT EXISTS cost_per_order_vw     numeric,
     ADD COLUMN IF NOT EXISTS cost_per_unit_sold_vw numeric,
-    ADD COLUMN IF NOT EXISTS roas_vw               numeric;
+    ADD COLUMN IF NOT EXISTS roas_vw               numeric,
+    -- How ad_spend got here: straight from the SKU's own pages, and the
+    -- fallback share. The rest of ad_spend is the shared-page split.
+    ADD COLUMN IF NOT EXISTS spend_direct          numeric,
+    ADD COLUMN IF NOT EXISTS spend_fallback        numeric;
 """
 
 
@@ -90,13 +104,15 @@ ALTER TABLE cpis_by_sku_utm
 # each line as line_revenue / order_total_revenue.
 SQL_STEP1 = """
 WITH orders_in_window AS (
-  -- Last-click ad orders: utm_content names a Meta ad we know. full_url is
-  -- the landing URL GoKwik records at checkout (on every such order); it
-  -- decides which URL's spend the order shares.
+  -- Last-click ad orders: utm_content names a Meta ad we know. The order
+  -- pools with its AD: under the ad's product when its name gives one
+  -- (ad_product_map), else under the ad's landing URL.
   SELECT so.order_id, so.utm_content AS ad_id, so.line_items,
-         (SELECT a->>'value' FROM jsonb_array_elements(so.custom_attributes) a
-           WHERE a->>'key' = 'full_url' LIMIT 1)                  AS full_url
+         {ad_url}                                                 AS full_url
   FROM shopify_orders so
+  LEFT JOIN public.ad_product_map pm ON pm.ad_id = so.utm_content
+  LEFT JOIN public.ad_landing_map lm ON lm.ad_id = so.utm_content
+  LEFT JOIN public.ad_media m ON m.ad_id = so.utm_content
   -- IST, because Meta reports its days in the ad account's timezone
   -- (Asia/Kolkata on all three accounts). Expressed as timestamptz BOUNDS
   -- rather than by transforming every row, so the index on processed_at
@@ -112,7 +128,6 @@ WITH orders_in_window AS (
     -- and stays; REFUNDED stays too (gross units).
     AND COALESCE(so.financial_status, '') <> 'VOIDED'
     AND jsonb_typeof(so.line_items->'edges') = 'array'
-    AND jsonb_typeof(so.custom_attributes) = 'array'
 ),
 line_items AS (
   SELECT
@@ -157,19 +172,21 @@ SELECT
   SUM(SUM(qty))          OVER (PARTITION BY order_id) AS order_total_qty
 FROM tagged
 GROUP BY full_url, ad_id, order_id, master_sku
-"""
+""".replace("{ad_url}", AD_SPEND_KEY_SQL)
 
 
 # Spend per ad landing URL. Python normalises each URL to its page and
 # pools the ads that share one.
 SQL_STEP2 = """
-SELECT m.landing_page_url, SUM(i.spend) AS spend
+SELECT {ad_url}, SUM(i.spend) AS spend
 FROM public.insights_daily_by_ad i
+LEFT JOIN public.ad_product_map pm USING (ad_id)
+LEFT JOIN public.ad_landing_map lm USING (ad_id)
 LEFT JOIN public.ad_media m USING (ad_id)
 WHERE i.day BETWEEN %(window_from)s AND %(window_to)s
   AND i.spend > 0
 GROUP BY 1
-"""
+""".replace("{ad_url}", AD_SPEND_KEY_SQL)
 
 
 def pool_spend_by_page(rows) -> tuple[dict[str, float], float]:
@@ -178,7 +195,7 @@ def pool_spend_by_page(rows) -> tuple[dict[str, float], float]:
     pooled: dict[str, float] = defaultdict(float)
     lost = 0.0
     for url, spend in rows:
-        page = page_path(url)
+        page = spend_key(url)
         if page in (None, "OFFSITE"):
             lost += float(spend or 0)
         else:
@@ -198,43 +215,27 @@ def _refresh_window(cur, window_key: str, window_from: date, window_to: date) ->
     print(f"[{window_key}] step2: landing URL -> spend map from insights ...", flush=True)
     cur.execute(SQL_STEP2, {"window_from": window_from, "window_to": window_to})
     spend_map, lost = pool_spend_by_page(cur.fetchall())
-    print(f"[{window_key}]   -> {len(spend_map)} pages with spend; "
-          f"Rs {lost:,.0f} on ads with no store URL stays unattributed", flush=True)
 
-    # Each order shares the spend of the page it landed on. An order whose
-    # page had no ad spend is left out: counting it would add units at no
-    # cost and make its products look cheaper than they are.
-    lines = [(page_path(u), *rest) for u, *rest in raw]
-    kept = [ln for ln in lines if ln[0] in spend_map]
-    sold_on = {ln[0] for ln in kept}
-    print(f"[{window_key}]   -> {len({ln[2] for ln in lines}) - len({ln[2] for ln in kept})} "
-          f"orders landed on a page with no spend (left out); "
-          f"Rs {sum(v for k, v in spend_map.items() if k not in sold_on):,.0f} "
-          f"on pages with no order", flush=True)
-    lines = kept
-
-    # Compute TWO spend allocations in the same pass:
-    #
-    #   ad_spend    -- equal per order: per_order_share = A.spend / A.n_orders,
-    #                  then within-order share by line-item revenue ratio.
-    #                  Each conversion event counts equally regardless of value.
-    #
-    #   ad_spend_vw -- value-weighted per order: line_spend = A.spend ×
-    #                  (line_rev / SUM_of_all_line_revs_for_A). Simplifies
-    #                  because per_order_share × within_order_share collapses
-    #                  to (line_rev / total_ad_rev). Larger baskets absorb
-    #                  proportionally more spend.
-    #
-    # Both sum to A.spend exactly. Frontend toggle picks which to display.
-    ad_order_counts: dict[str, set] = defaultdict(set)
-    ad_total_rev:    dict[str, float] = defaultdict(float)
-    for page, _ad, order_id, _sku, _q, line_rev, _otr, _otq in lines:
-        ad_order_counts[page].add(order_id)
-        ad_total_rev[page] += float(line_rev or 0)
+    # Each order belongs to its ad's page; every rupee lands on a product.
+    lines = [(spend_key(u), *rest) for u, *rest in raw]
+    cur.execute(SINGLE_PRODUCT_PAGES_SQL)
+    placed, unplaced = allocate_spend(
+        [(page, None, order_id, sku, q, rev, otr, otq)
+         for page, _ad, order_id, sku, q, rev, otr, otq in lines],
+        {(page, None): v for page, v in spend_map.items()},
+        {None: lost}, key_products(dict(cur.fetchall()), spend_map),
+    )
+    total = sum(spend_map.values()) + lost
+    direct = sum(c["direct"] for c in placed.values())
+    fallback = sum(c["fallback"] for c in placed.values())
+    print(f"[{window_key}]   -> Rs {total:,.0f} spent: Rs {direct:,.0f} straight to a product, "
+          f"Rs {total - direct - fallback - unplaced:,.0f} shared by page orders, "
+          f"Rs {fallback:,.0f} fallback, Rs {unplaced:,.0f} unplaced", flush=True)
 
     sku_agg: dict[str, dict] = defaultdict(lambda: {
         "orders": set(), "units": 0, "revenue": 0.0,
         "ad_spend": 0.0, "ad_spend_vw": 0.0, "ad_ids": set(),
+        "spend_direct": 0.0, "spend_fallback": 0.0,
         # 2026-09-04 halo columns (basket co-occurrence). For each SKU
         # in a MIXED basket (2+ distinct master SKUs), halo_units and
         # halo_revenue are the units/revenue of the OTHER SKUs in the
@@ -291,28 +292,13 @@ def _refresh_window(cur, window_key: str, window_from: date, window_to: date) ->
             agg["halo_units"]   += halo_units_here
             agg["halo_revenue"] += halo_rev_here
 
-        ad_total_spend  = spend_map[page]
-
-        # --- equal-per-order allocation ---
-        n_orders_for_ad = len(ad_order_counts[page]) or 1
-        per_order_share = ad_total_spend / n_orders_for_ad
-        if order_total_rev > 0:
-            within_order_share = line_rev / order_total_rev
-        elif order_total_qty > 0:
-            within_order_share = qty / order_total_qty
-        else:
-            within_order_share = 0.0
-        agg["ad_spend"] += per_order_share * within_order_share
-
-        # --- value-weighted allocation ---
-        ad_rev_total = ad_total_rev[page]
-        if ad_rev_total > 0:
-            agg["ad_spend_vw"] += ad_total_spend * (line_rev / ad_rev_total)
-        else:
-            # Whole ad drove zero revenue -- fall back to the equal-split
-            # slice so the two columns stay consistent when there's no
-            # signal to weight by.
-            agg["ad_spend_vw"] += per_order_share * within_order_share
+    # A product can carry spend with no order: an ad pointed at its page.
+    for (master_sku, _scope), c in placed.items():
+        agg = sku_agg[master_sku]
+        agg["ad_spend"] += c["equal"]
+        agg["ad_spend_vw"] += c["vw"]
+        agg["spend_direct"] += c["direct"]
+        agg["spend_fallback"] += c["fallback"]
 
     rows: list[tuple] = []
     for master_sku, agg in sku_agg.items():
@@ -343,6 +329,7 @@ def _refresh_window(cur, window_key: str, window_from: date, window_to: date) ->
             halo_orders, halo_units, halo_revenue, 0.0,
             None,  # primary_weight NULL under Option A (deterministic revenue split, not weighted)
             ad_spend_vw, cost_per_order_vw, cost_per_unit_sold_vw, roas_vw,
+            agg["spend_direct"], agg["spend_fallback"],
         ))
 
     if rows:
@@ -358,11 +345,12 @@ def _refresh_window(cur, window_key: str, window_from: date, window_to: date) ->
               halo_orders, halo_units, halo_revenue, halo_spend,
               primary_weight,
               ad_spend_vw, cost_per_order_vw, cost_per_unit_sold_vw, roas_vw,
+              spend_direct, spend_fallback,
               computed_at
             ) VALUES %s
             """,
             rows,
-            template="(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now())",
+            template="(" + "%s," * 25 + "now())",
         )
     print(f"[{window_key}]   -> inserted {len(rows)} rows", flush=True)
     return len(rows)
@@ -375,6 +363,7 @@ def main() -> None:
             with conn.cursor() as cur:
                 cur.execute(DDL)
                 cur.execute(DDL_MIGRATE)
+                cur.execute(AD_PRODUCT_DDL)
                 cur.execute("""
                     SELECT max((raw_payload->>'date_start')::date)
                     FROM raw_dump_meta

@@ -95,6 +95,173 @@ def page_path(url: str | None) -> str | None:
     return _PRODUCT_IN_COLLECTION_RE.sub(r"/products/", "/" + url.strip("/"))
 
 
+# The ad's own landing URL: the Ads Manager export first (ad_landing_map,
+# the map the hourly landing tracker uses), else the creative's URL.
+# Needs `ad_landing_map lm` and `ad_media m` joined on the ad id.
+AD_LANDING_URL_SQL = "COALESCE(lm.landing_page_url, m.landing_page_url)"
+
+# Pages that stand for exactly ONE product: a product page, or a
+# collection holding a single master SKU. An ad pointing at one gives its
+# whole spend to that product. Everything else (homepage, shop-all,
+# campaign collections, combo pages) is shared out by what was ordered.
+SINGLE_PRODUCT_PAGES_SQL = """
+SELECT page_path, MIN(master_sku)
+  FROM public.sku_page_map
+ WHERE skus_on_page = 1 OR page_type = 'Product'
+ GROUP BY page_path
+HAVING COUNT(DISTINCT master_sku) = 1
+"""
+
+
+# ---- Which product an ad sells, read from the ad itself ----------------
+#
+# An ad's NAME carries the asset it was built from (GAD-Jan-710) and
+# usually the product code (SMCP). That beats the landing page: a
+# cotton-pant ad pointed at the homepage is still a cotton-pant ad.
+#
+#   1. asset    the ad's asset has ONE product in asset_product_map
+#   2. ad_name  the ad name holds ONE catalogue product code
+#   3. manual   ad_product_tag, looked at only when 1 and 2 gave nothing
+#   else untagged: counted, listed for tagging, and left to the landing
+#   page rule until someone tags it.
+# An asset or a name with SEVERAL products is never split: it goes to 3.
+AD_PRODUCT_DDL = """
+CREATE TABLE IF NOT EXISTS public.asset_product_map (
+    asset_id    text NOT NULL,
+    master_sku  text NOT NULL,
+    source      text NOT NULL,
+    PRIMARY KEY (asset_id, master_sku)
+);
+CREATE TABLE IF NOT EXISTS public.ad_product_tag (
+    ad_id       text PRIMARY KEY,
+    master_sku  text NOT NULL,
+    tagged_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS public.ad_product_map (
+    ad_id        text PRIMARY KEY,
+    master_sku   text,
+    route        text NOT NULL,
+    reason       text,
+    asset_id     text,
+    refreshed_at timestamptz NOT NULL DEFAULT now()
+)
+"""
+
+_NAME_TOKEN_RE = re.compile(r"[^A-Za-z0-9]+")
+
+
+def product_codes(ad_name: str | None, catalogue: set[str]) -> list[str]:
+    """Catalogue product codes standing as separate words in an ad name."""
+    return sorted({t for t in _NAME_TOKEN_RE.split((ad_name or "").upper()) if t in catalogue})
+
+
+def product_for_ad(asset_products, name_codes, tag: str | None) -> tuple[str | None, str, str | None]:
+    """(master_sku, route, reason) for one ad. See the steps above."""
+    asset_products = sorted(set(asset_products or ()))
+    if len(asset_products) == 1:
+        return asset_products[0], "asset", None
+    if len(asset_products) > 1:
+        reason = "asset has several products"
+    elif len(name_codes) == 1:
+        return name_codes[0], "ad_name", None
+    elif len(name_codes) > 1:
+        reason = "ad name has several product codes"
+    else:
+        reason = "no asset or product code in the ad name"
+    if tag:
+        return tag, "manual", None
+    return None, "untagged", reason
+
+
+# The key an ad's spend and its orders pool under: its product when the
+# ad names one, else its landing URL. Needs `ad_product_map pm`,
+# `ad_landing_map lm` and `ad_media m` joined on the ad id.
+AD_SPEND_KEY_SQL = (
+    "CASE WHEN pm.master_sku IS NOT NULL THEN 'sku:' || pm.master_sku "
+    f"ELSE {AD_LANDING_URL_SQL} END"
+)
+
+
+def spend_key(value: str | None) -> str | None:
+    """AD_SPEND_KEY_SQL's value as a pool key: 'sku:X' as is, a URL as its page."""
+    return value if value and value.startswith("sku:") else page_path(value)
+
+
+def key_products(page_sku: dict[str, str], keys) -> dict[str, str]:
+    """page_sku plus every 'sku:X' key, which stands for X by construction."""
+    return {**page_sku, **{k: k[4:] for k in keys if k and k.startswith("sku:")}}
+
+
+def allocate_spend(lines, spend, lost, page_sku):
+    """Place every rupee of ad spend on a product.
+
+    lines     (page, scope, order_id, sku, qty, line_rev, order_rev, order_qty),
+              one per order line; `page` is the page of the order's AD.
+    spend     {(page, scope): rupees} for ads with a store page.
+    lost      {scope: rupees} on ads with no usable link.
+    page_sku  {page: sku} for pages that stand for one product.
+    `scope` is a day, or None for a whole window: spend is only ever
+    shared inside its own scope.
+
+    Three routes:
+      direct    a one-product page gives its spend to that product.
+      shared    any other page is split over the orders its ads brought.
+      fallback  a shared page with no order, and ads with no link, are
+                split over every order of the scope.
+    A split is equal per order ("equal") or by order value ("vw"), then
+    by line value inside the order.
+
+    Returns ({(sku, scope): {"equal", "vw", "direct", "fallback"}},
+    unplaced): equal and vw include the direct and fallback parts;
+    unplaced is spend in a scope that had no order at all.
+    """
+    out: dict = {}
+
+    def cell(sku, scope):
+        return out.setdefault((sku, scope), {"equal": 0.0, "vw": 0.0, "direct": 0.0, "fallback": 0.0})
+
+    def share(group, amount, scope, fallback=False):
+        n_orders = len({ln[2] for ln in group})
+        total_rev = sum(float(ln[5] or 0) for ln in group)
+        for _page, _scope, _order, sku, qty, line_rev, order_rev, order_qty in group:
+            line_rev, order_rev = float(line_rev or 0), float(order_rev or 0)
+            within = (line_rev / order_rev if order_rev > 0
+                      else (qty or 0) / order_qty if order_qty else 0.0)
+            equal = amount / n_orders * within
+            c = cell(sku, scope)
+            c["equal"] += equal
+            # No revenue to weight by: fall back to the equal slice.
+            c["vw"] += amount * line_rev / total_rev if total_rev > 0 else equal
+            if fallback:
+                c["fallback"] += equal
+
+    by_page: dict = {}
+    by_scope: dict = {}
+    for ln in lines:
+        by_page.setdefault((ln[0], ln[1]), []).append(ln)
+        by_scope.setdefault(ln[1], []).append(ln)
+
+    leftover = dict(lost)
+    for (page, scope), amount in spend.items():
+        sku = page_sku.get(page)
+        if sku is not None:
+            c = cell(sku, scope)
+            for k in ("equal", "vw", "direct"):
+                c[k] += amount
+        elif (page, scope) in by_page:
+            share(by_page[(page, scope)], amount, scope)
+        else:
+            leftover[scope] = leftover.get(scope, 0.0) + amount
+
+    unplaced = 0.0
+    for scope, amount in leftover.items():
+        if scope in by_scope:
+            share(by_scope[scope], amount, scope, fallback=True)
+        else:
+            unplaced += amount
+    return out, unplaced
+
+
 def match_ads_to_sku(master_sku: str, ad_names: dict[str, str]) -> list[str]:
     """Every ad_id whose ad_name contains `master_sku` (case-insensitive
     substring, legacy's own approach) -- guarded against short SKUs that

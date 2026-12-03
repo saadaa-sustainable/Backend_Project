@@ -7,12 +7,13 @@ Each row is a self-contained daily P&L slice:
 For each day D:
   1. Attributed metrics = orders processed on D driven by any UTM-tagged
      ad, rolled up per master_sku.
-  2. Ad spend on D is pooled per landing page (every ad pointing at it)
-     and shared by the orders of D whose Shopify full_url landed on that
-     page -- the same equal-per-order and value-weighted rules as
-     refresh_cpis_utm.py, restricted to that day. An order on a page with
-     no spend that day is left out; a page that spent on D with no order
-     on D stays unattributed (not stored per-SKU).
+  2. Ad spend on D follows the ad's product (ad_product_map: asset, ad
+     name, manual tag), else the ad's landing page, as in
+     refresh_cpis_utm.py but inside that day: a one-product page gives
+     its spend of D to that product, any other page is shared by the
+     orders of D its ads brought, and the rest (no link, no order on D)
+     is shared by every such order of D. See allocate_spend in
+     app/services/gold/cpis.py.
 
 Summing daily rows across any picked window is safe and cheap.
 Reconciliation across arbitrary date ranges is direct and by design.
@@ -46,7 +47,10 @@ import psycopg2  # noqa: E402
 import psycopg2.extras  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app.services.gold.cpis import page_path  # noqa: E402
+from app.services.gold.cpis import (  # noqa: E402
+    AD_PRODUCT_DDL, AD_SPEND_KEY_SQL, SINGLE_PRODUCT_PAGES_SQL, allocate_spend,
+    key_products, spend_key,
+)
 
 
 DSN = os.environ["DATABASE_URL_SYNC"].replace("postgresql+psycopg2://", "postgresql://")
@@ -86,7 +90,10 @@ ALTER TABLE cpis_by_sku_daily
     ADD COLUMN IF NOT EXISTS halo_units   integer DEFAULT 0,
     ADD COLUMN IF NOT EXISTS halo_revenue numeric DEFAULT 0,
     ADD COLUMN IF NOT EXISTS order_revenue numeric,
-    ADD COLUMN IF NOT EXISTS order_units   integer
+    ADD COLUMN IF NOT EXISTS order_units   integer,
+    -- Parts of ad_spend: straight from the SKU's own pages, and fallback.
+    ADD COLUMN IF NOT EXISTS spend_direct   numeric,
+    ADD COLUMN IF NOT EXISTS spend_fallback numeric
 """
 
 
@@ -107,11 +114,13 @@ WITH orders_in_range AS (
   SELECT so.order_id, so.utm_content AS ad_id,
          (so.processed_at AT TIME ZONE 'Asia/Kolkata')::date AS order_day,
          so.line_items,
-         -- The landing URL GoKwik records at checkout; picks the page
-         -- whose spend this order shares.
-         (SELECT a->>'value' FROM jsonb_array_elements(so.custom_attributes) a
-           WHERE a->>'key' = 'full_url' LIMIT 1) AS full_url
+         -- The AD's landing URL, not the URL the order was placed on;
+         -- picks the page whose spend this order shares.
+         {ad_url} AS full_url
   FROM shopify_orders so
+  LEFT JOIN public.ad_product_map pm ON pm.ad_id = so.utm_content
+  LEFT JOIN public.ad_landing_map lm ON lm.ad_id = so.utm_content
+  LEFT JOIN public.ad_media m ON m.ad_id = so.utm_content
   WHERE so.processed_at >= (%(since)s::date::timestamp
                              AT TIME ZONE 'Asia/Kolkata')
     AND so.utm_content ~ '^[0-9]{10,20}$'
@@ -122,7 +131,6 @@ WITH orders_in_range AS (
     -- PENDING is COD awaiting payment, not a cancellation, and stays.
     AND COALESCE(so.financial_status, '') <> 'VOIDED'
     AND jsonb_typeof(so.line_items->'edges') = 'array'
-    AND jsonb_typeof(so.custom_attributes) = 'array'
 ),
 line_items AS (
   SELECT
@@ -171,6 +179,49 @@ FROM tagged t
 JOIN order_totals ot USING (order_id)
 GROUP BY t.full_url, t.ad_id, t.order_day, t.order_id, t.master_sku,
          ot.order_total_revenue, ot.order_total_qty
+""".replace("{ad_url}", AD_SPEND_KEY_SQL)
+
+
+# Every order, whatever brought it: what each product sold in total, to
+# set beside what the ads sold. Same lines, same list-price basis and
+# the same exclusions as SQL_LINES, minus the ad filter.
+DDL_SALES = """
+CREATE TABLE IF NOT EXISTS sku_sales_daily (
+    master_sku  text NOT NULL,
+    day         date NOT NULL,
+    orders      integer,
+    units       integer,
+    revenue     numeric,
+    PRIMARY KEY (master_sku, day)
+);
+CREATE INDEX IF NOT EXISTS ix_ssd_day ON sku_sales_daily(day)
+"""
+
+SQL_SALES = """
+WITH lines AS (
+  SELECT so.order_id,
+         (so.processed_at AT TIME ZONE 'Asia/Kolkata')::date AS day,
+         edge->'node'->>'sku' AS variant_sku,
+         COALESCE((edge->'node'->>'quantity')::int, 0) AS qty,
+         COALESCE((edge->'node'->'originalUnitPriceSet'->'shopMoney'->>'amount')::numeric, 0) AS unit_price
+  FROM shopify_orders so,
+       LATERAL jsonb_array_elements(so.line_items->'edges') edge
+  WHERE so.processed_at >= (%(since)s::date::timestamp AT TIME ZONE 'Asia/Kolkata')
+    AND COALESCE(so.financial_status, '') <> 'VOIDED'
+    AND jsonb_typeof(so.line_items->'edges') = 'array'
+    AND edge->'node'->>'sku' IS NOT NULL
+),
+parsed AS (
+  SELECT order_id, day, qty, unit_price,
+         SUBSTRING(regexp_replace(variant_sku, '_[A-Za-z0-9]+$', '') FROM 1
+                   FOR GREATEST(1, length(regexp_replace(variant_sku, '_[A-Za-z0-9]+$', '')) - 2)
+         ) AS master_sku
+  FROM lines
+)
+SELECT master_sku, day, COUNT(DISTINCT order_id), SUM(qty)::int, SUM(qty * unit_price)
+FROM parsed
+WHERE master_sku ~ '^(SD|SM|SU)[A-Z]{1,4}$' AND unit_price > 0
+GROUP BY 1, 2
 """
 
 
@@ -182,13 +233,15 @@ GROUP BY t.full_url, t.ad_id, t.order_day, t.order_id, t.master_sku,
 # source of truth -- when the underlying silver refresh gets fixed,
 # this and refresh_cpis_utm.py both pick it up on the next run.
 SQL_SPEND_DAILY = """
-SELECT m.landing_page_url, i.day, SUM(i.spend)
+SELECT {ad_url}, i.day, SUM(i.spend)
 FROM public.insights_daily_by_ad i
+LEFT JOIN public.ad_product_map pm USING (ad_id)
+LEFT JOIN public.ad_landing_map lm USING (ad_id)
 LEFT JOIN public.ad_media m USING (ad_id)
 WHERE i.day >= %(since)s
   AND i.spend > 0
 GROUP BY 1, 2
-"""
+""".replace("{ad_url}", AD_SPEND_KEY_SQL)
 
 
 def main() -> None:
@@ -204,40 +257,35 @@ def main() -> None:
             with conn.cursor() as cur:
                 cur.execute(DDL)
                 cur.execute(DDL_MIGRATE)
+                cur.execute(AD_PRODUCT_DDL)
                 cur.execute("SET LOCAL statement_timeout = '900s'")
 
                 print(f"[step 1] pulling (ad, day, order, sku) lines since {since} ...", flush=True)
                 cur.execute(SQL_LINES, {"since": since})
                 # Order rows keyed by the page they landed on, not the ad.
-                lines = [(page_path(u), *rest) for u, *rest in cur.fetchall()]
+                lines = [(spend_key(u), *rest) for u, *rest in cur.fetchall()]
                 print(f"          -> {len(lines):,} rows", flush=True)
 
                 print(f"[step 2] pulling (page, day) -> spend map since {since} ...", flush=True)
                 cur.execute(SQL_SPEND_DAILY, {"since": since})
-                # Every ad pointing at a page pools its spend there. Ads with
-                # no store URL cannot meet an order and stay unattributed.
+                # Every ad pointing at a page pools its day's spend there.
                 spend_map: dict[tuple[str, date], float] = defaultdict(float)
+                lost: dict[date, float] = defaultdict(float)
                 for url, day, spend in cur.fetchall():
-                    page = page_path(url)
-                    if page not in (None, "OFFSITE"):
+                    page = spend_key(url)
+                    if page in (None, "OFFSITE"):
+                        lost[day] += float(spend or 0)
+                    else:
                         spend_map[(page, day)] += float(spend or 0)
-                n_all = len({ln[3] for ln in lines})
-                # An order on a page with no spend that day carries no cost;
-                # keeping it would make its products look cheaper.
-                lines = [ln for ln in lines if (ln[0], ln[2]) in spend_map]
+                cur.execute(SINGLE_PRODUCT_PAGES_SQL)
+                placed, unplaced = allocate_spend(
+                    [(page, day, order_id, sku, q, rev, otr, otq)
+                     for page, _ad, day, order_id, sku, q, rev, otr, otq in lines],
+                    spend_map, lost,
+                    key_products(dict(cur.fetchall()), (k[0] for k in spend_map)),
+                )
                 print(f"          -> {len(spend_map):,} (page, day) rows; "
-                      f"{n_all - len({ln[3] for ln in lines}):,} orders on a page "
-                      f"with no spend that day left out", flush=True)
-
-                # Build per-(ad, day) denominators from the SAME lines: number
-                # of distinct orders driven that day + total line revenue.
-                # This is truly day-scoped: an ad's Wednesday spend is split
-                # only across Wednesday's orders.
-                ad_day_orders: dict[tuple[str, date], set] = defaultdict(set)
-                ad_day_line_rev: dict[tuple[str, date], float] = defaultdict(float)
-                for page, _ad, order_day, order_id, _sku, _q, line_rev, _otr, _otq in lines:
-                    ad_day_orders[(page, order_day)].add(order_id)
-                    ad_day_line_rev[(page, order_day)] += float(line_rev or 0)
+                      f"Rs {unplaced:,.0f} on days with no ad order stays unplaced", flush=True)
 
                 # Aggregate by (master_sku, day). Each line's spend
                 # allocation lands on its OWN processed_at day.
@@ -247,6 +295,7 @@ def main() -> None:
                 agg: dict[tuple[str, date], dict] = defaultdict(lambda: {
                     "orders": set(), "units": 0, "revenue": 0.0,
                     "ad_spend": 0.0, "ad_spend_vw": 0.0, "ad_ids": set(),
+                    "spend_direct": 0.0, "spend_fallback": 0.0,
                     # Basket value of the orders this SKU appeared in,
                     # once per order. `revenue` is the SKU's own lines;
                     # this is the whole order, which is what an average
@@ -282,33 +331,13 @@ def main() -> None:
                         h["revenue"] += halo_rev_here
                     a["ad_ids"].add(ad_id)
 
-                    # Day-scoped spend: only what this ad spent ON THAT DAY.
-                    spend_on_day = spend_map[(page, order_day)]
-                    if spend_on_day <= 0:
-                        # Ad drove an order today but Meta reports no spend
-                        # (attribution delay / cross-device). Skip -- no
-                        # signal to allocate.
-                        continue
-
-                    # equal-per-order (within this ad-day)
-                    n_orders_A_D = len(ad_day_orders[(page, order_day)]) or 1
-                    per_order_share = spend_on_day / n_orders_A_D
-                    if order_total_rev > 0:
-                        within_order_share = line_rev / order_total_rev
-                    elif order_total_qty > 0:
-                        within_order_share = qty / order_total_qty
-                    else:
-                        within_order_share = 0.0
-                    a["ad_spend"] += per_order_share * within_order_share
-
-                    # value-weighted (within this ad-day)
-                    ad_day_rev = ad_day_line_rev[(page, order_day)]
-                    if ad_day_rev > 0:
-                        a["ad_spend_vw"] += spend_on_day * (line_rev / ad_day_rev)
-                    else:
-                        a["ad_spend_vw"] += per_order_share * within_order_share
-
-                # ─── Halo pass over Meta-family orders (2026-09-04) ────
+                # A product can carry spend on a day with no order.
+                for key, c in placed.items():
+                    a = agg[key]
+                    a["ad_spend"] += c["equal"]
+                    a["ad_spend_vw"] += c["vw"]
+                    a["spend_direct"] += c["direct"]
+                    a["spend_fallback"] += c["fallback"]
 
                 rows: list[tuple] = []
                 # Union of keys across attributed and halo (a SKU can have
@@ -320,6 +349,7 @@ def main() -> None:
                     a = agg.get(key, {
                         "orders": set(), "units": 0, "revenue": 0.0,
                         "ad_spend": 0.0, "ad_spend_vw": 0.0, "ad_ids": set(),
+                        "spend_direct": 0.0, "spend_fallback": 0.0,
                         "order_revenue_by_order": {},
                         "order_units_by_order": {},
                     })
@@ -331,6 +361,7 @@ def main() -> None:
                         int(sum(a["order_units_by_order"].values())),
                         len(a["ad_ids"]), a["ad_spend"], a["ad_spend_vw"],
                         len(h["orders"]), h["units"], h["revenue"],
+                        a["spend_direct"], a["spend_fallback"],
                     ))
 
                 print(f"[step 3] writing {len(rows):,} (sku, day) rows ...", flush=True)
@@ -343,12 +374,22 @@ def main() -> None:
                       attributed_orders, attributed_units, attributed_revenue,
                       order_revenue, order_units,
                       matched_ad_count, ad_spend, ad_spend_vw,
-                      halo_orders, halo_units, halo_revenue
+                      halo_orders, halo_units, halo_revenue,
+                      spend_direct, spend_fallback
                     ) VALUES %s
                     """,
                     rows,
-                    template="(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    template="(" + ",".join(["%s"] * 15) + ")",
                 )
+
+                print("[step 4] total sales per (sku, day), every order ...", flush=True)
+                cur.execute(DDL_SALES)
+                cur.execute(SQL_SALES, {"since": since})
+                sales = cur.fetchall()
+                cur.execute("TRUNCATE sku_sales_daily")
+                psycopg2.extras.execute_values(
+                    cur, "INSERT INTO sku_sales_daily (master_sku, day, orders, units, revenue) VALUES %s", sales)
+                print(f"          -> {len(sales):,} rows", flush=True)
 
                 cur.execute("SELECT MIN(day), MAX(day), COUNT(DISTINCT master_sku), SUM(ad_spend), SUM(ad_spend_vw) FROM cpis_by_sku_daily")
                 mn, mx, n_sku, s_eq, s_vw = cur.fetchone()
