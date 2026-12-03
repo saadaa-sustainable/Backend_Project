@@ -1533,6 +1533,57 @@ def distribute_daily(total: float, weights: dict[datetime, float]) -> dict[datet
     return {h: total * (w / denom) for h, w in weights.items()}
 
 
+#: How far back every run re-applies Google's daily total. Google keeps
+#: adjusting a day for about a week, and the Ads API fetch re-reads the
+#: same kind of trailing window.
+GOOGLE_RESHARE_DAYS = 14
+
+# The same rule as build_day + distribute_daily, in SQL: the day's total
+# over the hours before its as-of, weighted by Google-driven sessions,
+# even when there are none. Only days whose stored hours no longer sum
+# to the daily total are touched, and only the two Google columns.
+_GOOGLE_RESHARE_SQL = f"""
+WITH g AS (
+    SELECT day, SUM(spend) AS total, MAX(COALESCE(data_as_of, fetched_at)) AS as_of
+      FROM public.google_ads_spend_daily
+     WHERE day >= %(since)s
+     GROUP BY day),
+stale AS (
+    SELECT t.day_ist
+      FROM {TABLE} t JOIN g ON g.day = t.day_ist
+     GROUP BY t.day_ist, g.total
+    HAVING ABS(g.total - COALESCE(SUM(t.google_spend), 0)) > 1),
+w AS (
+    SELECT t.hour, g.total, g.as_of,
+           COALESCE(t.sessions_google, 0)::numeric AS wt,
+           SUM(COALESCE(t.sessions_google, 0)) OVER (PARTITION BY t.day_ist) AS denom,
+           COUNT(*) OVER (PARTITION BY t.day_ist) AS n
+      FROM {TABLE} t JOIN g ON g.day = t.day_ist
+     WHERE t.day_ist IN (SELECT day_ist FROM stale) AND t.hour < g.as_of)
+UPDATE {TABLE} t
+   SET google_spend = ROUND(CASE WHEN w.denom > 0 THEN w.total * w.wt / w.denom
+                                 ELSE w.total / w.n END, 4),
+       google_spend_as_of = w.as_of
+  FROM w
+ WHERE t.hour = w.hour
+"""
+
+
+def reshare_google(days: int = GOOGLE_RESHARE_DAYS) -> int:
+    """Re-apply Google's daily totals to hours already written.
+
+    A day's rows are last written just after it ends, and Google's
+    figure for that day arrives hours later -- so without this a closed
+    day keeps the previous morning's partial total for good. Measured
+    2026-12-03: three days in a fortnight held no Google spend at all
+    and five held about a tenth of it.
+    """
+    since = datetime.now(IST).date() - timedelta(days=days)
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute(_GOOGLE_RESHARE_SQL, {"since": since})
+        return cur.rowcount
+
+
 def is_unsettled(day: date, last_write: datetime | None,
                  latest_hour: int | None) -> bool:
     """The decision, separated from the query so it can be tested.
@@ -1842,6 +1893,11 @@ async def main() -> int:
                       + " ".join(f"{k} {v}" for k, v in sorted(tally.items())))
             if not args.dry_run:
                 total += write(rows, coin_rows)
+
+    if not args.dry_run:
+        moved = reshare_google()
+        if moved:
+            print(f"Google spend re-shared onto {moved:,} hours of earlier days.")
 
     print(f"\n[{'DRY RUN' if args.dry_run else 'OK'}] "
           f"{total:,} hourly rows {'built' if args.dry_run else 'written'}")
