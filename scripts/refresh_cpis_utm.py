@@ -1,5 +1,8 @@
 """Populate cpis_by_sku_utm -- spend follows the ad's landing page.
 
+    0. An ad whose NAME gives a product -- its asset, else a product
+       code, else a manual tag (ad_product_map) -- gives that product its
+       whole spend. The steps below are for the ads still untagged.
     1. Every ad has a landing page: the Ads Manager export
        (ad_landing_map, as the hourly landing tracker uses), else the
        creative's URL. Spend is pooled per page.
@@ -45,7 +48,8 @@ import psycopg2.extras  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.services.gold.cpis import (  # noqa: E402
-    AD_LANDING_URL_SQL, SINGLE_PRODUCT_PAGES_SQL, allocate_spend, page_path,
+    AD_PRODUCT_DDL, AD_SPEND_KEY_SQL, SINGLE_PRODUCT_PAGES_SQL, allocate_spend,
+    key_products, spend_key,
 )
 
 
@@ -100,12 +104,13 @@ ALTER TABLE cpis_by_sku_utm
 # each line as line_revenue / order_total_revenue.
 SQL_STEP1 = """
 WITH orders_in_window AS (
-  -- Last-click ad orders: utm_content names a Meta ad we know. The AD's
-  -- landing URL -- not the URL the order was placed on -- decides which
-  -- page's spend the order shares.
+  -- Last-click ad orders: utm_content names a Meta ad we know. The order
+  -- pools with its AD: under the ad's product when its name gives one
+  -- (ad_product_map), else under the ad's landing URL.
   SELECT so.order_id, so.utm_content AS ad_id, so.line_items,
          {ad_url}                                                 AS full_url
   FROM shopify_orders so
+  LEFT JOIN public.ad_product_map pm ON pm.ad_id = so.utm_content
   LEFT JOIN public.ad_landing_map lm ON lm.ad_id = so.utm_content
   LEFT JOIN public.ad_media m ON m.ad_id = so.utm_content
   -- IST, because Meta reports its days in the ad account's timezone
@@ -167,7 +172,7 @@ SELECT
   SUM(SUM(qty))          OVER (PARTITION BY order_id) AS order_total_qty
 FROM tagged
 GROUP BY full_url, ad_id, order_id, master_sku
-""".replace("{ad_url}", AD_LANDING_URL_SQL)
+""".replace("{ad_url}", AD_SPEND_KEY_SQL)
 
 
 # Spend per ad landing URL. Python normalises each URL to its page and
@@ -175,12 +180,13 @@ GROUP BY full_url, ad_id, order_id, master_sku
 SQL_STEP2 = """
 SELECT {ad_url}, SUM(i.spend) AS spend
 FROM public.insights_daily_by_ad i
+LEFT JOIN public.ad_product_map pm USING (ad_id)
 LEFT JOIN public.ad_landing_map lm USING (ad_id)
 LEFT JOIN public.ad_media m USING (ad_id)
 WHERE i.day BETWEEN %(window_from)s AND %(window_to)s
   AND i.spend > 0
 GROUP BY 1
-""".replace("{ad_url}", AD_LANDING_URL_SQL)
+""".replace("{ad_url}", AD_SPEND_KEY_SQL)
 
 
 def pool_spend_by_page(rows) -> tuple[dict[str, float], float]:
@@ -189,7 +195,7 @@ def pool_spend_by_page(rows) -> tuple[dict[str, float], float]:
     pooled: dict[str, float] = defaultdict(float)
     lost = 0.0
     for url, spend in rows:
-        page = page_path(url)
+        page = spend_key(url)
         if page in (None, "OFFSITE"):
             lost += float(spend or 0)
         else:
@@ -211,13 +217,13 @@ def _refresh_window(cur, window_key: str, window_from: date, window_to: date) ->
     spend_map, lost = pool_spend_by_page(cur.fetchall())
 
     # Each order belongs to its ad's page; every rupee lands on a product.
-    lines = [(page_path(u), *rest) for u, *rest in raw]
+    lines = [(spend_key(u), *rest) for u, *rest in raw]
     cur.execute(SINGLE_PRODUCT_PAGES_SQL)
     placed, unplaced = allocate_spend(
         [(page, None, order_id, sku, q, rev, otr, otq)
          for page, _ad, order_id, sku, q, rev, otr, otq in lines],
         {(page, None): v for page, v in spend_map.items()},
-        {None: lost}, dict(cur.fetchall()),
+        {None: lost}, key_products(dict(cur.fetchall()), spend_map),
     )
     total = sum(spend_map.values()) + lost
     direct = sum(c["direct"] for c in placed.values())
@@ -357,6 +363,7 @@ def main() -> None:
             with conn.cursor() as cur:
                 cur.execute(DDL)
                 cur.execute(DDL_MIGRATE)
+                cur.execute(AD_PRODUCT_DDL)
                 cur.execute("""
                     SELECT max((raw_payload->>'date_start')::date)
                     FROM raw_dump_meta

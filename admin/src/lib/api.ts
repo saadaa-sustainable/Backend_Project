@@ -1930,6 +1930,33 @@ export interface CpisUtmResponse {
    *  from all orders. */
   paid_revenue?: number | null;
   total_revenue?: number | null;
+  /** Ads and spend by how each ad was tied to a product: its asset, its
+   *  name, a manual tag, or untagged (still on the landing-page rule). */
+  product_routes?: { route: string; ads: number; spend: number }[] | null;
+}
+
+export type CpisUntaggedAd = {
+  ad_id: string;
+  ad_name: string | null;
+  account_name: string | null;
+  reason: string | null;
+  asset_id: string | null;
+  landing_page_url: string | null;
+  spend: number;
+};
+
+/** Spending ads no asset, ad name or manual tag ties to a product. */
+export function fetchCpisUntaggedAds(
+  params: { window?: CpisUtmWindow; from_date?: string; to_date?: string } = {},
+): Promise<{ window_from: string; window_to: string; ads: CpisUntaggedAd[] }> {
+  const qs = new URLSearchParams();
+  if (params.from_date && params.to_date) {
+    qs.set("from_date", params.from_date);
+    qs.set("to_date", params.to_date);
+  } else if (params.window) {
+    qs.set("window", params.window);
+  }
+  return request(`/admin/analytics/cpis-utm/untagged-ads?${qs}`);
 }
 
 export interface CpisUtmParams {

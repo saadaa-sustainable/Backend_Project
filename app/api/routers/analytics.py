@@ -6110,6 +6110,91 @@ async def _get_cpis_placement(
     return dict(result.mappings().one())
 
 
+_CPIS_ROUTES_SQL = """
+SELECT COALESCE(pm.route, 'untagged') AS route,
+       COUNT(DISTINCT i.ad_id)        AS ads,
+       COALESCE(SUM(i.spend), 0)      AS spend
+  FROM public.insights_daily_by_ad i
+  LEFT JOIN public.ad_product_map pm USING (ad_id)
+ WHERE i.day BETWEEN :wf AND :wt AND i.spend > 0
+ GROUP BY 1
+"""
+
+#: Ads that spent in the window and that neither an asset, the ad name
+#: nor a manual tag ties to a product -- the list to tag by hand.
+_CPIS_UNTAGGED_ADS_SQL = """
+SELECT i.ad_id, MAX(al.ad_name) AS ad_name, MAX(al.account_name) AS account_name,
+       MAX(pm.reason) AS reason, MAX(pm.asset_id) AS asset_id,
+       MAX(COALESCE(lm.landing_page_url, m.landing_page_url)) AS landing_page_url,
+       SUM(i.spend) AS spend
+  FROM public.insights_daily_by_ad i
+  LEFT JOIN public.ad_product_map pm USING (ad_id)
+  LEFT JOIN public.ad_lifecycle al USING (ad_id)
+  LEFT JOIN public.ad_landing_map lm USING (ad_id)
+  LEFT JOIN public.ad_media m USING (ad_id)
+ WHERE i.day BETWEEN :wf AND :wt AND i.spend > 0 AND pm.master_sku IS NULL
+ GROUP BY i.ad_id
+ ORDER BY SUM(i.spend) DESC
+ LIMIT :limit
+"""
+
+
+class CpisProductRoute(BaseModel):
+    #: asset | ad_name | manual | untagged
+    route: str
+    ads: int
+    spend: float
+
+
+@cached_analytics(until_nightly=True)
+async def _get_cpis_product_routes(session: AsyncSession, wf: date, wt: date) -> list[dict[str, Any]]:
+    result = await session.execute(text(_CPIS_ROUTES_SQL), {"wf": wf, "wt": wt})
+    return [dict(r) for r in result.mappings().all()]
+
+
+class CpisUntaggedAd(BaseModel):
+    ad_id: str
+    ad_name: str | None
+    account_name: str | None
+    reason: str | None
+    asset_id: str | None
+    landing_page_url: str | None
+    spend: float
+
+
+class CpisUntaggedAdsResponse(BaseModel):
+    window_from: date
+    window_to: date
+    ads: list[CpisUntaggedAd]
+
+
+@router.get("/cpis-utm/untagged-ads", response_model=CpisUntaggedAdsResponse)
+@cached_analytics(until_nightly=True)
+async def get_cpis_untagged_ads(
+    session: SessionDep,
+    window: Literal["7d", "30d", "90d"] = "30d",
+    from_date: date | None = None,
+    to_date: date | None = None,
+    limit: int = Query(default=500, ge=1, le=5000),
+) -> CpisUntaggedAdsResponse:
+    """Spending ads with no product from their asset, name or a manual
+    tag, largest spend first: the list to tag by hand."""
+    if from_date and to_date:
+        wf, wt = from_date, to_date
+    else:
+        bounds = (await session.execute(text(
+            "SELECT window_from, window_to FROM cpis_by_sku_utm WHERE window_key = :window LIMIT 1"),
+            {"window": window})).first()
+        if not bounds:
+            raise HTTPException(status_code=404, detail="No CPIS window computed yet.")
+        wf, wt = bounds[0], bounds[1]
+    rows = (await session.execute(
+        text(_CPIS_UNTAGGED_ADS_SQL), {"wf": wf, "wt": wt, "limit": limit})).mappings().all()
+    return CpisUntaggedAdsResponse(
+        window_from=wf, window_to=wt,
+        ads=[CpisUntaggedAd(**{**r, "spend": float(r["spend"] or 0)}) for r in rows])
+
+
 class CpisUtmResponse(BaseModel):
     rows: list[CpisUtmRow]
     total: int
@@ -6167,6 +6252,9 @@ class CpisUtmResponse(BaseModel):
     #: from all orders. Same lines and list-price basis, so they compare.
     paid_revenue: float | None = None
     total_revenue: float | None = None
+    #: Ads and spend by how the ad was tied to a product: its asset, its
+    #: name, a manual tag, or untagged (still on the landing-page rule).
+    product_routes: list[CpisProductRoute] | None = None
 
 
 @router.get("/cpis-utm", response_model=CpisUtmResponse)
@@ -7145,6 +7233,7 @@ async def get_cpis_utm(
     spend_through: date | None = None
     attributed_orders_distinct: int | None = None
     placement: dict[str, Any] | None = None
+    product_routes: list[dict[str, Any]] | None = None
     if wf and wt:
         # The reconciliation strip is independent of pagination/search.
         # Cache its complete, original population by allocation mode + dates.
@@ -7171,6 +7260,7 @@ async def get_cpis_utm(
             )
             placement = await _get_cpis_placement(
                 session, wf, wt, window, bool(from_date and to_date))
+            product_routes = await _get_cpis_product_routes(session, wf, wt)
 
     paid_revenue: float | None = None
     total_revenue: float | None = None
@@ -7191,6 +7281,7 @@ async def get_cpis_utm(
         attribution_mode=attribution_mode,
         paid_revenue=paid_revenue,
         total_revenue=total_revenue,
+        product_routes=product_routes,
         meta_total_spend=meta_total_spend,
         attributed_spend=attributed_spend,
         untethered_spend=untethered_spend,

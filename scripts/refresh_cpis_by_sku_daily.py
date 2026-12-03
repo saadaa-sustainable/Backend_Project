@@ -7,7 +7,8 @@ Each row is a self-contained daily P&L slice:
 For each day D:
   1. Attributed metrics = orders processed on D driven by any UTM-tagged
      ad, rolled up per master_sku.
-  2. Ad spend on D follows the ad's landing page, as in
+  2. Ad spend on D follows the ad's product (ad_product_map: asset, ad
+     name, manual tag), else the ad's landing page, as in
      refresh_cpis_utm.py but inside that day: a one-product page gives
      its spend of D to that product, any other page is shared by the
      orders of D its ads brought, and the rest (no link, no order on D)
@@ -47,7 +48,8 @@ import psycopg2.extras  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.services.gold.cpis import (  # noqa: E402
-    AD_LANDING_URL_SQL, SINGLE_PRODUCT_PAGES_SQL, allocate_spend, page_path,
+    AD_PRODUCT_DDL, AD_SPEND_KEY_SQL, SINGLE_PRODUCT_PAGES_SQL, allocate_spend,
+    key_products, spend_key,
 )
 
 
@@ -116,6 +118,7 @@ WITH orders_in_range AS (
          -- picks the page whose spend this order shares.
          {ad_url} AS full_url
   FROM shopify_orders so
+  LEFT JOIN public.ad_product_map pm ON pm.ad_id = so.utm_content
   LEFT JOIN public.ad_landing_map lm ON lm.ad_id = so.utm_content
   LEFT JOIN public.ad_media m ON m.ad_id = so.utm_content
   WHERE so.processed_at >= (%(since)s::date::timestamp
@@ -176,7 +179,7 @@ FROM tagged t
 JOIN order_totals ot USING (order_id)
 GROUP BY t.full_url, t.ad_id, t.order_day, t.order_id, t.master_sku,
          ot.order_total_revenue, ot.order_total_qty
-""".replace("{ad_url}", AD_LANDING_URL_SQL)
+""".replace("{ad_url}", AD_SPEND_KEY_SQL)
 
 
 # Every order, whatever brought it: what each product sold in total, to
@@ -232,12 +235,13 @@ GROUP BY 1, 2
 SQL_SPEND_DAILY = """
 SELECT {ad_url}, i.day, SUM(i.spend)
 FROM public.insights_daily_by_ad i
+LEFT JOIN public.ad_product_map pm USING (ad_id)
 LEFT JOIN public.ad_landing_map lm USING (ad_id)
 LEFT JOIN public.ad_media m USING (ad_id)
 WHERE i.day >= %(since)s
   AND i.spend > 0
 GROUP BY 1, 2
-""".replace("{ad_url}", AD_LANDING_URL_SQL)
+""".replace("{ad_url}", AD_SPEND_KEY_SQL)
 
 
 def main() -> None:
@@ -253,12 +257,13 @@ def main() -> None:
             with conn.cursor() as cur:
                 cur.execute(DDL)
                 cur.execute(DDL_MIGRATE)
+                cur.execute(AD_PRODUCT_DDL)
                 cur.execute("SET LOCAL statement_timeout = '900s'")
 
                 print(f"[step 1] pulling (ad, day, order, sku) lines since {since} ...", flush=True)
                 cur.execute(SQL_LINES, {"since": since})
                 # Order rows keyed by the page they landed on, not the ad.
-                lines = [(page_path(u), *rest) for u, *rest in cur.fetchall()]
+                lines = [(spend_key(u), *rest) for u, *rest in cur.fetchall()]
                 print(f"          -> {len(lines):,} rows", flush=True)
 
                 print(f"[step 2] pulling (page, day) -> spend map since {since} ...", flush=True)
@@ -267,7 +272,7 @@ def main() -> None:
                 spend_map: dict[tuple[str, date], float] = defaultdict(float)
                 lost: dict[date, float] = defaultdict(float)
                 for url, day, spend in cur.fetchall():
-                    page = page_path(url)
+                    page = spend_key(url)
                     if page in (None, "OFFSITE"):
                         lost[day] += float(spend or 0)
                     else:
@@ -276,7 +281,8 @@ def main() -> None:
                 placed, unplaced = allocate_spend(
                     [(page, day, order_id, sku, q, rev, otr, otq)
                      for page, _ad, day, order_id, sku, q, rev, otr, otq in lines],
-                    spend_map, lost, dict(cur.fetchall()),
+                    spend_map, lost,
+                    key_products(dict(cur.fetchall()), (k[0] for k in spend_map)),
                 )
                 print(f"          -> {len(spend_map):,} (page, day) rows; "
                       f"Rs {unplaced:,.0f} on days with no ad order stays unplaced", flush=True)

@@ -508,6 +508,10 @@ PHASE_SILVER = [
     # shopify_orders, so it sits before anything that reads it;
     # the Ads Analyse new/repeat columns join it per ad.
     ("order_customer_type",   ["scripts/refresh_order_customer_type.py"],   900),
+    # Which product each ad sells, from its name: asset, product code,
+    # manual tag. Needs ad_asset_map and the SKU catalogue above; both
+    # CPIS refreshes below place spend by it.
+    ("ad_product_map",        ["scripts/refresh_ad_product_map.py"],         600),
     ("silver_cpis_daily",     ["scripts/refresh_cpis_by_sku_daily.py"],      900),
     # (day, master_sku, ad_id) for /cpis-utm. Must run after the
     # Shopify ingest: the endpoint reads this instead of exploding

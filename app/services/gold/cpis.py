@@ -113,6 +113,85 @@ HAVING COUNT(DISTINCT master_sku) = 1
 """
 
 
+# ---- Which product an ad sells, read from the ad itself ----------------
+#
+# An ad's NAME carries the asset it was built from (GAD-Jan-710) and
+# usually the product code (SMCP). That beats the landing page: a
+# cotton-pant ad pointed at the homepage is still a cotton-pant ad.
+#
+#   1. asset    the ad's asset has ONE product in asset_product_map
+#   2. ad_name  the ad name holds ONE catalogue product code
+#   3. manual   ad_product_tag, looked at only when 1 and 2 gave nothing
+#   else untagged: counted, listed for tagging, and left to the landing
+#   page rule until someone tags it.
+# An asset or a name with SEVERAL products is never split: it goes to 3.
+AD_PRODUCT_DDL = """
+CREATE TABLE IF NOT EXISTS public.asset_product_map (
+    asset_id    text NOT NULL,
+    master_sku  text NOT NULL,
+    source      text NOT NULL,
+    PRIMARY KEY (asset_id, master_sku)
+);
+CREATE TABLE IF NOT EXISTS public.ad_product_tag (
+    ad_id       text PRIMARY KEY,
+    master_sku  text NOT NULL,
+    tagged_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS public.ad_product_map (
+    ad_id        text PRIMARY KEY,
+    master_sku   text,
+    route        text NOT NULL,
+    reason       text,
+    asset_id     text,
+    refreshed_at timestamptz NOT NULL DEFAULT now()
+)
+"""
+
+_NAME_TOKEN_RE = re.compile(r"[^A-Za-z0-9]+")
+
+
+def product_codes(ad_name: str | None, catalogue: set[str]) -> list[str]:
+    """Catalogue product codes standing as separate words in an ad name."""
+    return sorted({t for t in _NAME_TOKEN_RE.split((ad_name or "").upper()) if t in catalogue})
+
+
+def product_for_ad(asset_products, name_codes, tag: str | None) -> tuple[str | None, str, str | None]:
+    """(master_sku, route, reason) for one ad. See the steps above."""
+    asset_products = sorted(set(asset_products or ()))
+    if len(asset_products) == 1:
+        return asset_products[0], "asset", None
+    if len(asset_products) > 1:
+        reason = "asset has several products"
+    elif len(name_codes) == 1:
+        return name_codes[0], "ad_name", None
+    elif len(name_codes) > 1:
+        reason = "ad name has several product codes"
+    else:
+        reason = "no asset or product code in the ad name"
+    if tag:
+        return tag, "manual", None
+    return None, "untagged", reason
+
+
+# The key an ad's spend and its orders pool under: its product when the
+# ad names one, else its landing URL. Needs `ad_product_map pm`,
+# `ad_landing_map lm` and `ad_media m` joined on the ad id.
+AD_SPEND_KEY_SQL = (
+    "CASE WHEN pm.master_sku IS NOT NULL THEN 'sku:' || pm.master_sku "
+    f"ELSE {AD_LANDING_URL_SQL} END"
+)
+
+
+def spend_key(value: str | None) -> str | None:
+    """AD_SPEND_KEY_SQL's value as a pool key: 'sku:X' as is, a URL as its page."""
+    return value if value and value.startswith("sku:") else page_path(value)
+
+
+def key_products(page_sku: dict[str, str], keys) -> dict[str, str]:
+    """page_sku plus every 'sku:X' key, which stands for X by construction."""
+    return {**page_sku, **{k: k[4:] for k in keys if k and k.startswith("sku:")}}
+
+
 def allocate_spend(lines, spend, lost, page_sku):
     """Place every rupee of ad spend on a product.
 

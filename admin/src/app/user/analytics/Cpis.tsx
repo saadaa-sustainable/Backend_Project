@@ -13,6 +13,8 @@ import {
   fetchCpisSpendTrends,
   fetchCpisDailySeries,
   fetchCpisUtm,
+  fetchCpisUntaggedAds,
+  type CpisUntaggedAd,
   type CpisDataFreshness,
   type CpisSpendTrendResponse,
 } from "@/lib/api";
@@ -479,6 +481,7 @@ function CpisView() {
           unidentifiedRevenue: res.meta_revenue_unidentified ?? 0,
           paidRevenue: res.paid_revenue ?? null,
           totalRevenue: res.total_revenue ?? null,
+          routes: res.product_routes ?? [],
         });
         setUntetheredParts({
           adUnknown: res.untethered_ad_unknown,
@@ -750,6 +753,10 @@ function CpisView() {
                 : `Last ${window_}`
             }
           />
+        )}
+        {hasCurrentRange && rows.length > 0 && spendMatchMode === "utm_id" && (
+          <UntaggedAds key={`${window_}|${fromDate}|${toDate}`}
+            window={window_} fromDate={fromDate} toDate={toDate} />
         )}
       </CollapsibleSection>
 
@@ -1740,10 +1747,69 @@ function CategoryFlagPill({ category }: { category: string }) {
  *  All numbers come from the name-matched columns (ads whose ad_name
  *  contains the master SKU) and the product/inventory context, since UTM
  *  attribution is deferred to the per-color-variant view. */
+/** Ads with no product from their asset, name or a manual tag: the list
+ *  to tag by hand. Loaded when opened, not with the page. */
+function UntaggedAds({ window, fromDate, toDate }: {
+  window: CpisUtmWindow; fromDate: string | null | undefined; toDate: string | null | undefined;
+}) {
+  const [ads, setAds] = useState<CpisUntaggedAd[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => {
+    if (ads !== null) return;
+    fetchCpisUntaggedAds(fromDate && toDate ? { from_date: fromDate, to_date: toDate } : { window })
+      .then((res) => setAds(res.ads))
+      .catch(() => setError("Could not load the list."));
+  };
+  return (
+    <details className="mt-4 rounded border border-border-soft" onToggle={(e) => e.currentTarget.open && load()}>
+      <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
+        Ads to tag by hand{ads ? ` (${ads.length})` : ""}
+      </summary>
+      <div className="px-4 pb-4">
+        {error && <p className="text-sm text-text-secondary">{error}</p>}
+        {!error && ads === null && <p className="text-sm text-text-secondary">Loading…</p>}
+        {ads && ads.length === 0 && <p className="text-sm text-text-secondary">Every spending ad has a product.</p>}
+        {ads && ads.length > 0 && (
+          <>
+            <div className="mb-2 flex justify-end">
+              <ExportButton rows={ads} filename="cpis_ads_to_tag" />
+            </div>
+            <div className="max-h-96 overflow-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="sticky top-0 bg-surface text-xs uppercase text-text-secondary">
+                  <tr>
+                    <th className="px-3 py-2">Ad name</th>
+                    <th className="px-3 py-2">Why it has no product</th>
+                    <th className="px-3 py-2">Landing page</th>
+                    <th className="px-3 py-2 text-right">Spend</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ads.map((ad) => (
+                    <tr key={ad.ad_id} className="border-t border-border-soft">
+                      <td className="px-3 py-2" title={ad.ad_id}>{ad.ad_name ?? ad.ad_id}</td>
+                      <td className="px-3 py-2 text-text-secondary">{ad.reason ?? "—"}</td>
+                      <td className="px-3 py-2 text-text-secondary">
+                        {ad.landing_page_url ? ad.landing_page_url.replace(/^https?:\/\/[^/]+/, "").split("?")[0] || "/" : "—"}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">{fmtINRFull(ad.spend)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+    </details>
+  );
+}
+
 type CpisPlacement = {
   direct: number; shared: number; fallback: number;
   metaOrders: number; identified: number; unidentifiedRevenue: number;
   paidRevenue: number | null; totalRevenue: number | null;
+  routes: { route: string; ads: number; spend: number }[];
 };
 
 function CpisKpiStrip({
@@ -1900,6 +1966,24 @@ function CpisKpiStrip({
     return lines.join("\n");
   })();
 
+  // Which step tied each ad to a product: asset, ad name, manual tag.
+  // "untagged" ads have none and stay on the landing-page rule.
+  const routes = placement?.routes ?? [];
+  const routeTotal = routes.reduce((sum, r) => sum + r.spend, 0);
+  const untagged = routes.find((r) => r.route === "untagged") ?? null;
+  const ROUTE_LABEL: Record<string, string> = {
+    asset: "by the asset code in the ad name",
+    ad_name: "by the product code in the ad name",
+    manual: "tagged by hand",
+    untagged: "no product yet — placed by landing page until tagged",
+  };
+  const routesInfo = routes.length
+    ? ["How each ad was tied to a product:",
+        ...[...routes].sort((a, b) => b.spend - a.spend).map((r) =>
+          `• ${fmtINRCompact(r.spend)} · ${fmtNumCompact(r.ads)} ads — ${ROUTE_LABEL[r.route] ?? r.route}`),
+      ].join("\n")
+    : undefined;
+
   /* Five emoji in rounded colour chips, each on its own bordered card.
      The chips carried no information -- purple for orders, teal for
      stock -- and the brief reserves colour for data and for a fired
@@ -1940,6 +2024,18 @@ function CpisKpiStrip({
                     + (placement.metaOrders > 0
                       ? ` (${(100 - (placement.identified / placement.metaOrders) * 100).toFixed(1)}%)`
                       : "")}
+                </span>
+              ),
+            }]
+          : []),
+        ...(isFractional && untagged
+          ? [{
+              label: "Needs a product tag",
+              value: `${fmtNumCompact(untagged.ads)} ads`,
+              basis: (
+                <span title={routesInfo}>
+                  {`${fmtINRCompact(untagged.spend)} of spend`
+                    + (routeTotal > 0 ? ` (${((untagged.spend / routeTotal) * 100).toFixed(0)}%)` : "")}
                 </span>
               ),
             }]
