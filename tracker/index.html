@@ -5285,8 +5285,8 @@ function dpOpen(which, btn) {
   $("dp-main").hidden = which === "cmp";
   dp.hidden = false;
   btn.setAttribute("aria-expanded", "true");
-  dpPlace(btn);
   dpDraw();
+  dpPlace(btn);   // after drawing: the right-edge clamp needs the real width
 }
 
 function dpPlace(btn) {
