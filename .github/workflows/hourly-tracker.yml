@@ -102,17 +102,28 @@ jobs:
       # the tracker READS them: it shares Google's daily total across the
       # hours and divides Kwikchat's by 24. Running them afterwards would
       # publish an hour costed against yesterday's spend.
-      # No Google step here, deliberately. Google spend is refreshed by
-      # hand with scripts/fetch_google_ads_api.py, which answers live
-      # and needs an adwords-scoped OAuth token this runner does not
-      # have. The BigQuery export that used to be wired in here failed
-      # in two seconds on every run -- GOOGLE_CREDS_JSON is an OAuth
-      # client, not a service-account key -- and continue-on-error hid
-      # it, which is worse than not running it at all.
-      #
-      # The tracker copes: an hour with no Google figure stores NULL and
-      # renders a dash, never a zero, so a stale Google number is
-      # visible rather than silently folded into Cost / session.
+      - name: Refresh Google Ads spend
+        # Today and yesterday, straight from the Ads API, so the tracker
+        # shares out a total that is minutes old. Without this the day's
+        # Google figure was whatever the 07:10 IST nightly fetch saw and
+        # stayed there until the next morning.
+        #
+        # Must not fail the job: an hour without a fresh Google figure
+        # still has sessions, Meta spend and revenue, and the tracker
+        # re-applies Google's total to earlier hours on its next run.
+        continue-on-error: true
+        env:
+          DATABASE_URL_SYNC: ${{ secrets.DATABASE_URL_SYNC }}
+          GOOGLE_ADS_API: ${{ secrets.GOOGLE_ADS_API }}
+          GOOGLE_ADS_OAUTH_TOKEN: ${{ secrets.GOOGLE_ADS_OAUTH_TOKEN }}
+        run: |
+          if [ -z "$GOOGLE_ADS_OAUTH_TOKEN" ]; then
+            echo "::warning::GOOGLE_ADS_OAUTH_TOKEN not set -- Google spend stays at the nightly figure."
+            exit 0
+          fi
+          mkdir -p secrets
+          printf '%s' "$GOOGLE_ADS_OAUTH_TOKEN" > secrets/google_oauth_token_ads.json
+          python scripts/fetch_google_ads_api.py --days 2
 
       - name: Refresh Kwikchat spend
         # Still a flat placeholder until a real feed exists, but it now
