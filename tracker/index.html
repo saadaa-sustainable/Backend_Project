@@ -1029,6 +1029,34 @@
     font-size: 12px; font-weight: 550; text-transform: none; letter-spacing: 0;
     color: var(--text-2); }
   .led-box h4, .kwh { font-size: 13px; font-weight: 650; color: var(--text); }
+  /* ---- Polaris layout: KPI cards, the ratio grid, titled table ---- */
+  .secthead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+              gap: 8px; margin-bottom: 12px; }
+  .secthead strong { font-size: 13px; }
+  .kpis { display: grid; gap: 16px; grid-template-columns: repeat(4, minmax(0,1fr)); margin-bottom: 16px; }
+  @media (max-width: 860px) { .kpis { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+  @media (max-width: 440px) { .kpis { grid-template-columns: minmax(0,1fr); } }
+  .kpi svg { display: block; width: 100%; height: 40px; margin-top: 8px; }
+  .h-label { display: inline-block; text-decoration: underline dotted #c9cccf; text-underline-offset: 4px; }
+  .h-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+  .h-row .h-value { margin-top: 0; font-size: 22px; }
+  .mini .h-row .h-value { font-size: 16px; }
+  /* The change as a badge: colour and a filled shape, so it reads at a glance. */
+  .h-delta > span { display: inline-block; padding: 2px 8px; border-radius: 8px; font-size: 12px;
+                    font-weight: 550; background: #e8e8e8; color: var(--text-2); }
+  .h-delta > .good { background: #cdfee1; color: #0c5132; }
+  .h-delta > .bad { background: #fedad9; color: #8e1f0b; }
+  .minis-wrap { padding: 0; overflow: hidden; }
+  .cardhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+              gap: 8px; padding: 16px 16px 12px; font-size: 13px; }
+  .minis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin: 0 0 -1px -1px; }
+  .mini { padding: 12px 16px; min-width: 0; border-left: 1px solid var(--border-soft);
+          border-top: 1px solid var(--border-soft); }
+  /* Stays put while the table scrolls sideways under it. */
+  .tablehead { position: sticky; left: 0; }
+  .card-x { display: inline-flex; align-items: center; gap: 8px; }
+  #notecard { margin-top: 16px; }
+  #notecard:has(#footnote:empty) { display: none; }
 </style>
 </head>
 <body>
@@ -1129,12 +1157,13 @@
     <div class="skel-note"><span class="spin"></span><span id="boot-msg">Loading the tracker&hellip;</span></div>
   </div>
 
-  <div class="card" id="totals" hidden>
-    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:baseline">
-      <strong style="font-size:13px" id="ttl-title"></strong>
-      <span class="sub" id="ttl-vs"></span>
-    </div>
-    <div class="heroes" id="heroes"></div>
+  <div id="totals" hidden>
+    <div class="secthead"><strong id="ttl-title"></strong><span class="sub" id="ttl-vs"></span></div>
+    <div class="kpis" id="kpis"></div>
+    <section class="card minis-wrap">
+      <div class="cardhead"><strong>Efficiency and traffic mix</strong></div>
+      <div class="minis" id="heroes"></div>
+    </section>
   </div>
 
   <!-- shortcut: landing.html is embedded whole rather than merged in, so its
@@ -1352,7 +1381,7 @@
   <div class="charts">
   <div class="card" id="chartcard" hidden>
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:baseline">
-      <strong style="font-size:13px">Hour by hour</strong>
+      <strong style="font-size:13px">Trend by hour</strong>
       <div class="legend" id="legend"></div>
     </div>
     <div class="chartbox" id="chartbox">
@@ -1393,13 +1422,17 @@
   </div>
 
   <div style="margin-top:16px" class="tablewrap" id="tablewrap" hidden>
-    <div class="card-x" style="justify-content:flex-end;margin-bottom:8px">
-      <button type="button" class="xbtn" id="x-hourly">Export CSV</button>
+    <div class="cardhead tablehead"><strong>Hour by hour</strong>
+      <span class="card-x"><span class="sub">Click an hour to open it</span>
+        <button type="button" class="xbtn" id="x-hourly">Export CSV</button></span>
     </div>
     <table id="hourly-table"><thead id="thead"></thead><tbody id="tbody"></tbody></table>
   </div>
 
-  <p class="note" id="footnote"></p>
+  <details class="card kw" id="notecard">
+    <summary>How these figures are built</summary>
+    <p class="note" id="footnote"></p>
+  </details>
 </div>
 
 <script>
@@ -1718,6 +1751,21 @@ function changeHTML(now, was, dir = "up", points = false) {
   return '<span class="' + cls + '">' + arrow + Math.abs(ch * 100).toFixed(0) + "%</span>";
 }
 
+/** The hours of one metric as a small line: shape only, no axis. */
+function sparkHTML(rows, k) {
+  const v = rows.slice()
+    .sort((a, b) => (a.day_ist + String(a.hour_of_day).padStart(2, "0"))
+      .localeCompare(b.day_ist + String(b.hour_of_day).padStart(2, "0")))
+    .map(r => r[k]).filter(x => x != null);
+  const hi = Math.max(...v);
+  if (v.length < 2 || !(hi > 0)) return "";
+  const pts = v.map((x, i) => (i * 100 / (v.length - 1)).toFixed(1) + "," +
+                              (38 - 34 * x / hi).toFixed(1)).join(" ");
+  return '<svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">' +
+         '<polyline points="' + pts + '" fill="none" stroke="var(--s1)" stroke-width="2" ' +
+         'vector-effect="non-scaling-stroke"/></svg>';
+}
+
 function deltaHTML(now, was, dir = "up", points = false) {
   if (now == null || was == null || !was) return '<span class="flat">—</span>';
   // A share moves in POINTS. "90.2% is 2% up on 88.4%" is a different
@@ -1950,12 +1998,17 @@ function render(d, day) {
         .map(([n, v]) => '<span>' + esc(n) + ' ' + inr(v, 0) + '</span>').join("") +
       '</div>';
 
-    $("heroes").innerHTML = HEROES.map(([k, label, fmt, dir, points]) =>
-      '<div><div class="h-label">' + label + '</div>' +
-      '<div class="h-value">' + fmt(t[k]) + '</div>' +
-      '<div class="h-prev">' + (c ? fmt(base[k]) + ' ' : '') + '<span class="h-delta">' +
+    // The four a day is judged on get a card each, with the shape of
+    // the day under the figure; the ratios sit in one grid below.
+    const TOP = ["revenue", "sessions", "spend", "conversion_rate"];
+    const tile = ([k, label, fmt, dir, points], top) =>
+      '<div class="' + (top ? "card kpi" : "mini") + '"><div class="h-label">' + label + '</div>' +
+      '<div class="h-row"><span class="h-value">' + fmt(t[k]) + '</span><span class="h-delta">' +
       deltaHTML(t[k], base[k], dir, points) + '</span></div>' +
-      partsFor(k) + '</div>').join("");
+      '<div class="h-prev">' + (c ? fmt(base[k]) : '') + '</div>' +
+      (top ? partsFor(k) || sparkHTML(rows, k) : '') + '</div>';
+    $("kpis").innerHTML = TOP.map(k => tile(HEROES.find(h => h[0] === k), true)).join("");
+    $("heroes").innerHTML = HEROES.filter(h => !TOP.includes(h[0])).map(h => tile(h)).join("");
   }
 
   drawChart(rows, d.compare_rows || [], c ? c.day : "");
