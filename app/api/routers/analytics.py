@@ -14154,6 +14154,7 @@ SELECT hour, day_ist, hour_of_day,
        shopify_additional_fees, ql_net_sales, ql_orders, ql_orders_all,
        revenue_meta, revenue_google, revenue_paid,
        orders_meta, new_customers, new_customer_revenue,
+       qty_ordered, ql_new_customers, ql_sales_first_time,
        meta_spend, meta_impressions, kwikchat_spend,
        google_spend, google_spend_as_of,
        ga4_sessions, ga4_revenue, ga4_active_users
@@ -14333,6 +14334,10 @@ class HourlyRow(BaseModel):
     orders_meta: int | None
     new_customers: int | None
     new_customer_revenue: float | None
+    #: Shopify's quantity_ordered, the Quantity report's units.
+    units: int | None = None
+    #: Net sales before returns: what Shopify divides for its AOV.
+    aov_sales: float | None = None
     #: Meta + Kwikchat. Google Ads is absent on purpose: it arrives in a
     #: daily export, and spreading a day across 24 hours would be an
     #: invention rather than a measurement.
@@ -14414,8 +14419,27 @@ def _derive_hourly(m: dict) -> HourlyRow:
     if headline is None:
         headline = attributed
 
+    # ORDERS, AOV AND NEW CUSTOMERS ARE SHOPIFY'S REPORT FIGURES, the
+    # ones the Quantity tab shows, so the two tabs cannot disagree. The
+    # per-channel splits (orders_paid, revenue_meta, ...) stay carved
+    # from our own orders, which ShopifyQL cannot split. Hours written
+    # before the ql_ columns existed keep the order-derived figures.
+    # A dict built off the model already carries the two derived keys.
+    m.pop("aov_sales", None)
+    units = m.pop("units", None)
+    units = m.pop("qty_ordered", units)
+    ql_new, ql_first = m.pop("ql_new_customers", None), m.pop("ql_sales_first_time", None)
+    aov_sales = headline
+    if m.get("ql_orders") is not None:
+        m["orders"] = m["ql_orders"]
+        # returns arrive negative, so subtracting adds them back.
+        aov_sales = float(m.get("ql_net_sales") or 0) - float(m.get("shopify_returns") or 0)
+    if ql_new is not None:
+        m["new_customers"], m["new_customer_revenue"] = ql_new, ql_first
+
     return HourlyRow(
         **m,
+        units=units, aov_sales=aov_sales,
         revenue=headline,
         revenue_attributed=attributed,
         shopify_total_sales=headline,
@@ -14428,7 +14452,7 @@ def _derive_hourly(m: dict) -> HourlyRow:
         revenue_per_meta_session=over(m.get("revenue_meta"), m.get("sessions_meta")),
         revenue_per_google_session=over(m.get("revenue_google"), m.get("sessions_google")),
         revenue_per_paid_session=over(m.get("revenue_paid"), m.get("sessions_paid")),
-        aov=over(headline, m.get("orders")),
+        aov=over(aov_sales, m.get("orders")),
         conversion_rate=over(m.get("orders"), sessions),
         conversion_rate_paid=over(m.get("orders_paid"), m.get("sessions_paid")),
         conversion_rate_direct=over(m.get("orders_direct"), m.get("sessions_direct")),
@@ -14509,6 +14533,8 @@ class HourlyTotals(BaseModel):
     google_spend_as_of: datetime | None
     new_customers: int
     new_customer_revenue: float
+    units: int | None = None
+    aov_sales: float | None = None
     cost_per_session: float | None
     cost_per_paid_session: float | None
     pct_paid: float | None
@@ -14668,6 +14694,8 @@ def _totals(day: date, rows: list[HourlyRow],
     # disagree with its own hours.
     revenue = s("revenue")
     ncr, users = s("new_customer_revenue"), s("ga4_active_users")
+    # A row without the figure divides its Total sales, as it always did.
+    aov_sales = sum((r.revenue or 0) if r.aov_sales is None else r.aov_sales for r in rows)
     return HourlyTotals(
         day=span[-1], first_day=span[0], day_count=len(span), hours=len(rows),
         sessions=sessions, sessions_paid=paid, sessions_direct=s("sessions_direct"),
@@ -14704,6 +14732,7 @@ def _totals(day: date, rows: list[HourlyRow],
         google_spend_as_of=min((r.google_spend_as_of for r in rows
                                 if r.google_spend_as_of is not None), default=None),
         new_customers=s("new_customers"), new_customer_revenue=ncr,
+        units=s("units") if have("units") else None, aov_sales=aov_sales,
         cost_per_session=(spend / sessions) if sessions else None,
         cost_per_paid_session=(spend / paid) if paid else None,
         pct_paid=(paid / sessions) if sessions else None,
@@ -14717,7 +14746,7 @@ def _totals(day: date, rows: list[HourlyRow],
         # Re-divided from the summed revenue and orders, like every
         # other ratio here. Averaging the hourly AOVs would weight an
         # hour with one order the same as an hour with four hundred.
-        aov=(revenue / orders) if orders else None,
+        aov=(aov_sales / orders) if orders else None,
         conversion_rate=(orders / sessions) if sessions else None,
         conversion_rate_paid=(s("orders_paid") / paid)
                              if (paid and have("orders_paid")) else None,

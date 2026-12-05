@@ -18,6 +18,11 @@
   makes the same file work against localhost and production without a
   rebuild.
 -->
+<!-- Shopify Polaris design tokens (the --p-* variables). Colours, radii,
+     shadows and the typeface below are read from them, with the old
+     literals as fallbacks so the page still draws if the CDN is unreachable. -->
+<link rel="stylesheet" href="https://unpkg.com/@shopify/polaris-tokens@9.4.2/dist/css/styles.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;550;650&display=swap">
 <style>
   :root {
     --bg: #f1f1f1; --surface: #ffffff; --muted: #f7f7f7;
@@ -128,17 +133,10 @@
   /* Two views, not two pages. The tracker asks whether the day is
      working; the P&L asks whether it is paying. Same data, same
      fetch -- only what is shown changes, so switching is instant. */
-  .views { display: inline-flex; border: 1px solid var(--border); border-radius: 8px;
-           overflow: hidden; }
-  .views button { border: 0; border-radius: 0; padding: 6px 14px; font-size: 12.5px;
-                  background: transparent; color: var(--text-2); }
-  .views button[aria-selected="true"] { background: var(--text); color: var(--bg); font-weight: 600; }
   /* The browser's default ring stayed on the tab after a MOUSE click
      and sat blue against the theme. :focus-visible shows it only for
      keyboard users, which is who it is for, and it is drawn inside
      the segment so it cannot be clipped by the rounded container. */
-  .views button:focus { outline: none; }
-  .views button:focus-visible { outline: 2px solid var(--s1); outline-offset: -3px; }
   .pnl-kpis { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0,1fr)); margin-top: 12px; }
   @media (min-width: 900px) { .pnl-kpis { grid-template-columns: repeat(5, minmax(0,1fr)); } }
   .pnl-kpis .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); }
@@ -325,7 +323,7 @@
              font-variant-numeric: tabular-nums; line-height: 1.1; }
   .led-big.huge { font-size: 33px; letter-spacing: -.03em; }
   .led-sub { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 10px;
-             padding-top: 10px; border-top: 1px dashed var(--border-soft); }
+             padding-top: 10px; border-top: 1px solid var(--border-soft); }
   .led-sub span { font-size: 11.5px; color: var(--text-3); }
   .led-sub strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
   .led-sep { border-top: 1px solid var(--border-soft); padding-top: 13px; }
@@ -342,7 +340,7 @@
      The padding is on the row so the band reaches the edges of the
      block rather than stopping at the text. */
   .led-break { margin-top: 12px; padding-top: 11px;
-               border-top: 1px dashed var(--border-soft); }
+               border-top: 1px solid var(--border-soft); }
   .led-break .led-row { padding: 7px 10px; border-radius: 6px; }
   .led-break .led-row:nth-of-type(even) { background: var(--muted); }
   /* Net sales and Total sales are not lines, they are where the lines
@@ -1007,11 +1005,6 @@
   .pill { border: 0; border-radius: 8px; background: #cdfee1; color: #0c5132; font-weight: 550; }
   .controls { background: var(--surface); border-radius: 12px; box-shadow: var(--shadow);
               padding: 8px; gap: 8px; }
-  .views { border: 0; border-radius: 0; gap: 2px; overflow-x: auto; max-width: 100%; }
-  .views button { border-radius: 8px; font-weight: 550; padding: 6px 12px; white-space: nowrap; }
-  .views button:hover { background: var(--muted); color: var(--text); }
-  .views button[aria-selected="true"], .views button[aria-selected="true"]:hover {
-    background: #303030; color: #fff; }
   #refresh, #reload, #csv, #crexport, #cfgbtn, #coin-more, .xbtn, .toggle {
     font-weight: 550; font-size: 12.5px; border: 0;
     box-shadow: inset 0 -1px 0 #b5b5b5, inset 0 0 0 1px #e3e3e3, 0 1px 0 rgba(26,26,26,.05); }
@@ -1057,9 +1050,75 @@
   .card-x { display: inline-flex; align-items: center; gap: 8px; }
   #notecard { margin-top: 16px; }
   #notecard:has(#footnote:empty) { display: none; }
+  /* Change badges, shared with the decision view: filled and signed.
+     The doubled class outranks the per-section .good/.bad text colours. */
+  .dbadge { display: inline-block; padding: 1px 7px; border-radius: 8px; font-size: 11.5px;
+         font-weight: 550; font-variant-numeric: tabular-nums; white-space: nowrap;
+         background: #e8e8e8; color: var(--text-2); }
+  .dbadge.dbadge.good { background: var(--p-color-bg-fill-success-secondary, #cdfee1); color: var(--p-color-text-success, #0c5132); }
+  .dbadge.dbadge.bad { background: var(--p-color-bg-fill-critical-secondary, #fedad9); color: var(--p-color-text-critical, #8e1f0b); }
+  /* Left navigation, Shopify-admin style: one list of every view. */
+  body { display: flex; align-items: flex-start; }
+  .wrap { flex: 1; min-width: 0; margin: 0; }
+  .side { position: sticky; top: 0; flex: 0 0 216px; height: 100vh; overflow-y: auto;
+          padding: 16px 12px; background: var(--p-color-bg-inverse, #1a1a1a); }
+  .side-brand { font-size: 14px; font-weight: 650; padding: 4px 8px 12px; color: #fff; }
+  .side-group { display: flex; flex-direction: column; gap: 2px; margin-top: 14px;
+                padding-left: 8px; font-size: 11.5px; font-weight: 550; color: #8a8a8a; }
+  .side-group button { margin-left: -8px; text-align: left; border: 0; background: none; cursor: pointer;
+                       border-radius: 8px; padding: 6px 8px; font: 550 13px/1.3 inherit; font-family: inherit;
+                       color: var(--p-color-text-inverse-secondary, #b5b5b5); }
+  .side-group button:first-of-type { margin-top: 4px; }
+  .side-group button:hover { background: var(--p-color-bg-fill-brand, #303030); color: #fff; }
+  .side-group button[aria-selected="true"] { background: var(--p-color-bg-fill-inverse-hover, #4a4a4a); color: #fff;
+                                             font-weight: 650; }
+  .side-group button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+  header h1 { display: none; }  /* the sidebar carries the name now */
+  @media (max-width: 860px) {
+    body { display: block; }
+    .side { position: static; height: auto; display: flex; gap: 4px; overflow-x: auto; padding: 8px 12px;
+            border-bottom: 0; }
+    .side-brand { display: none; }
+    .side-group { flex-direction: row; margin: 0; padding: 0; font-size: 0; gap: 4px; }
+    .side-group button { margin: 0; white-space: nowrap; font-size: 13px; }
+    .side-group button:first-of-type { margin-top: 0; }
+  }
+  /* The page's own tokens, re-pointed at Polaris's. */
+  :root { --bg: var(--p-color-bg, #f1f1f1); --surface: var(--p-color-bg-surface, #fff);
+          --muted: var(--p-color-bg-surface-secondary, #f7f7f7); --border: var(--p-color-border, #e3e3e3);
+          --border-soft: var(--p-color-border-secondary, #ebebeb); --text: var(--p-color-text, #303030);
+          --text-2: var(--p-color-text-secondary, #616161); }
+  body { font-family: var(--p-font-family-sans, ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif); }
 </style>
 </head>
 <body>
+<!-- Every view of the tracker, in one list. The Decision group is
+     decision.html in a frame, the way the landing pages are. -->
+<nav class="side" role="tablist" aria-label="Views">
+  <div class="side-brand">⏱️ Hourly Tracker</div>
+  <div class="side-group">Decide
+    <button id="view-d-tracker" role="tab" aria-selected="false">🎯 Pacing</button>
+    <button id="view-d-offers" role="tab" aria-selected="false">🏷️ Offers</button>
+    <button id="view-d-audience" role="tab" aria-selected="false">👥 Audience</button>
+    <button id="view-d-budget" role="tab" aria-selected="false">💰 Budget Board</button>
+  </div>
+  <div class="side-group">Track
+    <button id="view-tracker" role="tab" aria-selected="true">⏱️ Hourly Tracker</button>
+    <button id="view-pnl" role="tab" aria-selected="false">📊 Live P&amp;L</button>
+    <button id="view-qty" role="tab" aria-selected="false">📦 Quantity</button>
+  </div>
+  <div class="side-group">Operations
+    <button id="view-inv" role="tab" aria-selected="false">🗃️ Inventory</button>
+    <button id="view-coin" role="tab" aria-selected="false">🪙 Coin Orders</button>
+  </div>
+  <div class="side-group">Landing pages
+    <button id="view-land" role="tab" aria-selected="false">📄 By page</button>
+    <button id="view-landcr" role="tab" aria-selected="false">📣 By ad</button>
+  </div>
+  <div class="side-group">About
+    <button id="view-d-changes" role="tab" aria-selected="false">📚 Sources</button>
+  </div>
+</nav>
 <div class="wrap">
   <header>
     <h1>Hourly Tracker</h1>
@@ -1068,15 +1127,6 @@
   </header>
 
   <div class="controls">
-    <div class="views" role="tablist">
-      <button id="view-tracker" role="tab" aria-selected="true">Hourly Tracker</button>
-      <button id="view-pnl" role="tab" aria-selected="false">Live P&amp;L</button>
-      <button id="view-inv" role="tab" aria-selected="false">Inventory</button>
-      <button id="view-coin" role="tab" aria-selected="false">Coin Orders</button>
-      <button id="view-qty" role="tab" aria-selected="false">Quantity</button>
-      <button id="view-land" role="tab" aria-selected="false">Landing Pages</button>
-      <button id="view-landcr" role="tab" aria-selected="false">Landing Pages by Ads</button>
-    </div>
     <div class="f dpf" id="f-day"><span class="k">Period</span>
       <button type="button" class="dpb" id="day-btn" aria-haspopup="dialog"
               aria-expanded="false"><span id="day-lbl">—</span>
@@ -1120,7 +1170,7 @@
   </div>
 
   <details class="card kw" id="kwcard" hidden>
-    <summary>Kwikchat spend &middot; import
+    <summary>💬 Kwikchat spend &middot; import
       <span class="sub" id="kw-cover"></span></summary>
     <div class="kw-body">
       <div class="kw-accts" id="kw-accts"></div>
@@ -1161,7 +1211,7 @@
     <div class="secthead"><strong id="ttl-title"></strong><span class="sub" id="ttl-vs"></span></div>
     <div class="kpis" id="kpis"></div>
     <section class="card minis-wrap">
-      <div class="cardhead"><strong>Efficiency and traffic mix</strong></div>
+      <div class="cardhead"><strong>⚡ Efficiency and traffic mix</strong></div>
       <div class="minis" id="heroes"></div>
     </section>
   </div>
@@ -1171,17 +1221,22 @@
        the two need to share the Period control. -->
   <div id="landcrcard" hidden>
     <iframe id="landcrframe" title="Landing Pages by Ads"
-            style="width:100%;height:calc(100vh - 130px);min-height:640px;border:0;display:block"></iframe>
+            style="width:100%;border:0;display:block"></iframe>
+  </div>
+
+  <div id="deccard" hidden>
+    <iframe id="decframe" title="Decision view"
+            style="width:100%;border:0;display:block"></iframe>
   </div>
 
   <div id="landcard" hidden>
     <iframe id="landframe" title="Landing Pages"
-            style="width:100%;height:calc(100vh - 130px);min-height:640px;border:0;display:block"></iframe>
+            style="width:100%;border:0;display:block"></iframe>
   </div>
 
   <div class="card" id="qtycard" hidden>
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:baseline">
-      <strong style="font-size:13px">Quantity &middot; units ordered by the hour</strong>
+      <strong style="font-size:13px">📦 Quantity &middot; units ordered by the hour</strong>
       <span class="card-x"><span class="sub" id="qty-span"></span>
         <button type="button" class="xbtn" id="x-qty">Export CSV</button></span>
     </div>
@@ -1209,15 +1264,14 @@
       count. Customers is a <em>distinct</em> count, so each hour is exact but the Day row sums
       anyone who ordered in two hours twice &mdash; about two percent over Shopify&rsquo;s own
       day figure, moving the rate a quarter of a point. <strong>New customers</strong> sums exactly
-      &mdash; nobody is new twice in a day. These are Shopify&rsquo;s own classification and will
-      not match the tracker&rsquo;s <code>new_customers</code>, which is derived from each
-      order&rsquo;s lifetime count.
+      &mdash; nobody is new twice in a day. These are Shopify&rsquo;s own classification, the same
+      figure the Hourly Tracker shows.
     </p>
   </div>
 
   <div class="card" id="coincard" hidden>
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:baseline">
-      <strong style="font-size:13px">Coin Orders &middot; Saadaa Silver Coin</strong>
+      <strong style="font-size:13px">🪙 Coin Orders &middot; Saadaa Silver Coin</strong>
       <span class="card-x"><span class="sub" id="coin-span"></span>
         <button type="button" class="xbtn" id="x-coin-daily">Export days</button></span>
     </div>
@@ -1289,7 +1343,7 @@
 
   <div class="card" id="invcard" hidden>
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:baseline">
-      <strong style="font-size:13px">Inventory &middot; master &rarr; colour &rarr; variant</strong>
+      <strong style="font-size:13px">🗃️ Inventory &middot; master &rarr; colour &rarr; variant</strong>
       <span class="card-x"><span class="sub" id="inv-asof"></span>
         <button type="button" class="xbtn" id="x-inv">Export CSV</button></span>
     </div>
@@ -1342,7 +1396,7 @@
 
   <div class="card" id="pnlcard" hidden>
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:baseline">
-      <strong style="font-size:13px">Live P&amp;L · day to date</strong>
+      <strong style="font-size:13px">📊 Live P&amp;L · day to date</strong>
       <span class="card-x"><span class="sub" id="pnl-span"></span>
         <button type="button" class="xbtn" id="x-pnl">Export CSV</button></span>
     </div>
@@ -1381,7 +1435,7 @@
   <div class="charts">
   <div class="card" id="chartcard" hidden>
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:baseline">
-      <strong style="font-size:13px">Trend by hour</strong>
+      <strong style="font-size:13px">📈 Trend by hour</strong>
       <div class="legend" id="legend"></div>
     </div>
     <div class="chartbox" id="chartbox">
@@ -1394,7 +1448,7 @@
 
   <div class="card" id="donutcard" hidden>
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:baseline">
-      <strong style="font-size:13px">Sessions by utm_source</strong>
+      <strong style="font-size:13px">🧭 Sessions by utm_source</strong>
       <span class="sub" id="donut-total"></span>
     </div>
     <div class="donutbody" id="donutbody"></div>
@@ -1422,7 +1476,7 @@
   </div>
 
   <div style="margin-top:16px" class="tablewrap" id="tablewrap" hidden>
-    <div class="cardhead tablehead"><strong>Hour by hour</strong>
+    <div class="cardhead tablehead"><strong>🕐 Hour by hour</strong>
       <span class="card-x"><span class="sub">Click an hour to open it</span>
         <button type="button" class="xbtn" id="x-hourly">Export CSV</button></span>
     </div>
@@ -1430,7 +1484,7 @@
   </div>
 
   <details class="card kw" id="notecard">
-    <summary>How these figures are built</summary>
+    <summary>ℹ️ How these figures are built</summary>
     <p class="note" id="footnote"></p>
   </details>
 </div>
@@ -1741,14 +1795,13 @@ function changeHTML(now, was, dir = "up", points = false) {
     const pts = (now - was) * 100;
     const cls = Math.abs(pts) < 0.05 || dir === "flat" ? "flat"
       : (dir === "up" ? pts > 0 : pts < 0) ? "good" : "bad";
-    return '<span class="' + cls + '">' + (pts > 0 ? "\u2197 +" : pts < 0 ? "\u2198 " : "")
-           + pts.toFixed(1) + " pt</span>";
+    return '<span class="dbadge ' + cls + '">' + (pts > 0 ? "+" : "") + pts.toFixed(1) + " pt</span>";
   }
   const ch = (now - was) / Math.abs(was);
   const cls = Math.abs(ch) < 0.005 || dir === "flat" ? "flat"
     : (dir === "up" ? ch > 0 : ch < 0) ? "good" : "bad";
-  const arrow = Math.abs(ch) < 0.005 ? "" : ch > 0 ? "\u2197 " : "\u2198 ";
-  return '<span class="' + cls + '">' + arrow + Math.abs(ch * 100).toFixed(0) + "%</span>";
+  const sign = Math.abs(ch) < 0.005 ? "" : ch > 0 ? "+" : "-";
+  return '<span class="dbadge ' + cls + '">' + sign + Math.abs(ch * 100).toFixed(0) + "%</span>";
 }
 
 /** The hours of one metric as a small line: shape only, no axis. */
@@ -2343,6 +2396,8 @@ function pnlAssumptions() {
 //: Which view is on screen. Both are drawn from the same payload, so
 //: switching never refetches -- it only changes what is hidden.
 let VIEW = "tracker";
+// Tabs of decision.html, shown in a frame as views of this page.
+const DECISION = ["tracker", "offers", "audience", "budget", "changes"];
 
 //: Everything the tracker view owns. The P&L card is the other view.
 // `boot` is in the list so the skeleton does not sit above another
@@ -2369,6 +2424,22 @@ function syncLanding() {
   try { f.contentWindow.setRange(from, to); } catch {}
 }
 
+// A framed view fills the panel to the bottom of the window exactly, so
+// the frame is the only thing that scrolls: no second scrollbar, no cut-off
+// table with a gap under it.
+function fitFrames() {
+  const framed = ["land", "landcr"].includes(VIEW) || VIEW.startsWith("d-");
+  document.querySelector(".wrap").style.paddingBottom = framed ? "0" : "";
+  // Empty on a framed view, but its top margin would still add 16px of page scroll.
+  document.querySelector(".charts").style.display = framed ? "none" : "";
+  if (!framed) return;
+  const f = $(VIEW === "land" ? "landframe" : VIEW === "landcr" ? "landcrframe" : "decframe");
+  requestAnimationFrame(() => {
+    f.style.height = Math.max(320, innerHeight - (f.getBoundingClientRect().top + scrollY)) + "px";
+  });
+}
+addEventListener("resize", fitFrames);
+
 function applyView() {
   $("view-tracker").setAttribute("aria-selected", String(VIEW === "tracker"));
   $("view-pnl").setAttribute("aria-selected", String(VIEW === "pnl"));
@@ -2377,6 +2448,7 @@ function applyView() {
   $("view-qty").setAttribute("aria-selected", String(VIEW === "qty"));
   $("view-land").setAttribute("aria-selected", String(VIEW === "land"));
   $("view-landcr").setAttribute("aria-selected", String(VIEW === "landcr"));
+  DECISION.forEach(k => $("view-d-" + k).setAttribute("aria-selected", String(VIEW === "d-" + k)));
   // Hiding only. Showing is the drawing code's job, so a card with
   // nothing to show stays hidden rather than flashing empty -- and
   // render() below re-applies the gate anyway.
@@ -2387,6 +2459,8 @@ function applyView() {
   if (VIEW !== "qty") $("qtycard").hidden = true;
   $("landcard").hidden = VIEW !== "land";
   $("landcrcard").hidden = VIEW !== "landcr";
+  const decision = VIEW.startsWith("d-");
+  $("deccard").hidden = !decision;
   // The footnote belongs to the Hourly Tracker and explains ITS
   // columns. Left on screen under another section it describes figures
   // that are not there, which is worse than no note at all. render()
@@ -2402,7 +2476,8 @@ function applyView() {
   // now has ONE block that does -- the shipment standing -- so its
   // Period control comes back while Compare stays away: nothing on
   // that tab is measured against another window.
-  const dayless = VIEW === "inv";
+  fitFrames();
+  const dayless = VIEW === "inv" || decision;  // the decision views read today only
   $("f-day").hidden = dayless || false;
   // Landing Pages reads the Period like every other tab, but measures
   // nothing against another window.
@@ -2410,6 +2485,20 @@ function applyView() {
   $("f-cmp").hidden = dayless || VIEW === "coin" || landing;
   $("f-deltas").hidden = dayless || VIEW === "coin" || landing;
   if (VIEW === "inv") $("f-day").hidden = true;
+  if (decision) {
+    // One frame for all five; its own hash picks the tab.
+    const f = $("decframe"), tab = VIEW.slice(2);
+    if (!f.getAttribute("src")) {
+      // A link inside the frame ("see Budget Board") moves its hash; the list here follows.
+      f.onload = () => f.contentWindow.addEventListener("hashchange", () => {
+        const k = f.contentWindow.location.hash.slice(1);
+        if (DECISION.includes(k) && VIEW !== "d-" + k) { VIEW = "d-" + k; applyView(); }
+      });
+      f.src = "decision.html?embed=1&api=" + encodeURIComponent(apiBase()) + "#" + tab;
+    }
+    else try { f.contentWindow.location.hash = tab; } catch {}
+    return;
+  }
   // Inventory does not move hour to hour and is a separate request, so
   // it is fetched once and then redrawn from memory.
   if (VIEW === "inv") { loadInventory(); return; }
@@ -2430,6 +2519,7 @@ $("view-coin").onclick = () => { if (VIEW !== "coin") { VIEW = "coin"; applyView
 $("view-qty").onclick = () => { if (VIEW !== "qty") { VIEW = "qty"; applyView(); } };
 $("view-land").onclick = () => { if (VIEW !== "land") { VIEW = "land"; applyView(); } };
 $("view-landcr").onclick = () => { if (VIEW !== "landcr") { VIEW = "landcr"; applyView(); } };
+DECISION.forEach(k => { $("view-d-" + k).onclick = () => { if (VIEW !== "d-" + k) { VIEW = "d-" + k; applyView(); } }; });
 
 // The day row and every hour row both come through here, so the summary
 // cannot drift from the breakdown beneath it.
@@ -2912,9 +3002,8 @@ function drawQty() {
     { id: "orders", label: "Orders", value: num(d.orders),
       sub: inr(d.sales, 0) + " of sales", cmp: cmpN("orders"),
       source: "Shopify's own order count",
-      note: "This is Shopify's count on the report's population, which is NOT the tracker's " +
-            "<code>orders</code> elsewhere in this dashboard &mdash; that one drops a different " +
-            "set. Units per order and AOV both divide by THIS one, so numerator and " +
+      note: "This is Shopify's count on the report's population, the same count the " +
+            "Hourly Tracker shows. Live P&amp;L keeps its own. Units per order and AOV both divide by THIS one, so numerator and " +
             "denominator come from the same place.",
       steps: [{ op: "", label: "Orders on the report's population", value: num(d.orders) }] },
     { id: "pnl", label: "P&L units", value: num(d.pnl_qty),
@@ -2952,9 +3041,8 @@ function drawQty() {
       sub: inr(d.sales_first_time, 0), cmp: cmpN("new_customers"),
       source: "Shopify's classification",
       note: "This one <strong>does</strong> sum exactly &mdash; new is a once-ever " +
-            "classification, so nobody is new in two hours of the same day. It will not match " +
-            "the tracker's own <code>new_customers</code>, derived from each order's lifetime " +
-            "count.",
+            "classification, so nobody is new in two hours of the same day. The Hourly Tracker " +
+            "shows the same figure.",
       steps: [{ op: "", label: "First-time buyers", value: num(d.new_customers) }] },
     { id: "ret", label: "Returning", value: num(d.returning_customers),
       sub: inr(d.sales_returning, 0), cmp: cmpN("returning_customers"),
@@ -5042,8 +5130,8 @@ function paintCompare(hover) {
   else {
     const ch = (a - b) / Math.abs(b);
     const good = lowerBetter ? ch < 0 : ch > 0;
-    tail = '<span class="' + (good ? "good" : "bad") + '">' +
-           (ch > 0 ? "\u2197 " : ch < 0 ? "\u2198 " : "") +
+    tail = '<span class="dbadge ' + (good ? "good" : "bad") + '">' +
+           (ch > 0 ? "+" : ch < 0 ? "-" : "") +
            Math.abs(ch * 100).toFixed(0) + "%</span>";
   }
   $("cmp-tip").innerHTML =
@@ -5864,6 +5952,8 @@ $("api").onchange = () => {
 };
 
 load();
+// ?view= opens a view directly, e.g. ?view=pnl or ?view=d-budget.
+{ const v = $("view-" + qs.get("view")); if (v) v.click(); }
 // Once an hour, because the data arrives once an hour: the ingest cron
 // fires at minute 5, and polling twelve times an hour simply fetched
 // the same rows eleven times over. The offset puts the refresh a few

@@ -442,3 +442,15 @@ def test_exchange_rescues_a_return_but_not_a_return_prime():
     and not of a return leg."""
     assert is_excluded_order(None, ["Return", "Exchange"]) is False
     assert is_excluded_order(None, ["Return_Prime", "Exchange"]) is True
+
+
+def test_orders_aov_and_new_customers_are_shopifys_report_figures():
+    """The tracker and the Quantity tab must show the same numbers."""
+    m = _blank()
+    m.update(orders=9, new_customers=4, new_customer_revenue=500.0,
+             ql_orders=10, ql_net_sales=900.0, shopify_returns=-100.0,
+             qty_ordered=17, ql_new_customers=6, ql_sales_first_time=600.0)
+    r = _derive_hourly(m)
+    assert (r.orders, r.units, r.new_customers, r.new_customer_revenue) == (10, 17, 6, 600.0)
+    assert r.aov == pytest.approx(100.0)  # net sales before returns / Shopify's orders
+    assert _totals(date(2026, 10, 30), [r]).aov == pytest.approx(100.0)

@@ -153,7 +153,15 @@
 
   .msg { padding: 28px 10px; text-align: center; color: var(--text-3); font-size: 13px; }
   .err { color: var(--bad); }
-  .embed header h1, .embed #cfgbtn, .embed #f-window { display: none; }
+  /* Inside the tracker the host page already shows the name, the live pill and the Period. */
+  .embed header, .embed #f-window { display: none; }
+  .embed .wrap { padding: 0 2px 24px; max-width: none; }  /* 2px: room for the cards' edge shadow */
+  .view-ads .pages-only { display: none; }
+  dialog { border: 0; border-radius: 12px; padding: 20px 22px; max-width: min(640px, calc(100vw - 32px));
+           background: var(--surface); color: var(--text); box-shadow: 0 8px 40px rgba(0,0,0,.25); }
+  dialog::backdrop { background: rgba(0,0,0,.4); }
+  dialog h2 { margin: 0 0 10px; font-size: 15px; }
+  dialog form { margin-top: 16px; text-align: right; }
   /* Each view hides the other's parts; header and controls are shared. */
   .view-pages #crwrap, .view-pages #crpagewrap, .view-pages #crfunnel, .view-pages #crheroes, .view-pages #crhourcard { display: none; }
   .view-ads .wrap > *:not(header):not(.controls):not(#crwrap):not(#crpagewrap):not(#crfunnel):not(#crheroes):not(#crhourcard) { display: none !important; }
@@ -277,12 +285,12 @@
     </label>
     <button id="reload">Reload</button>
     <button id="csv">Export CSV</button>
+    <button id="defbtn" class="pages-only" onclick="document.getElementById('defdlg').showModal()">ℹ️ Definitions</button>
     <span class="sub" id="stamp"></span>
   </div>
 
   <div class="card note warn" id="apiwarn" hidden style="margin-bottom:10px"></div>
   <div class="card note warn" id="partial" hidden style="margin-bottom:10px"></div>
-  <div class="card note" id="coverage" hidden></div>
 
   <div class="heroes" id="heroes"></div>
 
@@ -402,6 +410,15 @@
 
 </div>
 <div id="tip"></div>
+
+<!-- The "how to read this" note, opened from the Definitions button
+     rather than sitting above the figures. Outside .wrap so the By-ad
+     view's hide-everything-else rule cannot reach it. -->
+<dialog id="defdlg" aria-labelledby="defttl">
+  <h2 id="defttl">How to read these figures</h2>
+  <div class="note" id="coverage" hidden></div>
+  <form method="dialog"><button autofocus>Close</button></form>
+</dialog>
 
 <script>
 "use strict";
