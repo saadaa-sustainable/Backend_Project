@@ -11,8 +11,9 @@ CPIS gives a placed ad's whole spend to its product; an untagged ad
 keeps the landing-page rule. See product_for_ad in
 app/services/gold/cpis.py.
 
-asset_product_map is seeded here from the graphic register's own
-product column, and never over a row loaded from a reference file.
+asset_product_map is seeded here from the content registers -- the
+graphic register's product column and the product code that opens an
+asset's own name -- and never over a row loaded from a reference file.
 
 Usage:
     .venv/bin/python scripts/refresh_ad_product_map.py                    # rebuild
@@ -86,14 +87,31 @@ def main() -> int:
             """, list(tags.items()))
             print(f"  manual tags: {len(tags)} ads tagged")
 
-        # Seed from the graphic register where its product is one code.
+        # Seed from the registers, rebuilt each run so a corrected register
+        # is followed. Two readings of one asset: the graphic register's
+        # product column, and the asset's own name, which the DAM builds as
+        # {product code}_{theme}_{format}_{asset id}_{date} for a
+        # single-product asset (M-.., BR, C-.. and the like name none).
+        # If the two disagree the asset has two products and goes to hand.
+        cur.execute("DELETE FROM asset_product_map WHERE source <> 'reference'")
         cur.execute("""
             INSERT INTO asset_product_map (asset_id, master_sku, source)
-            SELECT g.requisition_id, upper(btrim(g.product)), 'graphic_register'
-              FROM content_graphic_register g
-             WHERE upper(btrim(g.product)) = ANY(%s)
+            SELECT asset_id, sku, source FROM (
+                SELECT requisition_id AS asset_id, upper(btrim(product)) AS sku, 'graphic_register' AS source
+                  FROM content_graphic_register
+                UNION ALL
+                SELECT requisition_id, split_part(upper(btrim(nomenclature)), '_', 1), 'register_name'
+                  FROM content_graphic_register
+                UNION ALL
+                SELECT asset_id, split_part(upper(btrim(planning_nomenclature)), '_', 1), 'register_name'
+                  FROM content_asset_register
+                UNION ALL
+                SELECT requisition_id, split_part(upper(btrim(nomenclature)), '_', 1), 'register_name'
+                  FROM content_iterated_register
+            ) r
+             WHERE r.asset_id IS NOT NULL AND r.sku = ANY(%s)
                AND NOT EXISTS (SELECT 1 FROM asset_product_map a
-                                WHERE upper(a.asset_id) = upper(g.requisition_id))
+                                WHERE a.source = 'reference' AND upper(a.asset_id) = upper(r.asset_id))
             ON CONFLICT DO NOTHING""", (sorted(catalogue),))
 
         cur.execute("SELECT upper(asset_id), master_sku FROM asset_product_map")
