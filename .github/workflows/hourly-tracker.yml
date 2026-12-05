@@ -218,6 +218,26 @@ jobs:
           META_ACCOUNT_3_NAME: ${{ secrets.META_ACCOUNT_3_NAME }}
         run: python scripts/refresh_hourly_landing.py --days 1
 
+      # What the tracker's Audience and Budget Board views read: Meta's
+      # spend by audience type, and every active campaign's budget and
+      # bid. A day-to-date snapshot, so --days 1 rewrites today each hour.
+      # continue-on-error: a Meta refusal must not redden the hour the
+      # main tracker already wrote.
+      - name: Refresh Meta audience split and budgets
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_SYNC: ${{ secrets.DATABASE_URL_SYNC }}
+          META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+          META_API_VERSION: ${{ secrets.META_API_VERSION }}
+          META_ACCOUNT_1_ID: ${{ secrets.META_ACCOUNT_1_ID }}
+          META_ACCOUNT_1_NAME: ${{ secrets.META_ACCOUNT_1_NAME }}
+          META_ACCOUNT_2_ID: ${{ secrets.META_ACCOUNT_2_ID }}
+          META_ACCOUNT_2_NAME: ${{ secrets.META_ACCOUNT_2_NAME }}
+          META_ACCOUNT_3_ID: ${{ secrets.META_ACCOUNT_3_ID }}
+          META_ACCOUNT_3_NAME: ${{ secrets.META_ACCOUNT_3_NAME }}
+        run: python scripts/fetch_tracker_meta.py --days 1
+
       # Returns are settled in Return Prime, outside Shopify, so this is
       # the only place the P&L's Returns line comes from. Seven days is
       # enough for an hourly pass: it catches every new request and the

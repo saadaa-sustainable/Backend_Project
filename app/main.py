@@ -26,6 +26,7 @@ from app.api.routers.assistant_api import router as assistant_api_router
 from app.api.routers.failed_jobs import router as failed_jobs_router
 from app.api.routers.flatten import router as flatten_router
 from app.api.routers.ops import router as ops_router
+from app.api.routers.tracker_decision import router as tracker_decision_router
 from app.api.routers.status import router as status_router
 from app.api.routers.sync import router as sync_router
 from app.config import get_settings
@@ -103,6 +104,7 @@ def create_app() -> FastAPI:
     app.include_router(ops_router)
     app.include_router(flatten_router)
     app.include_router(analytics_router)
+    app.include_router(tracker_decision_router)
     app.include_router(webhooks_router)
 
     app.state.analytics_mcp = AnalyticsMCP()

@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hourly Tracker: decision view</title>
+<link rel="stylesheet" href="https://unpkg.com/@shopify/polaris-tokens@9.4.2/dist/css/styles.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;550;650&display=swap">
+<style>
+/* Layout: the live tracker's Shopify-admin frame, reordered around one question per band --
+   are we pacing, is it paying, where is the money going. Light only, as the live page is. */
+:root {
+  --canvas: #f1f1f1; --surface: #ffffff; --surface-2: #f7f7f7;
+  --text: #303030; --text-2: #616161; --text-3: #8a8a8a;
+  --border: #e3e3e3; --border-2: #ebebeb; --border-strong: #c9cccf;
+  --ok-bg: #cdfee1; --ok-text: #0c5132; --bad-bg: #fedad9; --bad-text: #8e1f0b;
+  --warn-bg: #fff1e3; --warn-text: #5e4200; --info-bg: #eaf4ff; --info-text: #00527c; --info-border: #91d0ff;
+  --new-bg: #e9e3ff; --new-text: #4a2bb5;
+  --ink: #303030; --ink-on: #ffffff; --focus: #005bd3;
+  --s1: #1f5fd0; --s1-soft: #c9d9f6; --s2: #8a8a8a; --s3: #b98900; --a1: #1f5fd0; --a2: #0f8a4d; --a3: #8a6d1f;
+  --font: "Inter", -apple-system, "Segoe UI", Roboto, sans-serif;
+  --shadow: 0 1px 0 0 rgba(26,26,26,.07), 0 0 0 1px rgba(26,26,26,.06);
+}
+* { box-sizing: border-box; }
+body { background: var(--canvas); color: var(--text); font: 450 13px/1.45 var(--font); }
+.page { max-width: 1240px; margin-inline: auto; padding-block: 20px 48px; display: flex; flex-direction: column; gap: 16px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-radius: 4px; }
+h1, h2 { margin: 0; text-wrap: balance; } h1 { font-size: 20px; font-weight: 650; } h2 { font-size: 13px; font-weight: 650; }
+.num { font-variant-numeric: tabular-nums; } .muted { color: var(--text-2); } .small { font-size: 12px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.card { background: var(--surface); border-radius: 12px; box-shadow: var(--shadow); padding: 16px; min-width: 0; }
+.cardhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+.badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 8px; font-size: 12px; font-weight: 550; background: #e8e8e8; color: var(--text-2); white-space: nowrap; }
+.badge.ok { background: var(--ok-bg); color: var(--ok-text); } .badge.bad { background: var(--bad-bg); color: var(--bad-text); }
+.badge.warn { background: var(--warn-bg); color: var(--warn-text); } .badge.new { background: var(--new-bg); color: var(--new-text); }
+.badge.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #29845a; }
+.banner { background: var(--info-bg); color: var(--info-text); border-radius: 12px; box-shadow: 0 0 0 1px var(--info-border) inset; padding: 10px 14px; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; }
+.tabs { display: flex; gap: 2px; overflow-x: auto; min-width: 0; max-width: 100%; }
+.tabs a { padding: 6px 12px; border-radius: 8px; font-weight: 550; color: var(--text-2); text-decoration: none; white-space: nowrap; }
+.tabs a:hover { background: var(--surface-2); color: var(--text); }
+.tabs a[aria-selected="true"] { background: var(--ink); color: var(--ink-on); }
+.spacer { flex: 1; }
+.btn { font: 550 12.5px var(--font); color: var(--text); background: var(--surface); border: 0; border-radius: 8px; padding: 6px 12px; cursor: pointer;
+  box-shadow: inset 0 -1px 0 #b5b5b5, inset 0 0 0 1px #e3e3e3, 0 1px 0 rgba(26,26,26,.05); }
+.seg { display: inline-flex; background: #ebebeb; border-radius: 8px; padding: 2px; gap: 2px; }
+.seg button { font: 550 12.5px var(--font); color: var(--text-2); background: none; border: 0; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+.view { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+/* pacing band */
+.pace { display: grid; grid-template-columns: minmax(150px, 190px) minmax(0, 1fr) minmax(170px, auto); gap: 6px 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--border-2); }
+.pace:first-of-type { border-top: 0; padding-top: 0; }
+.pace .val { font-size: 22px; font-weight: 650; letter-spacing: -.02em; }
+.rng { position: relative; height: 34px; }
+.rng .track { position: absolute; left: 0; right: 0; top: 12px; height: 10px; border-radius: 5px; background: #ebebeb; }
+.rng .band { position: absolute; top: 12px; height: 10px; background: var(--s1-soft); border-radius: 5px; }
+.rng .tick { position: absolute; top: 8px; width: 2px; height: 18px; background: var(--text-2); }
+.rng .tick span { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); font-size: 11px; color: var(--text-2); white-space: nowrap; }
+.rng .now { position: absolute; top: 5px; width: 4px; height: 24px; border-radius: 2px; background: var(--ink); transform: translateX(-2px); }
+.pace .verdict { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--text-2); font-size: 12px; }
+.key { display: inline-flex; align-items: center; gap: 6px; } .sw { width: 12px; height: 10px; border-radius: 3px; background: var(--c); }
+
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.kpi { display: flex; flex-direction: column; gap: 6px; }
+.kpi .val { font-size: 22px; font-weight: 650; letter-spacing: -.02em; line-height: 1.2; }
+.lbl { font-weight: 550; }
+.two { display: grid; grid-template-columns: auto 1fr; gap: 3px 8px; align-items: center; font-size: 12px; color: var(--text-2); }
+.split { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); gap: 16px; align-items: start; }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+svg.cs { display: block; width: 100%; height: auto; } svg.cs text { font: 450 11px var(--font); fill: var(--text-2); }
+.stack { display: flex; height: 14px; border-radius: 7px; overflow: hidden; gap: 2px; } .stack i { display: block; background: var(--c); }
+.bar { position: relative; height: 8px; border-radius: 4px; background: #ebebeb; min-width: 90px; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--s1); }
+.bar b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
+
+/* plot-metrics trend: chips pick the series; bars read the left axis, lines the right */
+.plot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.plot > span { font-size: 11.5px; font-weight: 650; letter-spacing: .06em; color: var(--text-2); }
+.pchip { font: 550 12.5px var(--font); color: var(--text-2); background: var(--surface); border: 0; border-radius: 999px; padding: 5px 12px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 7px; box-shadow: inset 0 0 0 1px var(--border-strong); }
+.pchip i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+.pchip[aria-pressed="true"] { color: var(--text); box-shadow: inset 0 0 0 2px var(--c); }
+.pchip[aria-pressed="true"]::after { content: "✓"; font-weight: 650; }
+.tablecard { padding: 0; overflow: hidden; } .tablecard > .cardhead { padding: 16px 16px 0; }
+.scroll { overflow-x: auto; }
+table { border-collapse: separate; border-spacing: 0; font-size: 12.5px; width: 100%; }
+th, td { padding: 8px 12px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--border-2); vertical-align: middle; }
+thead th { background: var(--surface-2); color: var(--text-2); font-size: 12px; font-weight: 550; border-top: 1px solid var(--border-2); }
+th:first-child, td:first-child { position: sticky; left: 0; z-index: 1; text-align: left; background: var(--surface); box-shadow: 1px 0 0 var(--border-2); }
+thead th:first-child, tr.total td:first-child { background: var(--surface-2); }
+td.l, th.l { text-align: left; } td.w { white-space: normal; min-width: 220px; }
+tr.total td { background: var(--surface-2); font-weight: 650; }
+th.isnew { color: var(--new-text); }
+.foot { padding: 12px 16px; color: var(--text-2); font-size: 12px; }
+ul.plain { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; max-width: 80ch; }
+@media (max-width: 900px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .split, .three { grid-template-columns: minmax(0, 1fr); }
+  .pace { grid-template-columns: minmax(0, 1fr); } .pace .verdict { align-items: flex-start; flex-direction: row; flex-wrap: wrap; } }
+@media (max-width: 440px) { .kpis { grid-template-columns: minmax(0, 1fr); } }
+/* Inside index.html's frame the host page supplies the name and the navigation. */
+.embed .head, .embed .controls { display: none; }
+.embed .page { padding-block: 0 24px; padding-inline: 0; max-width: none; }
+/* The page's own tokens, re-pointed at Shopify Polaris's (--p-*), literals as fallbacks. */
+:root { --canvas: var(--p-color-bg, #f1f1f1); --surface: var(--p-color-bg-surface, #fff); --surface-2: var(--p-color-bg-surface-secondary, #f7f7f7);
+  --text: var(--p-color-text, #303030); --text-2: var(--p-color-text-secondary, #616161); --border: var(--p-color-border, #e3e3e3); --border-2: var(--p-color-border-secondary, #ebebeb);
+  --ok-bg: var(--p-color-bg-fill-success-secondary, #cdfee1); --ok-text: var(--p-color-text-success, #0c5132);
+  --bad-bg: var(--p-color-bg-fill-critical-secondary, #fedad9); --bad-text: var(--p-color-text-critical, #8e1f0b);
+  --font: var(--p-font-family-sans, "Inter", sans-serif); }
+</style>
+</head>
+<body>
+
+<div class="page">
+  <header class="head"><h1>Hourly Tracker</h1><span class="badge ok live" id="stamp"></span><span class="muted" id="stamp2"></span></header>
+  <section class="card controls" aria-label="Views">
+    <nav class="tabs" id="tabs" role="tablist" aria-label="Views"></nav>
+  </section>
+  <div class="banner" role="note" id="banner">Loading…</div>
+  <div class="view" id="view"></div>
+</div>
+
+<script>
+// The backend to read. Same rule as index.html: ?api= wins, else the dev
+// API on localhost and the real backend anywhere else.
+const qs = new URLSearchParams(location.search);
+if (qs.get("embed")) document.documentElement.classList.add("embed");
+const API = (qs.get("api") || (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)
+  ? "http://localhost:8002" : "https://backend-project-mlk9.onrender.com")).replace(/\/+$/, "");
+const getJSON = async path => { const r = await fetch(API + "/admin/analytics/" + path);
+  if (!r.ok) throw new Error(path.split("?")[0] + " answered " + r.status); return r.json(); };
+const iso = d => d.toISOString().slice(0, 10), back = (day, n) => iso(new Date(Date.parse(day) - n * 864e5));
+// One hour of /hourly-tracker in the few fields this page reads. `div`
+// turns a seven-day sum into a daily average.
+const hours = (rows, div = 1) => { const out = Array(24).fill(null);
+  rows.forEach(r => { const g = k => (+r[k] || 0) / div; out[r.hour_of_day] = {
+    spend: g("spend"), meta: g("meta_spend"), google: g("google_spend"), kwik: g("kwikchat_spend"),
+    sales: g("revenue"), orders: g("orders"), newc: g("new_customers"),
+    units: g("units"), value: g("aov_sales"),
+    newrev: g("new_customer_revenue") }; });
+  return out.map(r => r || Object.fromEntries(["spend", "meta", "google", "kwik", "sales", "value", "orders", "newc", "units", "newrev"].map(k => [k, 0]))); };
+async function load() {
+  const t = await getJSON("hourly-tracker?compare=false"), day = t.today.day;
+  const [a, l, audience, budget, offers] = await Promise.all([
+    getJSON(`hourly-tracker?compare=false&from_day=${back(day, 7)}&day=${back(day, 1)}`),
+    getJSON(`hourly-tracker?compare=false&day=${back(day, 7)}`),
+    getJSON("tracker/audience?day=" + day), getJSON("tracker/budget?day=" + day), getJSON("tracker/offers")]);
+  return { audience, budget, offers, tracker: { day, live: t.latest_hour, fetched: t.fetched_at,
+    t: hours(t.rows), a: hours(a.rows, a.today.day_count || 7), l: hours(l.rows), ref7: [back(day, 7), back(day, 1)], reflw: back(day, 7) } };
+}
+(async () => {
+let D;
+try { D = await load(); } catch (e) {
+  document.querySelector("#banner").textContent = "Could not load from " + API + ": " + e.message + ". Is the API running, and does it allow this page's origin?"; return; }
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const num = n => Math.round(n).toLocaleString('en-IN'), inr = n => n == null || !isFinite(n) ? '—' : '₹' + num(n);
+const x2 = n => n == null || !isFinite(n) ? '—' : n.toFixed(2) + 'x', p1 = n => n == null || !isFinite(n) ? '—' : n.toFixed(1) + '%', f2 = n => n == null || !isFinite(n) ? '—' : n.toFixed(2);
+const div = (a, b) => b ? a / b : null;
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dfmt = d => d.slice(8, 10) + ' ' + MON[+d.slice(5, 7) - 1];
+const istClock = iso => new Date(new Date(iso).getTime() + 5.5 * 3600e3).toISOString().slice(11, 16);
+const NEW = '<span class="badge new">New</span>';
+// change badge: up=true means higher is better; null = neutral (spend)
+const chg = (now, was, up) => { if (now == null || !was) return '<span class="muted">—</span>';
+  const c = (now - was) / was * 100, t = Math.abs(c) < .5 || up === null ? '' : (c > 0) === up ? 'ok' : 'bad';
+  return `<span class="badge ${t} num">${c > 0 ? '+' : ''}${c.toFixed(1)}%</span>`; };
+const card = (title, body, right = '', cls = '') => `<section class="card ${cls}"><div class="cardhead"><h2>${title}</h2><div class="row muted small">${right}</div></div>${body}</section>`;
+const table = (heads, rows, total) => `<div class="scroll"><table><thead><tr>${heads.map(h => `<th scope="col" class="${h[1] || ''}">${h[0]}</th>`).join('')}</tr></thead><tbody>${
+  (total ? [['total', total]] : []).concat(rows.map(r => ['', r])).map(([c, r]) => `<tr class="${c}">${r.map((v, i) => `<td class="num ${heads[i][1] || ''}">${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const kcard = k => `<article class="card kpi"><span class="lbl">${k[0]}</span><span class="val num">${k[1]}</span><span class="muted small">${k[2]}</span></article>`;
+
+/* ---- tracker: today to the last full hour, against the two references at the same hours ---- */
+const TR = D.tracker, LIVE = TR.live, KEYS = Object.keys(TR.t[0]);
+const upto = a => { const o = {}; KEYS.forEach(k => o[k] = 0); a.slice(0, LIVE + 1).forEach(r => r && KEYS.forEach(k => o[k] += r[k])); return o; };
+const T = upto(TR.t), REF = { a: upto(TR.a), l: upto(TR.l) };
+const M = { mer: d => div(d.sales, d.spend), amer: d => div(d.newrev, d.spend), cac: d => div(d.spend, d.newc), asp: d => div(d.value, d.units), upo: d => div(d.units, d.orders), aov: d => div(d.value, d.orders), spend: d => d.spend, sales: d => d.sales };
+const where = (key) => { const now = M[key](T), lo = Math.min(M[key](REF.a), M[key](REF.l)), hi = Math.max(M[key](REF.a), M[key](REF.l)); return now > hi ? 'Above' : now < lo ? 'Below' : 'Inside'; };
+
+function pace(label, key, fmt, up, hint) {
+  const now = M[key](T), a = M[key](REF.a), l = M[key](REF.l), lo = Math.min(a, l), hi = Math.max(a, l), max = Math.max(now, hi) * 1.12, min = Math.min(now, lo) * .8;
+  const x = v => ((v - min) / (max - min) * 100).toFixed(1) + '%', w = where(key), tone = w === 'Inside' ? '' : up === null ? 'warn' : (w === 'Above') === up ? 'ok' : 'bad';
+  return `<div class="pace"><div><span class="lbl">${label}</span><div class="val num">${fmt(now)}</div><span class="muted small">${hint}</span></div>
+    <div class="rng" role="img" aria-label="${label} ${fmt(now)}; 7-day average ${fmt(a)}; last week same day ${fmt(l)}"><div class="track"></div><div class="band" style="left:${x(lo)};width:calc(${x(hi)} - ${x(lo)})"></div>
+      <div class="tick" style="left:${x(a)}"><span>7D ${fmt(a)}</span></div><div class="tick" style="left:${x(l)}"><span style="top:-16px">LW ${fmt(l)}</span></div><div class="now" style="left:${x(now)}"></div></div>
+    <div class="verdict"><span class="badge ${tone}">${w} the range</span><span class="row small muted">vs 7D ${chg(now, a, up)} vs LW ${chg(now, l, up)}</span></div></div>`;
+}
+const kpi = (label, key, fmt, up, isNew, sub) => { const now = M[key](T);
+  return `<article class="card kpi"><div class="row"><span class="lbl">${label}</span>${isNew ? NEW : ''}</div><span class="val num">${fmt(now)}</span>
+    <div class="two"><span>vs 7-day avg</span><span class="row">${chg(now, M[key](REF.a), up)} <span class="num">${fmt(M[key](REF.a))}</span></span><span>vs last week</span><span class="row">${chg(now, M[key](REF.l), up)} <span class="num">${fmt(M[key](REF.l))}</span></span></div>
+    <span class="muted small">${sub}</span></article>`; };
+
+function paceChart() { const Wd = 720, H = 240, L = 54, R = 10, Tp = 10, B = 26, cum = a => a.reduce((o, v) => (o.push((o.at(-1) || 0) + v.spend), o), []);
+  const a = cum(TR.a), l = cum(TR.l), t = cum(TR.t.slice(0, LIVE + 1)), max = Math.max(a[23], l[23], t.at(-1)) * 1.05;
+  const X = h => L + (Wd - L - R) * h / 23, Y = v => Tp + (H - Tp - B) * (1 - v / max), path = s => s.map((v, h) => `${h ? 'L' : 'M'}${X(h).toFixed(1)},${Y(v).toFixed(1)}`).join('');
+  const band = a.map((v, h) => `${h ? 'L' : 'M'}${X(h).toFixed(1)},${Y(Math.max(v, l[h])).toFixed(1)}`).join('') + a.map((_, i) => { const h = 23 - i; return `L${X(h).toFixed(1)},${Y(Math.min(a[h], l[h])).toFixed(1)}`; }).join('') + 'Z';
+  let s = `<svg class="cs" viewBox="0 0 ${Wd} ${H}" role="img" aria-label="Cumulative spend by hour, today against the range between the 7-day average and last week same day">`;
+  [0, .25, .5, .75, 1].forEach(f => { const v = max * f / 1.05; s += `<line x1="${L}" x2="${Wd - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--border-2)"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${kfmt(v)}</text>`; });
+  for (let h = 0; h < 24; h += 3) s += `<text x="${X(h)}" y="${H - 6}" text-anchor="middle">${String(h).padStart(2, '0')}:00</text>`;
+  s += `<path d="${band}" fill="var(--s1-soft)"/><path d="${path(a)}" fill="none" stroke="var(--s2)" stroke-width="1.5"/><path d="${path(l)}" fill="none" stroke="var(--s2)" stroke-width="1.5" stroke-dasharray="4 4"/>
+    <path d="${path(t)}" fill="none" stroke="var(--s1)" stroke-width="2.5"/><circle cx="${X(LIVE)}" cy="${Y(t.at(-1))}" r="4.5" fill="var(--s1)" stroke="var(--surface)" stroke-width="2"/>`;
+  return s + '</svg>'; }
+
+/* ---- plot-metrics trend chart ----
+   series: {k, label, type:'bar'|'line', unit, fmt, c, data, on, left, dash}
+   Bars stack on the left axis. Lines share the right axis, so only one unit of line shows at a time;
+   a line marked `left` (a rupee reference for the bars) reads the left axis instead. */
+const CH = {};
+const kfmt = v => v >= 1e5 ? '₹' + (v / 1e5).toFixed(v >= 1e6 ? 0 : 1) + ' L' : v >= 1000 ? '₹' + Math.round(v / 1000) + 'k' : '₹' + Math.round(v);
+function smooth(p) { if (p.length < 3) return p.map((q, i) => (i ? 'L' : 'M') + q[0].toFixed(1) + ',' + q[1].toFixed(1)).join('');
+  let d = `M${p[0][0].toFixed(1)},${p[0][1].toFixed(1)}`;
+  for (let i = 0; i < p.length - 1; i++) { const a = p[i - 1] || p[i], b = p[i], c = p[i + 1], e = p[i + 2] || c;
+    d += `C${(b[0] + (c[0] - a[0]) / 6).toFixed(1)},${(b[1] + (c[1] - a[1]) / 6).toFixed(1)} ${(c[0] - (e[0] - b[0]) / 6).toFixed(1)},${(c[1] - (e[1] - b[1]) / 6).toFixed(1)} ${c[0].toFixed(1)},${c[1].toFixed(1)}`; }
+  return d; }
+function drawCombo(id) { const c = CH[id], W = 1100, H = 330, L = 62, R = 62, Tp = 14, B = 30, n = c.labels.length, on = c.series.filter(s => s.on);
+  const bars = on.filter(s => s.type === 'bar'), left = on.filter(s => s.type === 'line' && s.left), lines = on.filter(s => s.type === 'line' && !s.left);
+  const X = i => L + (W - L - R) * (i + .5) / n, bw = Math.min(46, (W - L - R) / n * .5);
+  const bmax = Math.max(1, ...c.labels.map((_, i) => bars.reduce((a, s) => a + (s.data[i] || 0), 0)), ...left.flatMap(s => s.data.filter(v => v != null))) * 1.1, YL = v => Tp + (H - Tp - B) * (1 - v / bmax);
+  const lv = lines.flatMap(s => s.data.filter(v => v != null)), lo = lv.length ? Math.min(...lv) : 0, hi = lv.length ? Math.max(...lv) : 1, pad = (hi - lo || 1) * .15, rmin = Math.max(0, lo - pad), rmax = hi + pad, YR = v => Tp + (H - Tp - B) * (1 - (v - rmin) / (rmax - rmin));
+  let s = `<div class="plot"><span>PLOT METRICS</span>${c.series.map(m => `<button type="button" class="pchip" data-c="${id}" data-k="${m.k}" aria-pressed="${!!m.on}" style="--c:${m.c}"><i></i>${m.label}</button>`).join('')}</div>
+    <div class="scroll"><svg class="cs" style="min-width:640px" viewBox="0 0 ${W} ${H}" role="img" aria-label="${c.title}: ${on.map(m => m.label).join(', ')}">`;
+  for (let g = 0; g <= 4; g++) { const y = Tp + (H - Tp - B) * g / 4; s += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="var(--border-2)"/>`;
+    if (bars.length || left.length) s += `<text x="${L - 8}" y="${y + 4}" text-anchor="end">${kfmt(bmax * (1 - g / 4))}</text>`;
+    if (lines.length) s += `<text x="${W - R + 8}" y="${y + 4}">${lines[0].fmt(rmax - (rmax - rmin) * g / 4)}</text>`; }
+  const step = Math.ceil(n / 12); c.labels.forEach((l, i) => { if (i % step === 0) s += `<text x="${X(i)}" y="${H - 8}" text-anchor="middle">${l}</text>`; });
+  c.labels.forEach((l, i) => { let base = 0; bars.forEach(b => { const v = b.data[i]; if (v == null) return; const y0 = YL(base), y1 = YL(base + v); base += v;
+    s += `<rect x="${(X(i) - bw / 2).toFixed(1)}" y="${y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0, y0 - y1).toFixed(1)}" rx="4" fill="${b.c}" opacity=".55"><title>${l} · ${b.label} ${inr(v)}</title></rect>`; }); });
+  left.concat(lines).forEach(m => { const Y = m.left ? YL : YR, pts = m.data.map((v, i) => v == null ? null : [X(i), Y(v)]).filter(Boolean);
+    s += `<path d="${smooth(pts)}" fill="none" stroke="${m.c}" stroke-width="2.5"${m.dash ? ' stroke-dasharray="5 5"' : ''}/>`;
+    if (!m.dash) m.data.forEach((v, i) => { if (v != null) s += `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="3.5" fill="${m.c}" stroke="var(--surface)" stroke-width="1.5"><title>${c.labels[i]} · ${m.label} ${m.fmt(v)}</title></circle>`; }); });
+  return s + `</svg></div><div class="legend" style="margin-top:8px"><span>Bars: rupees, stacked, on the left axis</span><span>Lines: on the right axis, one unit at a time${lines.length ? ' (now: ' + lines.map(m => m.label).join(', ') + ')' : ''}</span><span>Dashed: reference</span></div>`; }
+
+const combo = (id, title, labels, series, right) => { CH[id] = CH[id] || { title, labels, series }; return card('📈 ' + title, `<div id="${id}">${drawCombo(id)}</div>`, NEW + ' ' + right); };
+const HRS = TR.t.map ? Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0') + ':00') : [];
+const today = f => HRS.map((_, h) => h > LIVE || !TR.t[h] ? null : f(TR.t[h])), ref = (k, f) => TR[k].map(f);
+const trendTracker = () => combo('c-tracker', 'Trend by hour', HRS, [
+  { k: 'spend', label: 'Spend', type: 'bar', c: 'var(--s1)', data: today(r => r.spend), on: 1 },
+  { k: 'spend7', label: 'Spend 7D avg', type: 'line', left: 1, dash: 1, fmt: inr, c: 'var(--s2)', data: ref('a', r => r.spend), on: 1 },
+  { k: 'spendlw', label: 'Spend last week', type: 'line', left: 1, dash: 1, fmt: inr, c: 'var(--s3)', data: ref('l', r => r.spend) },
+  { k: 'mer', label: 'MER', type: 'line', unit: 'x', fmt: x2, c: '#7447c9', data: today(r => div(r.sales, r.spend)), on: 1 },
+  { k: 'mer7', label: 'MER 7D avg', type: 'line', unit: 'x', dash: 1, fmt: x2, c: '#b9a3e6', data: ref('a', r => div(r.sales, r.spend)) },
+  { k: 'amer', label: 'AMER', type: 'line', unit: 'x', fmt: x2, c: '#0f6f86', data: today(r => div(r.newrev, r.spend)) },
+  { k: 'cac', label: 'CAC', type: 'line', unit: 'cac', fmt: inr, c: '#d4317c', data: today(r => div(r.spend, r.newc)) },
+  { k: 'asp', label: 'ASP', type: 'line', unit: 'asp', fmt: inr, c: '#0f8a4d', data: today(r => div(r.value, r.units)) },
+  { k: 'upo', label: 'Qty / order', type: 'line', unit: 'q', fmt: f2, c: '#c5280c', data: today(r => div(r.units, r.orders)) }], 'Pick what to plot');
+
+const S = {};
+S.tracker = () => {
+  const say = (key, name, up) => { const w = where(key), a = (M[key](T) / M[key](REF.a) - 1) * 100, l = (M[key](T) / M[key](REF.l) - 1) * 100, s = v => (v > 0 ? '+' : '') + v.toFixed(0) + '%';
+    return `<li><strong>${name} is ${w.toLowerCase()} the range</strong>: ${s(a)} against the 7-day average and ${s(l)} against last week's same day.</li>`; };
+  let rows = [];
+  for (let h = LIVE; h >= 0; h--) { const r = TR.t[h], a = TR.a[h], l = TR.l[h];
+    rows.push([HRS[h], inr(r.spend), chg(r.spend, a.spend, null), chg(r.spend, l.spend, null), inr(r.sales), x2(div(r.sales, r.spend)), chg(div(r.sales, r.spend), div(a.sales, a.spend), true), num(r.newc), inr(div(r.spend, r.newc)), num(r.orders), num(r.units), inr(div(r.value, r.units)), f2(div(r.units, r.ordq))]); }
+  return card('🎯 Pacing against the range', pace('Spend so far', 'spend', inr, null, 'Meta + Google + Kwikchat') + pace('Blended ROAS (MER)', 'mer', x2, true, 'Total sales ÷ total spend') + pace('CAC', 'cac', inr, false, 'Spend ÷ new customers')
+    + `<div class="legend" style="margin-top:14px"><span class="key"><span class="sw" style="--c:var(--s1-soft)"></span>Range: 7-day average (${dfmt(TR.ref7[0])}–${dfmt(TR.ref7[1])}) to last week's same day (${dfmt(TR.reflw)}), same hours</span><span class="key"><span class="sw" style="--c:var(--ink);width:4px;height:14px"></span>Today</span></div>`, NEW + ' Are we inside, above or below the usual range')
+  + `<section class="kpis" aria-label="Day to date">${[
+      kpi('Total sales', 'sales', inr, true, 0, 'Same figure as the live tracker'), kpi('Blended ROAS (MER)', 'mer', x2, true, 1, 'Total sales ÷ spend. AMER today: ' + x2(M.amer(T))),
+      kpi('CAC', 'cac', inr, false, 1, num(T.newc) + ' new customers'), kpi('AOV', 'aov', inr, true, 0, num(T.orders) + ' orders'),
+      kpi('ASP', 'asp', inr, true, 1, 'Net sales before returns ' + inr(T.value) + ' ÷ units'), kpi('Avg qty per order', 'upo', f2, true, 1, num(T.units) + ' units ÷ ' + num(T.orders) + ' orders'),
+      `<article class="card kpi"><div class="row"><span class="lbl">Orders with a discount</span>${NEW}</div><span class="val num">—</span><span class="muted small">Not stored by the hour yet. The <a href="#offers">Offers</a> tab has it for closed days.</span></article>`,
+      kpi('Spend', 'spend', inr, null, 0, `Meta ${inr(T.meta)} · Google ${inr(T.google)} · Kwikchat ${inr(T.kwik)}`)].join('')}</section>`
+  + trendTracker()
+  + `<section class="split">${card('💸 Spend through the day', paceChart() + `<div class="legend" style="margin-top:8px"><span class="key"><span class="sw" style="--c:var(--s1)"></span>Today</span><span class="key"><span class="sw" style="--c:var(--s2)"></span>7-day average (solid) · last week same day (dashed)</span><span class="key"><span class="sw" style="--c:var(--s1-soft)"></span>Range between them</span></div>`, NEW + ' Cumulative')}
+      ${card('💡 What this says right now', `<ul class="plain">${say('spend', 'Spend')}${say('mer', 'MER')}${say('cac', 'CAC')}<li>Both references include the sale (${dfmt(TR.ref7[0])} to 30 Nov), so they sit well above a normal day.</li></ul>`, NEW + ' Written from the three range rows')}</section>`
+  + `<section class="card tablecard"><div class="cardhead"><h2>🕐 Hour by hour</h2><div class="row muted small">${NEW} columns in violet</div></div>${table(
+      [['Hour'], ['Spend'], ['vs 7D', 'isnew'], ['vs LW', 'isnew'], ['Total sales'], ['MER', 'isnew'], ['MER vs 7D', 'isnew'], ['New cust.'], ['CAC', 'isnew'], ['Orders'], ['Units'], ['ASP', 'isnew'], ['Qty / order', 'isnew']], rows,
+      ['Day to date', inr(T.spend), chg(T.spend, REF.a.spend, null), chg(T.spend, REF.l.spend, null), inr(T.sales), x2(M.mer(T)), chg(M.mer(T), M.mer(REF.a), true), num(T.newc), inr(M.cac(T)), num(T.orders), num(T.units), inr(M.asp(T)), f2(M.upo(T))])}
+      <div class="foot">Orders, units, AOV and new customers are Shopify's own report figures, the same ones the Quantity view shows. AOV and ASP divide net sales before returns; units count the gift coin.</div></section>`; };
+
+S.offers = () => { const O = D.offers, days = O.days, d = days.at(-1), rows = O.rows, C = ['#b5b5b5', '#1f5fd0', '#0f8a4d', '#8a6d1f', '#6b3fd4', '#0f6f86', '#d4317c'];
+  const top = rows.find(r => r[0] !== 'No discount'), head = rows.slice(0, 6), rest = rows.slice(6), restN = rest.reduce((a, r) => a + r[1], 0), sumN = rows.reduce((a, r) => a + r[1], 0);
+  const parts = head.map(r => [r[0], r[1]]).concat(restN ? [['Other offers', restN]] : []);
+  const tr = r => [esc(r[0]), num(r[1]), p1(r[1] / d.orders * 100), inr(r[2]), r[3] ? inr(r[3]) : '—', r[3] ? p1(r[3] / (r[2] + r[3]) * 100) : '—', inr(div(r[2], r[1])), inr(div(r[2], r[4])), f2(div(r[4], r[1]))];
+  const shown = rows.slice(0, 14), other = rows.slice(14).reduce((a, r) => ['Other (' + (rows.length - 14) + ' offers)', a[1] + r[1], a[2] + r[2], a[3] + r[3], a[4] + r[4]], ['', 0, 0, 0, 0]);
+  CH['c-offers'] = CH['c-offers'] || { title: 'Discounting, last 7 days', labels: days.map(x => dfmt(x.day)), series: [
+    { k: 'given', label: 'Discount given', type: 'bar', c: 'var(--s1)', data: days.map(x => x.given), on: 1 },
+    { k: 'pct', label: '% orders with a discount', type: 'line', unit: '%', fmt: p1, c: '#7447c9', data: days.map(x => x.dorders / x.orders * 100), on: 1 },
+    { k: 'dpct', label: 'Discount % of gross', type: 'line', unit: '%', fmt: p1, c: '#c5280c', data: days.map(x => x.given / (x.sales + x.given) * 100) },
+    { k: 'aovd', label: 'AOV with a discount', type: 'line', unit: 'aov', fmt: inr, c: '#0f8a4d', data: days.map(x => div(x.dsales, x.dorders)) },
+    { k: 'aovn', label: 'AOV without', type: 'line', unit: 'aov', fmt: inr, c: '#0f6f86', data: days.map(x => div(x.sales - x.dsales, x.orders - x.dorders)) }] };
+  return `<section class="kpis">${[['Orders with a discount', p1(d.dorders / d.orders * 100), num(d.dorders) + ' of ' + num(d.orders) + ' orders'], ['Discount given', inr(d.given), p1(d.given / (d.sales + d.given) * 100) + ' of sales before discount'],
+      ['AOV with a discount', inr(div(d.dsales, d.dorders)), 'Without: ' + inr(div(d.sales - d.dsales, d.orders - d.dorders))], ['Top offer', esc(top[0]), num(top[1]) + ' orders · ' + p1(top[1] / d.orders * 100) + ' of orders']].map(kcard).join('')}</section>`
+    + card('🏷️ Share of orders by offer', `<div class="stack" role="img" aria-label="Share of orders by offer">${parts.map((r, i) => `<i style="--c:${C[i]};width:${r[1] / sumN * 100}%"></i>`).join('')}</div><div class="legend" style="margin-top:10px">${parts.map((r, i) => `<span class="key"><span class="sw" style="--c:${C[i]}"></span>${esc(r[0])} ${p1(r[1] / d.orders * 100)}</span>`).join('')}</div>`, dfmt(d.day) + ', full day')
+    + card('📉 Discounting, last 7 days', `<div id="c-offers">${drawCombo('c-offers')}</div>`, NEW + ' Daily')
+    + `<section class="card tablecard"><div class="cardhead"><h2>🏷️ Offer-wise breakup</h2><div class="row muted small">${dfmt(d.day)}, full day · one row per discount code</div></div>${table(
+        [['Offer'], ['Orders'], ['% of orders'], ['Net sales'], ['Discount given'], ['Discount %'], ['AOV'], ['ASP'], ['Qty / order']],
+        shown.map(tr).concat(rows.length > 14 ? [tr(other)] : []),
+        ['All orders', num(d.orders), '100%', inr(d.sales), inr(d.given), p1(d.given / (d.sales + d.given) * 100), inr(d.sales / d.orders), inr(d.sales / d.units), f2(d.units / d.orders)])}
+        <div class="foot">An order using two offers is counted under each, so the rows can add to more than the total. Codes are merged ignoring upper and lower case. “No code · manual” is how Shopify records a discount put on the order by an app or by staff, not typed in as a code; which offer sits behind it is not in the data.</div></section>`; };
+
+S.audience = () => { const A = D.audience, N = ['New', 'Engaged', 'Existing customers'], HINT = ['Meta: prospecting', 'Meta: engaged, not bought', 'Meta: existing customers'], C = ['var(--a1)', 'var(--a2)', 'var(--a3)'];
+  const ts = N.reduce((a, n) => a + A.today[n].spend, 0), fq = o => div(o.impr, o.reach), flag = f => f > 4 ? '<span class="badge warn">High</span>' : f > 2.5 ? '<span class="badge">Watch</span>' : '<span class="badge ok">Healthy</span>';
+  const dl = A.daily, col = (n, f) => dl.map(x => f(x[n]));
+  CH['c-audience'] = CH['c-audience'] || { title: 'Spend and return by audience, last 7 days', labels: dl.map(x => dfmt(x.day)), series:
+    N.map((n, i) => ({ k: 's' + i, label: n.split(' ')[0] + ' spend', type: 'bar', c: C[i], data: col(n, o => o.spend), on: 1 }))
+    .concat(N.map((n, i) => ({ k: 'r' + i, label: n.split(' ')[0] + ' ROAS', type: 'line', unit: 'x', fmt: x2, c: ['#7447c9', '#d4317c', '#c5280c'][i], data: col(n, o => div(o.value, o.spend)), on: i === 0 })))
+    .concat(N.map((n, i) => ({ k: 'f' + i, label: n.split(' ')[0] + ' frequency', type: 'line', unit: 'f', fmt: f2, c: ['#0f6f86', '#5c6ac4', '#8a6d1f'][i], data: col(n, fq) }))) };
+  return card('👥 Meta spend by audience type', `<div class="stack" role="img" aria-label="Share of Meta spend by audience type">${N.map((n, i) => `<i style="--c:${C[i]};width:${A.today[n].spend / ts * 100}%"></i>`).join('')}</div>`, `Today${A.at ? ' to ' + istClock(A.at) + ' IST' : ''} · Meta only`)
+    + `<section class="three">${N.map((n, i) => { const o = A.today[n], w = A.d7[n]; return `<article class="card kpi"><div class="row"><span class="sw" style="--c:${C[i]}"></span><span class="lbl">${n}</span></div><span class="muted small">${HINT[i]}</span>
+        <span class="val num">${inr(o.spend)}</span><span class="muted small num">${p1(o.spend / ts * 100)} of Meta spend · 7-day share ${p1(w.spend / N.reduce((a, m) => a + A.d7[m].spend, 0) * 100)}</span>
+        <div class="two" style="margin-top:6px"><span>ROAS today</span><span class="row"><b class="num">${x2(div(o.value, o.spend))}</b> ${chg(div(o.value, o.spend), div(w.value, w.spend), true)} <span class="num">7D ${x2(div(w.value, w.spend))}</span></span>
+          <span>Frequency, 7 days</span><span class="row"><b class="num">${f2(fq(w))}</b> ${flag(fq(w))}</span>
+          <span>Frequency today</span><span class="num">${f2(fq(o))}</span>
+          <span>Reported sales</span><span class="num">${inr(o.value)}</span></div></article>`; }).join('')}</section>`
+    + card('📈 Spend and return by audience, last 7 days', `<div id="c-audience">${drawCombo('c-audience')}</div>`, NEW + ' Daily')
+    + `<section class="card tablecard"><div class="cardhead"><h2>📣 By campaign and audience</h2><div class="row muted small">Today · top 25 by spend</div></div>${table(
+        [['Campaign'], ['Audience', 'l'], ['Spend'], ['% of spend'], ['ROAS'], ['Frequency'], ['CPM']],
+        A.camps.slice(0, 25).map(r => [esc(r[0]), r[1], inr(r[2]), p1(r[2] / ts * 100), x2(div(r[3], r[2])), f2(r[4]) + (r[4] > 4 ? ' <span class="badge warn">High</span>' : ''), inr(div(r[2], r[5]) * 1000)]))}
+        <div class="foot">ROAS is Meta's own reported purchase value ÷ spend, so it will not add up to the blended MER. Frequency for an audience is impressions ÷ reach added across the two ad accounts, which slightly overstates reach. ${inr(A.other)} of today's spend has no audience type in Meta.</div></section>`; };
+
+S.budget = () => { const B = D.budget, at = new Date(new Date(B.at || Date.now()).getTime() + 5.5 * 3600e3), hr = at.getUTCHours() + at.getUTCMinutes() / 60, cum = TR.a.reduce((a, r, h) => a + r.spend * Math.max(0, Math.min(1, hr - h)), 0), dayPct = cum / TR.a.reduce((a, r) => a + r.spend, 0) * 100;
+  const rows = B.rows.filter(r => r.budget || r.spend), idle = rows.filter(r => r.budget && !r.life && !r.spend), daily = rows.filter(r => r.budget && !r.life && r.spend), tb = daily.reduce((a, r) => a + r.budget, 0), tsp = daily.reduce((a, r) => a + r.spend, 0), all = rows.reduce((a, r) => a + r.spend, 0);
+  const st = u => !u ? '<span class="badge">Not spending</span>' : u > dayPct + 10 ? '<span class="badge warn">Ahead of pace</span>' : u < dayPct - 15 ? '<span class="badge bad">Under-delivering</span>' : '<span class="badge ok">On pace</span>';
+  const bar = u => `<div class="bar" role="img" aria-label="${u.toFixed(0)}% of budget used, ${dayPct.toFixed(0)}% of the day's usual spend gone"><i style="width:${Math.min(100, u)}%"></i><b style="left:${dayPct}%"></b></div>`;
+  const used = u => `<div class="row" style="flex-wrap:nowrap">${bar(u)}<span class="num">${u.toFixed(0)}%</span></div>`;
+  return `<section class="kpis">${[['Active daily budget', inr(tb), daily.length + ' Meta campaigns spending today. ' + idle.length + ' more are active with ' + inr(idle.reduce((a, r) => a + r.budget, 0)) + ' of budget and no spend'], ['Spent against it', inr(tsp), p1(tsp / tb * 100) + ' of budget'], ['Day elapsed', dayPct.toFixed(0) + '%', (B.at ? istClock(B.at) + ' IST' : 'No fetch yet') + ', weighted by the usual hourly spend'], ['Left to spend', inr(tb - tsp), 'If every daily budget is used in full']].map(kcard).join('')}</section>`
+    + `<section class="card tablecard"><div class="cardhead"><h2>💰 Budget Board</h2><div class="row muted small">Meta as of ${B.at ? istClock(B.at) : '—'} IST${B.gat ? ' · Google as of ' + istClock(B.gat) + ' IST' : ''} · the line on each bar is how much of the day has gone</div></div>${table(
+        [['Campaign'], ['Source', 'l'], ['Budget set at', 'l'], ['Bid type', 'l'], ['Daily budget'], ['Spent today'], ['Budget used', 'l'], ['Pacing', 'l'], ['ROAS today'], ['ROAS 7D'], ['vs 7D']],
+        rows.map(r => { const u = r.budget && !r.life ? r.spend / r.budget * 100 : null, ro = div(r.value, r.spend), r7 = div(r.v7, r.sp7);
+          return [esc(r.name), r.src, r.level, esc(r.bid), r.budget ? inr(r.budget) + (r.life ? ' <span class="badge">Lifetime</span>' : '') : '—', inr(r.spend), u == null ? '—' : used(u), u == null ? '—' : st(u), x2(ro), x2(r7), chg(ro, r7, true)]; }),
+        ['All listed', '', '', '', inr(tb), inr(all), used(tsp / tb * 100), st(tsp / tb * 100), '', '', ''])}
+        <div class="foot">Read-only. Budgets and bid types are read from Meta's active campaigns and ad sets. Google budgets are not stored, so Google rows show spend and bid type only. ROAS is each platform's own reported figure; the 7-day column covers ${dfmt(TR.ref7[0])}–${dfmt(TR.ref7[1])}. The total's budget and bar cover Meta campaigns with a daily budget that have spent today.</div></section>`; };
+
+S.changes = () => `<section class="card tablecard"><div class="cardhead"><h2>📚 Where each figure comes from</h2><div class="row muted small">To check a number, compare it with the source named here</div></div>${table(
+    [['Figure'], ['How it is worked out', 'l w'], ['Check it against', 'l w']],
+    [['Total sales, Spend, Orders, AOV, New customers', 'Taken as they are from the live tracker for ' + dfmt(TR.day) + ', hours 00:00 to ' + HRS[LIVE].slice(0, 2) + ':59.', 'The live Hourly Tracker, same day.'],
+     ['Blended ROAS (MER)', 'Total sales ÷ total spend. Not the tracker’s AMER, which is new-customer sales ÷ spend.', 'Total sales and Spend on the live tracker.'],
+     ['CAC', 'Total spend ÷ new customers.', 'Spend and New customers on the live tracker.'],
+     ['Units, Avg qty per order', 'Units on orders placed, less cancelled orders and the silver coin, ÷ orders less cancelled and exchange-tagged orders.', 'Live P&L tab: quantity and orders for the day.'],
+     ['ASP', 'Value of the day’s kept orders ÷ units. Uses order value, not Total sales, so returns of older orders do not pull it down.', 'Shopify orders for the day.'],
+     ['7-day average', 'Sum of ' + dfmt(TR.ref7[0]) + '–' + dfmt(TR.ref7[1]) + ' at each hour ÷ 7. Ratios are worked out on the summed figures.', 'Live tracker with that date range.'],
+     ['Last week, same day', dfmt(TR.reflw) + ' at the same hours.', 'Live tracker for that day.'],
+     ['Offers tab', 'Shopify orders placed on the day, under the tracker’s rules for which orders count, joined to their discount codes. Net sales is the order total after discount.', 'Shopify → Analytics → Sales by discount, ' + dfmt(D.offers.day) + '.'],
+     ['Audience tab', 'Meta Ads insights broken down by audience segment, every ad account, stored by scripts/fetch_tracker_meta.py.', 'Ads Manager → Breakdown → Audience segments.'],
+     ['Budget Board', 'Meta active campaigns and ad sets (budget, bid strategy) with today’s spend, stored by scripts/fetch_tracker_meta.py. Google spend from the tracker’s own Google table.', 'Ads Manager campaign list, Budget and Bid strategy columns.']])}</section>`
+  + `<section class="card tablecard"><div class="cardhead"><h2>🛠️ What changes on the dashboard</h2><div class="row muted small">Each ask, where it lands, and whether the data exists today</div></div>${table(
+    [['Ask'], ['Where it shows', 'l w'], ['Data today', 'l'], ['Work needed', 'l w']],
+    [['1 · Avg qty per order, no exchanges', 'KPI card, hourly column and chart line.', '<span class="badge ok">Have it</span>', 'Stored hourly. Exchange orders are counted but their units are not, so units still include them.'],
+     ['2 · ASP, big number and hourly', 'KPI card, hourly column and chart line.', '<span class="badge ok">Have it</span>', 'Stored hourly.'],
+     ['3 · % orders with a discount', 'KPI card and the Offers tab.', '<span class="badge warn">Daily only</span>', 'Discount codes arrive with the nightly load. Needs adding to the hourly load to show for today.'],
+     ['4 · Offer-wise breakup', 'Offers tab.', '<span class="badge warn">Daily only</span>', 'Same as above: real for closed days, not for today.'],
+     ['5 · CAC, hourly', 'Range row, KPI card, hourly column, chart line.', '<span class="badge ok">Have it</span>', 'Stored hourly.'],
+     ['6 · Blended ROAS / MER', 'Range row, KPI card, hourly column, chart line.', '<span class="badge ok">Have it</span>', 'New figure beside AMER, from stored columns.'],
+     ['7 · 7-day average and last week same day as the range', 'Pacing band, both badges on every KPI, both trend charts.', '<span class="badge ok">Have it</span>', 'The endpoint returns one comparison at a time; the page asks twice or the endpoint returns both.'],
+     ['8 · Spend by audience type, with ROAS and frequency', 'Audience tab.', '<span class="badge warn">Meta has it</span>', 'Meta returns the split for these accounts. It is not loaded into the warehouse yet; needs a new hourly pull.'],
+     ['9 · Budget Board', 'Budget Board tab.', '<span class="badge warn">Partly</span>', 'Meta budgets and bid types are read live here; the warehouse copy refreshes nightly. Google budgets are not fetched.']])}</section>`;
+
+const TABS = [['tracker', 'Hourly Tracker'], ['offers', 'Offers'], ['audience', 'Audience'], ['budget', 'Budget Board'], ['changes', 'Sources and changes']];
+$('#tabs').innerHTML = TABS.map(([k, l]) => `<a href="#${k}" role="tab" data-k="${k}">${l}${k !== 'tracker' && k !== 'changes' ? ' <span class="badge new">New</span>' : ''}</a>`).join('')
+  // The existing sections live on index.html; ?view= opens the right tab there.
+  + [['pnl', 'Live P&L'], ['inv', 'Inventory'], ['coin', 'Coin Orders'], ['qty', 'Quantity'], ['land', 'Landing Pages'], ['landcr', 'Landing Pages by Ads']]
+    .map(([v, l]) => `<a target="_top" href="index.html?view=${v}${qs.get('api') ? '&api=' + encodeURIComponent(qs.get('api')) : ''}">${esc(l)}</a>`).join('');
+$('#stamp').textContent = dfmt(TR.day) + ' · 00:00–' + String(LIVE + 1).padStart(2, '0') + ':00 IST';
+$('#stamp2').textContent = (LIVE + 1) + ' hours · decision view';
+$('#banner').innerHTML = `Tracker read at ${istClock(TR.fetched)} IST on ${dfmt(TR.day)}; Meta at ${D.audience.at ? istClock(D.audience.at) + ' IST' : 'no fetch yet today'}; Offers cover ${dfmt(D.offers.day)}, the latest full day of orders. Reload the page for newer figures. <span class="badge new">New</span> marks what the live tracker does not show today.`;
+function route() { const h = location.hash.slice(1), k = S[h] ? h : 'tracker';
+  document.querySelectorAll('#tabs a').forEach(a => a.setAttribute('aria-selected', a.dataset.k === k));
+  $('#view').innerHTML = S[k](); }
+addEventListener('hashchange', route); route();
+$('#view').addEventListener('click', e => { const b = e.target.closest('.pchip'); if (!b) return;
+  const c = CH[b.dataset.c], m = c.series.find(s => s.k === b.dataset.k); m.on = !m.on;
+  // lines share one right axis, so switching unit swaps the other lines out
+  if (m.on && m.type === 'line' && !m.left) c.series.forEach(s => { if (s.type === 'line' && !s.left && s.unit !== m.unit) s.on = 0; });
+  $('#' + b.dataset.c).innerHTML = drawCombo(b.dataset.c); });
+})();
+</script>
+</body>
+</html>
