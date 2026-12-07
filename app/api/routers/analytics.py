@@ -14144,7 +14144,7 @@ SELECT hour, day_ist, hour_of_day,
        sessions_by_source,
        revenue, orders, orders_paid, orders_direct,
        orders_excluded, revenue_excluded,
-       pnl_sales, pnl_orders, pnl_exchange_orders, pnl_qty,
+       pnl_sales, pnl_orders, pnl_exchange_orders, pnl_discount_orders, pnl_qty,
        silver_coin_orders, silver_coin_qty,
        pnl_cancelled_orders, pnl_cancelled_sales, pnl_cancelled_qty,
        pnl_refunds, pnl_cancelled_refunded,
@@ -14338,6 +14338,16 @@ class HourlyRow(BaseModel):
     units: int | None = None
     #: Net sales before returns: what Shopify divides for its AOV.
     aov_sales: float | None = None
+    pnl_discount_orders: int | None = None
+    #: Total sales / total spend, all three channels.
+    mer: float | None = None
+    #: Spend / new customers.
+    cac: float | None = None
+    #: Net sales before returns / units: the per-unit twin of AOV.
+    asp: float | None = None
+    qty_per_order: float | None = None
+    #: Orders carrying any discount / orders placed (pnl_orders).
+    discount_rate: float | None = None
     #: Meta + Kwikchat. Google Ads is absent on purpose: it arrives in a
     #: daily export, and spreading a day across 24 hours would be an
     #: invention rather than a measurement.
@@ -14425,7 +14435,8 @@ def _derive_hourly(m: dict) -> HourlyRow:
     # from our own orders, which ShopifyQL cannot split. Hours written
     # before the ql_ columns existed keep the order-derived figures.
     # A dict built off the model already carries the two derived keys.
-    m.pop("aov_sales", None)
+    for k in ("aov_sales", "mer", "cac", "asp", "qty_per_order", "discount_rate"):
+        m.pop(k, None)
     units = m.pop("units", None)
     units = m.pop("qty_ordered", units)
     ql_new, ql_first = m.pop("ql_new_customers", None), m.pop("ql_sales_first_time", None)
@@ -14440,6 +14451,9 @@ def _derive_hourly(m: dict) -> HourlyRow:
     return HourlyRow(
         **m,
         units=units, aov_sales=aov_sales,
+        mer=over(headline, spend), cac=over(spend, m.get("new_customers")),
+        asp=over(aov_sales, units), qty_per_order=over(units, m.get("orders")),
+        discount_rate=over(m.get("pnl_discount_orders"), m.get("pnl_orders")),
         revenue=headline,
         revenue_attributed=attributed,
         shopify_total_sales=headline,
@@ -14535,6 +14549,16 @@ class HourlyTotals(BaseModel):
     new_customer_revenue: float
     units: int | None = None
     aov_sales: float | None = None
+    pnl_discount_orders: int | None = None
+    #: Total sales / total spend, all three channels.
+    mer: float | None = None
+    #: Spend / new customers.
+    cac: float | None = None
+    #: Net sales before returns / units: the per-unit twin of AOV.
+    asp: float | None = None
+    qty_per_order: float | None = None
+    #: Orders carrying any discount / orders placed (pnl_orders).
+    discount_rate: float | None = None
     cost_per_session: float | None
     cost_per_paid_session: float | None
     pct_paid: float | None
@@ -14733,6 +14757,14 @@ def _totals(day: date, rows: list[HourlyRow],
                                 if r.google_spend_as_of is not None), default=None),
         new_customers=s("new_customers"), new_customer_revenue=ncr,
         units=s("units") if have("units") else None, aov_sales=aov_sales,
+        pnl_discount_orders=s("pnl_discount_orders") if have("pnl_discount_orders") else None,
+        mer=(revenue / spend) if spend else None,
+        cac=(spend / s("new_customers")) if s("new_customers") else None,
+        asp=(aov_sales / s("units")) if s("units") else None,
+        qty_per_order=(s("units") / orders) if (orders and have("units")) else None,
+        discount_rate=((s("pnl_discount_orders")
+                        / sum(r.pnl_orders or 0 for r in rows if r.pnl_discount_orders is not None))
+                       if any(r.pnl_discount_orders is not None and r.pnl_orders for r in rows) else None),
         cost_per_session=(spend / sessions) if sessions else None,
         cost_per_paid_session=(spend / paid) if paid else None,
         pct_paid=(paid / sessions) if sessions else None,

@@ -1089,6 +1089,13 @@
           --border-soft: var(--p-color-border-secondary, #ebebeb); --text: var(--p-color-text, #303030);
           --text-2: var(--p-color-text-secondary, #616161); }
   body { font-family: var(--p-font-family-sans, ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif); }
+  /* Seven legend entries are wider than a phone: let the grid cell shrink so they wrap. */
+  .charts > * { min-width: 0; }
+  .h-ref { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 11.5px;
+           color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .h-range { position: relative; height: 6px; border-radius: 3px; background: var(--muted); margin-top: 8px; }
+  .h-range i { position: absolute; top: 0; bottom: 0; background: #c9d8f5; border-radius: 3px; }
+  .h-range u { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1px; border-radius: 2px; background: var(--text); }
 </style>
 </head>
 <body>
@@ -1097,7 +1104,6 @@
 <nav class="side" role="tablist" aria-label="Views">
   <div class="side-brand">⏱️ Hourly Tracker</div>
   <div class="side-group">Decide
-    <button id="view-d-tracker" role="tab" aria-selected="false">🎯 Pacing</button>
     <button id="view-d-offers" role="tab" aria-selected="false">🏷️ Offers</button>
     <button id="view-d-audience" role="tab" aria-selected="false">👥 Audience</button>
     <button id="view-d-budget" role="tab" aria-selected="false">💰 Budget Board</button>
@@ -1213,6 +1219,11 @@
     <section class="card minis-wrap">
       <div class="cardhead"><strong>⚡ Efficiency and traffic mix</strong></div>
       <div class="minis" id="heroes"></div>
+    </section>
+    <section class="card minis-wrap" id="audcard" hidden style="margin-top:16px">
+      <div class="cardhead"><strong>👥 Meta spend by audience type</strong>
+        <span class="sub" id="aud-at"></span></div>
+      <div class="minis" id="aud"></div>
     </section>
   </div>
 
@@ -1440,7 +1451,7 @@
     </div>
     <div class="chartbox" id="chartbox">
       <div style="overflow-x:auto">
-        <svg id="chart" viewBox="0 0 1000 360" style="width:100%;min-width:620px"></svg>
+        <svg id="chart" viewBox="0 0 1000 464" style="width:100%;min-width:620px"></svg>
       </div>
       <div class="tip" id="tip"></div>
     </div>
@@ -1870,6 +1881,12 @@ const METRICS = [
   // and it pairs with Cost / paid session on the same denominator.
   ["revenue_per_paid_session", "Rev / paid sess", v => inr(v), "up"],
   ["amer", "AMER", xx, "up"],
+  // Blended: ALL sales over ALL spend, where AMER is new-customer sales only.
+  ["mer", "MER", xx, "up"],
+  ["cac", "CAC", v => inr(v, 0), "down"],
+  ["asp", "ASP", v => inr(v, 0), "up"],
+  ["qty_per_order", "Qty / order", v => v == null ? "\u2014" : v.toFixed(2), "up"],
+  ["discount_rate", "% discount", v => pc(v, 1), "flat", true],
   ["ga4_arpu", "ARPU (GA4)", v => inr(v), "up"],
 ];
 
@@ -1887,6 +1904,12 @@ const HEROES = [
   ["cost_per_paid_session", "Cost / paid session", v => inr(v), "down"],
   ["revenue_per_paid_session", "Rev / paid session", v => inr(v), "up"],
   ["amer", "AMER", xx, "up"],
+  // Blended: ALL sales over ALL spend, where AMER is new-customer sales only.
+  ["mer", "Blended ROAS (MER)", xx, "up"],
+  ["cac", "CAC", v => inr(v, 0), "down"],
+  ["asp", "ASP", v => inr(v, 0), "up"],
+  ["qty_per_order", "Avg qty per order", v => v == null ? "\u2014" : v.toFixed(2), "up"],
+  ["discount_rate", "Orders with a discount", v => pc(v, 1), "flat", true],
   ["conversion_rate", "Conversion rate", v => pc(v, 2), "up", true],
   ["conversion_rate_paid", "CR / paid", v => pc(v, 2), "up", true],
   ["conversion_rate_direct", "CR / direct", v => pc(v, 2), "up", true],
@@ -1949,6 +1972,8 @@ async function load() {
     if (!res.ok) throw new Error("HTTP " + res.status + " from " + base);
     render(await res.json(), day);
     $("error").innerHTML = "";
+    if (!from || from === day) loadRefs(day);
+    loadAudience(day);
   } catch (e) {
     // The error replaces the skeleton. Leaving both up says "still
     // loading" beside "could not load", and the reader believes the
@@ -1963,6 +1988,77 @@ async function load() {
 
 //: The last payload, so the % toggle can redraw without another fetch.
 let LAST = null;
+
+// SPEND AGAINST ITS USUAL RANGE: the average of the seven days before,
+// and the same weekday last week, both cut to the hours this day has
+// reached. Two extra requests, only for a single day, and never in the
+// way of the main one: the page draws first and fills this in after.
+let REFS = null;   // { day, a: Map(hour -> spend), l: Map(hour -> spend) }
+async function loadRefs(day) {
+  if (REFS && REFS.day === day) return;
+  const back = n => new Date(new Date(day + "T00:00:00Z").getTime() - n * 86400000).toISOString().slice(0, 10);
+  const get = async q => {
+    const res = await fetch(apiBase() + "/admin/analytics/hourly-tracker?compare=false&" + q);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const d = await res.json(), n = (d.today && d.today.day_count) || 1;
+    return new Map((d.rows || []).map(r => [r.hour_of_day, (r.spend || 0) / n]));
+  };
+  try {
+    const [a, l] = await Promise.all([get("day=" + back(1) + "&from_day=" + back(7)), get("day=" + back(7))]);
+    REFS = { day, a, l };
+    if (LAST && LAST.day === day && VIEW === "tracker") render(LAST.d, LAST.day);
+  } catch {}   // the range is an extra; the tracker stands without it
+}
+// META SPEND BY AUDIENCE TYPE, day to date. Meta reports it for the
+// whole day so far, not per hour (reach does not add up across hours),
+// and the hourly job rewrites it, so this is as fresh as the last run.
+let AUD = null;   // the /tracker/audience payload for AUD.day
+async function loadAudience(day) {
+  try {
+    const res = await fetch(apiBase() + "/admin/analytics/tracker/audience?day=" + day);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    AUD = await res.json();
+  } catch { AUD = null; }
+  drawAudience(day);
+}
+function drawAudience(day) {
+  const segs = AUD && AUD.day === day ? Object.entries(AUD.today || {}) : [];
+  const total = segs.reduce((a, [, o]) => a + (o.spend || 0), 0);
+  $("audcard").hidden = VIEW !== "tracker" || !total;
+  if (!total) return;
+  const at = AUD.at ? new Date(AUD.at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }) : "";
+  $("aud-at").textContent = "day to date" + (at ? " \u00b7 Meta as of " + at + " IST" : "") + " \u00b7 refreshed hourly";
+  $("aud").innerHTML = segs.map(([name, o]) => {
+    const w = (AUD.d7 || {})[name] || {}, roas = o.spend ? o.value / o.spend : null, r7 = w.spend ? w.value / w.spend : null;
+    return '<div class="mini"><div class="h-label">' + esc(name) + '</div>' +
+      '<div class="h-row"><span class="h-value">' + inr(o.spend, 0) + '</span><span class="h-delta"><span class="dbadge flat">' +
+      Math.round(o.spend / total * 100) + '% of Meta</span></span></div>' +
+      '<div class="h-ref"><span>ROAS (Meta-reported)</span><span>' + (roas == null ? "\u2014" : roas.toFixed(2) + "x") + ' ' +
+      changeHTML(roas, r7, "up") + '</span></div>' +
+      '<div class="h-ref"><span>7-day ROAS</span><span>' + (r7 == null ? "\u2014" : r7.toFixed(2) + "x") + '</span></div>' +
+      '<div class="h-ref"><span>Frequency</span><span>' + (o.reach ? (o.impr / o.reach).toFixed(2) : "\u2014") + '</span></div></div>';
+  }).join("");
+}
+// One reference summed over the hours the day has reached; null when it holds none of them.
+function refSpend(map, hours) {
+  let v = 0, any = false;
+  for (const h of hours) if (map.has(h)) { v += map.get(h); any = true; }
+  return any ? v : null;
+}
+function spendRangeHTML(now, day) {
+  if (!REFS || REFS.day !== day || !LAST) return "";
+  const hours = (LAST.d.rows || []).map(r => r.hour_of_day);
+  const a = refSpend(REFS.a, hours), l = refSpend(REFS.l, hours);
+  if (a == null && l == null) return "";
+  const line = (label, v) => v == null ? "" : '<div class="h-ref"><span>' + label + '</span><span>' +
+    changeHTML(now, v, "flat") + ' ' + inr(v, 0) + '</span></div>';
+  const refs = [a, l].filter(v => v != null), max = Math.max(now || 0, ...refs) * 1.15 || 1;
+  const lo = Math.min(...refs), hi = Math.max(...refs), pos = v => (v / max * 100).toFixed(1) + "%";
+  return line("vs 7-day avg", a) + line("vs last week", l) +
+    '<div class="h-range" title="Shaded: between the 7-day average and last week. Mark: this day.">' +
+    '<i style="left:' + pos(lo) + ';width:' + ((hi - lo) / max * 100).toFixed(1) + '%"></i>' +
+    '<u style="left:' + pos(now || 0) + '"></u></div>';
+}
 
 function render(d, day) {
   LAST = { d, day };
@@ -2048,8 +2144,9 @@ function render(d, day) {
     const partsFor = k => k !== "spend" ? "" :
       '<div class="h-parts">' +
       [["Meta", t.meta_spend], ["Google", t.google_spend], ["Kwikchat", t.kwikchat_spend]]
-        .map(([n, v]) => '<span>' + esc(n) + ' ' + inr(v, 0) + '</span>').join("") +
-      '</div>';
+        .map(([n, v]) => '<span>' + esc(n) + ' ' + inr(v, 0) +
+             (t.spend ? ' \u00b7 ' + Math.round((v || 0) / t.spend * 100) + '%' : '') + '</span>').join("") +
+      '</div>' + spendRangeHTML(t.spend, day);
 
     // The four a day is judged on get a card each, with the shape of
     // the day under the figure; the ratios sit in one grid below.
@@ -2064,6 +2161,7 @@ function render(d, day) {
     $("heroes").innerHTML = HEROES.filter(h => !TOP.includes(h[0])).map(h => tile(h)).join("");
   }
 
+  drawAudience(day);
   drawChart(rows, d.compare_rows || [], c ? c.day : "");
   drawDonut(d.sources || []);
   drawCompare(rows, d.compare_rows || [], c ? c.day : baselineDay,
@@ -2071,8 +2169,15 @@ function render(d, day) {
 
   // --- table ---
   $("tablewrap").hidden = false;
+  const refsOn = !!(REFS && REFS.day === day);
+  // The two cells after Spend: this row's spend against each reference, over `hours`.
+  const refCells = (k, now, hours, suppress) => k !== "spend" || !refsOn ? "" :
+    [REFS.a, REFS.l].map(m => { const v = refSpend(m, hours);
+      return '<td><span class="l1">' + (suppress ? "\u2014" : changeHTML(now, v, "flat")) + '</span>' +
+             '<span class="l2">' + (v == null ? "\u2014" : inr(v, 0)) + '</span></td>'; }).join("");
   $("thead").innerHTML = "<tr><th>Hour</th>" +
-    METRICS.map(m => "<th>" + m[1] + "</th>").join("") + "</tr>";
+    METRICS.map(m => "<th>" + m[1] + "</th>" +
+      (m[0] === "spend" && refsOn ? "<th>Spend vs 7D</th><th>Spend vs LW</th>" : "")).join("") + "</tr>";
 
   // Every cell stacks: the day being looked at on top, the baseline
   // under it in grey, and -- when asked for -- the change under that.
@@ -2103,7 +2208,8 @@ function render(d, day) {
       : dayLabel(baseDay)) + '</span>' +
     (showPct ? '<span class="l3">% change</span>' : '') + '</td>' +
     METRICS.map(([k, , fmt, dir, points]) =>
-      cell(t[k], c ? c[k] : null, fmt, dir, points, false)).join("") + '</tr>';
+      cell(t[k], c ? c[k] : null, fmt, dir, points, false) +
+      refCells(k, t[k], rows.map(r => r.hour_of_day), false)).join("") + '</tr>';
 
   // The visible width of the scrolling table, for the drill-down.
   // Measured, not assumed: the cell it sits in is as wide as the whole
@@ -2125,7 +2231,8 @@ function render(d, day) {
       '<span class="l2">' + rowHourLabel(c, baseDay, r.hour_of_day) + '</span>' +
       (showPct && !live ? '<span class="l3">&nbsp;</span>' : '') + '</td>' +
       METRICS.map(([k, , fmt, dir, points]) =>
-        cell(r[k], p ? p[k] : null, fmt, dir, points, live)).join("") + '</tr>' +
+        cell(r[k], p ? p[k] : null, fmt, dir, points, live) +
+        refCells(k, r[k], [r.hour_of_day], live)).join("") + '</tr>' +
       (open ? hourDetailHTML(r, p, baseDay, live, boxW) : "");
   }).join("");
 
@@ -2147,7 +2254,15 @@ function render(d, day) {
     "a part-finished day against a complete one flatters the complete one every time. " +
     "The Today row is the aggregate of the hours beneath it, with every ratio recomputed from the " +
     "summed counts rather than averaged down the column — averaging would weight a dead 04:00 " +
-    "the same as a 21:00 peak.";
+    "the same as a 21:00 peak. " +
+    "Blended ROAS (MER) is Total sales over all spend; AMER is new-customer sales only. CAC is spend " +
+    "over new customers. ASP is net sales before returns over units, and Qty / order is units over " +
+    "orders, both on Shopify's report figures. Orders with a discount counts any order carrying a " +
+    "discount, code or automatic, over the orders placed that hour. Spend vs 7D and vs LW set the " +
+    "day against the average of the seven days before and the same weekday last week, same hours. " +
+    "Audience type is Meta's own split of its spend into new, engaged and existing customers, for the " +
+    "day so far; its ROAS is the purchase value Meta reports, not Shopify sales, and two of the three " +
+    "ad accounts report it.";
 }
 
 // --- sessions by source ----------------------------------------------
@@ -2397,12 +2512,12 @@ function pnlAssumptions() {
 //: switching never refetches -- it only changes what is hidden.
 let VIEW = "tracker";
 // Tabs of decision.html, shown in a frame as views of this page.
-const DECISION = ["tracker", "offers", "audience", "budget", "changes"];
+const DECISION = ["offers", "audience", "budget", "changes"];
 
 //: Everything the tracker view owns. The P&L card is the other view.
 // `boot` is in the list so the skeleton does not sit above another
 // section when the reader switches tabs before the first response.
-const TRACKER_CARDS = ["boot", "totals", "chartcard", "donutcard", "cmpcard",
+const TRACKER_CARDS = ["audcard", "boot", "totals", "chartcard", "donutcard", "cmpcard",
                        "tablewrap", "kwcard"];
 
 /** Point the embedded Landing Pages view at the Period on screen.
@@ -4949,6 +5064,8 @@ const HD_GROUPS = [
     ["new_customers", "New customers", num, ""],
     ["new_customer_revenue", "New-customer revenue", v => inr(v, 0), ""],
     ["amer", "AMER", xx, ""],
+    ["mer", "Blended ROAS (MER)", xx, ""],
+    ["cac", "CAC", v => inr(v, 0), "down"],
   ]],
   ["GA4", "A different tool and a different denominator \u2014 ARPU divides by active users, not sessions. GA4 lags, so the newest hours are often absent.", [
     ["ga4_active_users", "Active users", num, ""],
@@ -5004,7 +5121,7 @@ function hourDetailHTML(r, p, baseDay, live, width) {
     }).join("") + "</div>" +
     (note ? '<p class="hd-note">' + esc(note) + "</p>" : "") + "</div>").join("");
 
-  return '<tr class="detail"><td colspan="' + (METRICS.length + 1) + '">' +
+  return '<tr class="detail"><td colspan="' + (METRICS.length + 3) + '">' +
     '<div class="hd"' + (width ? ' style="width:' + width + 'px"' : "") + '>' +
     '<span class="hd-head">' + esc(hourLabel(r.day_ist, r.hour_of_day)) + "</span> " +
     '<span class="sub">against ' + esc(hourLabel(baseDay, r.hour_of_day)) + "</span>" +
@@ -5038,6 +5155,9 @@ const CMP_METRICS = [
   ["conversion_rate", "Conversion rate", v => pc(v, 2)],
   ["pct_paid", "% paid sessions", v => pc(v, 1)],
   ["amer", "AMER", xx],
+  ["mer", "Blended ROAS (MER)", xx],
+  ["cac", "CAC", v => inr(v, 0), true],
+  ["asp", "ASP", v => inr(v, 0)],
 ];
 let CMP = null;   // {now, was, baseDay, live} from the last draw
 
@@ -5160,8 +5280,10 @@ function drawChart(rows, base, baseDay) {
     { top: 142, h: 80, label: "Cost and revenue / session · ₹", money: true,
       series: [["cost_per_session", "var(--cost)", "Cost / session"],
                ["revenue_per_session", "var(--rev)", "Revenue / session"]] },
-    { top: 262, h: 64, label: "AMER", money: false,
-      series: [["amer", "var(--amer)", "AMER"]] },
+    { top: 262, h: 64, label: "AMER and blended ROAS (MER)", money: false,
+      series: [["amer", "var(--amer)", "AMER"], ["mer", "var(--s6)", "MER"]] },
+    { top: 366, h: 64, label: "CAC and ASP \u00b7 \u20b9", money: true,
+      series: [["cac", "var(--s5)", "CAC"], ["asp", "var(--s3)", "ASP"]] },
   ];
   const byHour = rs => new Map(rs.map(r => [r.hour_of_day, r]));
   const now = byHour(rows), was = byHour(base), all = rows.concat(base);
@@ -5203,7 +5325,7 @@ function drawChart(rows, base, baseDay) {
     for (const s of b.series) svg += line(now, s[0], s[1], false);
   }
   for (const h of [0, 4, 8, 12, 16, 20, 23]) {
-    svg += '<text x="' + x(h) + '" y="350" font-size="10.5" text-anchor="' +
+    svg += '<text x="' + x(h) + '" y="454" font-size="10.5" text-anchor="' +
       (h === 0 ? "start" : h === 23 ? "end" : "middle") + '">' +
       String(h).padStart(2, "0") + ":00</text>";
   }
@@ -5229,6 +5351,9 @@ const TIP_ROWS = [
   ["cost_per_session", "Cost / session", v => inr(v)],
   ["revenue_per_session", "Revenue / session", v => inr(v)],
   ["amer", "AMER", xx],
+  ["mer", "MER", xx],
+  ["cac", "CAC", v => inr(v, 0)],
+  ["asp", "ASP", v => inr(v, 0)],
   ["spend", "Spend", v => inr(v, 0)],
   ["revenue", "Total sales", v => inr(v, 0)],
   ["pct_paid", "% paid", v => pc(v)],

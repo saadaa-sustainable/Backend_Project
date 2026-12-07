@@ -338,6 +338,7 @@ MIGRATIONS = [
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS pnl_sales numeric",
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS pnl_orders integer",
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS pnl_exchange_orders integer",
+    f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS pnl_discount_orders integer",
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS pnl_qty integer",
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS silver_coin_orders integer",
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS silver_coin_qty integer",
@@ -391,7 +392,7 @@ COLUMNS = [
     "revenue_meta", "revenue_google",
     "revenue_paid", "orders_meta", "orders_paid", "orders_direct",
     "orders_excluded", "revenue_excluded",
-    "pnl_sales", "pnl_orders", "pnl_exchange_orders", "pnl_qty",
+    "pnl_sales", "pnl_orders", "pnl_exchange_orders", "pnl_discount_orders", "pnl_qty",
     "silver_coin_orders", "silver_coin_qty",
     "coin_only_orders", "coin_shipped_orders", "coin_ship_now_orders",
     "coin_call_list_orders", "coin_address_bad_orders", "coin_prepaid_orders",
@@ -1141,6 +1142,7 @@ query HourlyOrders($first: Int!, $after: String, $query: String) {
         createdAt
         totalPriceSet { shopMoney { amount } }
         totalRefundedSet { shopMoney { amount } }
+        totalDiscountsSet { shopMoney { amount } }
         cancelledAt
         tags
         lineItems(first: 100) {
@@ -1249,7 +1251,7 @@ async def fetch_orders(client, store, day: date,
                                           orders_excluded=0, revenue_excluded=0.0,
                                           new_customers=0, new_customer_revenue=0.0,
                                           pnl_sales=0.0, pnl_orders=0, pnl_qty=0,
-                                          pnl_exchange_orders=0,
+                                          pnl_exchange_orders=0, pnl_discount_orders=0,
                                           silver_coin_orders=0, silver_coin_qty=0,
                                           coin_only_orders=0, coin_shipped_orders=0,
                                           coin_prepaid_orders=0, coin_partial_orders=0,
@@ -1282,6 +1284,11 @@ async def fetch_orders(client, store, day: date,
                 if "exchange" in {str(x).strip().lower()
                                   for x in (n.get("tags") or [])}:
                     b["pnl_exchange_orders"] += 1
+                # Any discount at all, code or automatic: the Offers view's
+                # test, so % orders with a discount agrees with it.
+                if float(((n.get("totalDiscountsSet") or {}).get("shopMoney") or {})
+                         .get("amount") or 0) > 0:
+                    b["pnl_discount_orders"] += 1
                 # The coin count runs its own exclusions; see
                 # is_coin_excluded for why they are stricter than the
                 # P&L's. Units and sales above are unaffected.
