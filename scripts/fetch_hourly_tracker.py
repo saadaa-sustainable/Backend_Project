@@ -1591,6 +1591,38 @@ def reshare_google(days: int = GOOGLE_RESHARE_DAYS) -> int:
         return cur.rowcount
 
 
+#: Kwikchat is a CSV loaded about once a month, so the look-back is longer
+#: than Google's.
+KWIKCHAT_RESHARE_DAYS = 45
+
+# Closed days only: today's rows are rewritten by this run anyway, at /24.
+_KWIKCHAT_RESHARE_SQL = f"""
+WITH k AS (
+    SELECT t.day_ist, d.spend, COUNT(*) AS n
+      FROM {TABLE} t JOIN public.kwikchat_spend_daily d ON d.day = t.day_ist
+     WHERE t.day_ist >= %(since)s AND t.day_ist < %(today)s
+     GROUP BY t.day_ist, d.spend
+    HAVING ABS(d.spend - COALESCE(SUM(t.kwikchat_spend), 0)) > 1)
+UPDATE {TABLE} t
+   SET kwikchat_spend = ROUND(k.spend / k.n, 4)
+  FROM k
+ WHERE t.day_ist = k.day_ist
+"""
+
+
+def reshare_kwikchat(days: int = KWIKCHAT_RESHARE_DAYS) -> int:
+    """Re-apply Kwikchat's daily totals to hours already written.
+
+    A day's hours are written while it runs, with the flat placeholder
+    when its CSV has not been loaded yet -- and the CSV arrives weeks
+    later. Without this an upload changed today and nothing before it.
+    """
+    today = datetime.now(IST).date()
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute(_KWIKCHAT_RESHARE_SQL, {"since": today - timedelta(days=days), "today": today})
+        return cur.rowcount
+
+
 def is_unsettled(day: date, last_write: datetime | None,
                  latest_hour: int | None) -> bool:
     """The decision, separated from the query so it can be tested.
@@ -1905,6 +1937,9 @@ async def main() -> int:
         moved = reshare_google()
         if moved:
             print(f"Google spend re-shared onto {moved:,} hours of earlier days.")
+        moved = reshare_kwikchat()
+        if moved:
+            print(f"Kwikchat spend re-shared onto {moved:,} hours of earlier days.")
 
     print(f"\n[{'DRY RUN' if args.dry_run else 'OK'}] "
           f"{total:,} hourly rows {'built' if args.dry_run else 'written'}")
