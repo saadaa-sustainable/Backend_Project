@@ -1048,6 +1048,14 @@
   /* Stays put while the table scrolls sideways under it. */
   .tablehead { position: sticky; left: 0; }
   .card-x { display: inline-flex; align-items: center; gap: 8px; }
+  .camp-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
+  .camp-bar input { font: inherit; font-size: 12px; padding: 6px 8px; border: 1px solid var(--border);
+                    border-radius: 8px; background: var(--surface); color: var(--text); }
+  .camp-bar .chip .rm { margin-left: 6px; opacity: .6; }
+  .camp-t tr.sec td { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em;
+                      color: var(--text-3); background: var(--muted); }
+  .camp-t tr.key td { font-weight: 650; }
+  .camp-t td.tot, .camp-t th.tot { border-right: 1px solid var(--border); font-weight: 650; }
   #notecard { margin-top: 16px; }
   #notecard:has(#footnote:empty) { display: none; }
   /* Change badges, shared with the decision view: filled and signed.
@@ -1112,6 +1120,7 @@
     <button id="view-tracker" role="tab" aria-selected="true">⏱️ Hourly Tracker</button>
     <button id="view-pnl" role="tab" aria-selected="false">📊 Live P&amp;L</button>
     <button id="view-qty" role="tab" aria-selected="false">📦 Quantity</button>
+    <button id="view-camp" role="tab" aria-selected="false">🎯 Campaigns</button>
   </div>
   <div class="side-group">Operations
     <button id="view-inv" role="tab" aria-selected="false">🗃️ Inventory</button>
@@ -1402,6 +1411,33 @@
       a catalogue difference and not a stock discrepancy.
       <br><strong>Virtual gap</strong> is Shopify minus virtual, shown only where virtual stock
       exists. Negative means more has been promised than Shopify can ship today.
+    </p>
+  </div>
+
+  <div class="card" id="campcard" hidden>
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:baseline">
+      <strong style="font-size:13px">🎯 Campaigns &middot; <span id="camp-title">pick one</span></strong>
+      <span class="card-x"><span class="sub" id="camp-span"></span>
+        <button type="button" class="xbtn" id="camp-to-tracker">Open in Hourly Tracker</button>
+        <button type="button" class="xbtn" id="camp-to-pnl">Open full P&amp;L</button>
+        <button type="button" class="xbtn" id="x-camp">Export CSV</button></span>
+    </div>
+    <div class="camp-bar" id="camp-chips"></div>
+    <form class="camp-bar" id="camp-form">
+      <input type="text" id="camp-name" placeholder="Campaign name" maxlength="40" required aria-label="Campaign name">
+      <input type="date" id="camp-lo" required aria-label="First day">
+      <input type="date" id="camp-hi" required aria-label="Last day">
+      <button type="submit" class="xbtn">Add campaign</button>
+      <span class="sub" id="camp-msg"></span>
+    </form>
+    <div id="camp-out"></div>
+    <p class="note" style="border-top:1px solid var(--border-soft);padding-top:8px">
+      A campaign is a name and the days it was live. <strong>Total</strong> is the backend&rsquo;s
+      figure for the whole period, not a sum of the day columns, so sessions and rates are right.
+      Sales, orders, AOV and spend are the Hourly Tracker&rsquo;s own figures for those days.
+      The <strong>P&amp;L</strong> rows use the assumptions set on the Live P&amp;L view;
+      &ldquo;Open full P&amp;L&rdquo; shows the complete statement for the campaign&rsquo;s dates.
+      Campaigns you add are remembered in this browser only.
     </p>
   </div>
 
@@ -2561,6 +2597,7 @@ function applyView() {
   $("view-inv").setAttribute("aria-selected", String(VIEW === "inv"));
   $("view-coin").setAttribute("aria-selected", String(VIEW === "coin"));
   $("view-qty").setAttribute("aria-selected", String(VIEW === "qty"));
+  $("view-camp").setAttribute("aria-selected", String(VIEW === "camp"));
   $("view-land").setAttribute("aria-selected", String(VIEW === "land"));
   $("view-landcr").setAttribute("aria-selected", String(VIEW === "landcr"));
   DECISION.forEach(k => $("view-d-" + k).setAttribute("aria-selected", String(VIEW === "d-" + k)));
@@ -2572,6 +2609,7 @@ function applyView() {
   if (VIEW !== "inv") $("invcard").hidden = true;
   if (VIEW !== "coin") $("coincard").hidden = true;
   if (VIEW !== "qty") $("qtycard").hidden = true;
+  $("campcard").hidden = VIEW !== "camp";
   $("landcard").hidden = VIEW !== "land";
   $("landcrcard").hidden = VIEW !== "landcr";
   const decision = VIEW.startsWith("d-");
@@ -2592,7 +2630,7 @@ function applyView() {
   // Period control comes back while Compare stays away: nothing on
   // that tab is measured against another window.
   fitFrames();
-  const dayless = VIEW === "inv" || decision;  // the decision views read today only
+  const dayless = VIEW === "inv" || VIEW === "camp" || decision;  // a campaign carries its own dates
   $("f-day").hidden = dayless || false;
   // Landing Pages reads the Period like every other tab, but measures
   // nothing against another window.
@@ -2619,6 +2657,7 @@ function applyView() {
   if (VIEW === "inv") { loadInventory(); return; }
   if (VIEW === "coin") { loadCoins(); return; }
   if (VIEW === "qty") { loadQty(); return; }
+  if (VIEW === "camp") { campLoad(); return; }
   if (landing) {
     // Loaded on first open only, pointed at the same backend as this page.
     syncLanding();
@@ -2632,6 +2671,7 @@ $("view-pnl").onclick = () => { if (VIEW !== "pnl") { VIEW = "pnl"; applyView();
 $("view-inv").onclick = () => { if (VIEW !== "inv") { VIEW = "inv"; applyView(); } };
 $("view-coin").onclick = () => { if (VIEW !== "coin") { VIEW = "coin"; applyView(); } };
 $("view-qty").onclick = () => { if (VIEW !== "qty") { VIEW = "qty"; applyView(); } };
+$("view-camp").onclick = () => { if (VIEW !== "camp") { VIEW = "camp"; applyView(); } };
 $("view-land").onclick = () => { if (VIEW !== "land") { VIEW = "land"; applyView(); } };
 $("view-landcr").onclick = () => { if (VIEW !== "landcr") { VIEW = "landcr"; applyView(); } };
 DECISION.forEach(k => { $("view-d-" + k).onclick = () => { if (VIEW !== "d-" + k) { VIEW = "d-" + k; applyView(); } }; });
@@ -5698,6 +5738,210 @@ function dpApply() {
   reloadWindow();
 }
 
+// --- Campaigns --------------------------------------------------------
+// A campaign is a name and the days it ran -- the Campaigns tab of the
+// Sheets report, on the page. Each one draws that report: the whole
+// period as one request (the Total column), then a request per day.
+const CAMP_KEY = "tracker_campaigns";
+const CAMP_DEFAULTS = [["Dhanteras", "2026-10-30", "2026-11-06"],
+                       ["Black Friday", "2026-11-27", "2026-11-29"]];
+const CAMP_MAX_DAYS = 45;
+let CAMP = null;        // { key, name, lo, hi, total, days: [{day, d}] }
+let CAMP_SEL = 0;       // index into campList()
+let CAMP_DAY = "";      // the day the hourly table shows; "" is the whole campaign
+let CAMP_SEQ = 0;       // a slower, older request must not draw over a newer one
+
+function campList() {
+  try {
+    const v = JSON.parse(localStorage.getItem(CAMP_KEY));
+    if (Array.isArray(v)) return v.filter(c => Array.isArray(c) && c.length === 3);
+  } catch {}
+  return CAMP_DEFAULTS;
+}
+function campSave(list) { try { localStorage.setItem(CAMP_KEY, JSON.stringify(list)); } catch {} }
+const campNext = iso => new Date(new Date(iso + "T00:00:00Z").getTime() + 86400000).toISOString().slice(0, 10);
+
+function campChips() {
+  $("camp-chips").innerHTML = campList().map((c, i) =>
+    '<button type="button" class="chip" data-i="' + i + '" aria-pressed="' + (i === CAMP_SEL) + '">' +
+    esc(c[0]) + '<span class="n">' + dNice(c[1]) + " – " + dNice(c[2]) + '</span>' +
+    '<span class="rm" data-rm="' + i + '" role="button" aria-label="Remove ' + esc(c[0]) + '">×</span></button>'
+  ).join("") || '<span class="sub">No campaigns yet — add one below.</span>';
+}
+
+async function campLoad() {
+  campChips();
+  const c = campList()[CAMP_SEL];
+  if (!c) { CAMP = null; $("camp-title").textContent = "pick one"; $("camp-span").textContent = ""; $("camp-out").innerHTML = ""; return; }
+  const [name, lo, to] = c, today = istToday(), hi = to < today ? to : today;
+  $("camp-title").textContent = name;
+  $("camp-span").textContent = dNice(lo) + " – " + dNice(to) + (to > today ? " · running" : "");
+  if (lo > today) { CAMP = null; $("camp-out").innerHTML = '<p class="note">This campaign has not started yet.</p>'; return; }
+  const key = [apiBase(), lo, hi].join("|");
+  if (CAMP && CAMP.key === key) { CAMP.name = name; return campDraw(); }
+  const days = [];
+  for (let d = lo; d <= hi; d = campNext(d)) days.push(d);
+  const seq = ++CAMP_SEQ;
+  $("camp-out").innerHTML = '<p class="note">Loading ' + days.length + ' day' + (days.length > 1 ? "s" : "") + '…</p>';
+  const get = q => fetch(apiBase() + "/admin/analytics/hourly-tracker?compare=false&" + q)
+    .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+  const asks = ["day=" + hi + (lo !== hi ? "&from_day=" + lo : "")].concat(days.map(d => "day=" + d));
+  try {
+    const got = [];
+    // Four at a time: the database is small and a long campaign is a lot of days.
+    for (let i = 0; i < asks.length; i += 4) got.push(...await Promise.all(asks.slice(i, i + 4).map(get)));
+    if (seq !== CAMP_SEQ) return;
+    CAMP = { key, name, lo, hi, total: got[0], days: days.map((day, i) => ({ day, d: got[i + 1] })) };
+    if (CAMP_DAY && !days.includes(CAMP_DAY)) CAMP_DAY = "";
+    campDraw();
+  } catch (e) {
+    if (seq !== CAMP_SEQ) return;
+    CAMP = null;
+    $("camp-out").innerHTML = '<div class="err"><strong>Could not load the campaign.</strong> ' + esc(e.message || e) + '</div>';
+  }
+}
+
+// The report's lines. [label, format, read(t, p), key line?] -- t is the
+// API's totals for the column, p the P&L computed on them. A string is
+// a section heading.
+const CAMP_DIV = (a, b) => b ? a / b : null;
+const CAMP_LINES = [
+  "Ad spend",
+  ["Meta", "inr", t => t.meta_spend],
+  ["Google", "inr", t => t.google_spend],
+  ["Kwikchat", "inr", t => t.kwikchat_spend],
+  ["Total ad spend", "inr", t => t.spend, true],
+  ["Ad spend / order", "inr", t => CAMP_DIV(t.spend, t.orders)],
+  ["CAC (spend / new customer)", "inr", t => t.cac],
+  "Sales",
+  ["Gross sales", "inr", t => t.shopify_gross_sales],
+  ["Discounts", "inr", t => t.shopify_discounts],
+  ["Net sales", "inr", t => t.ql_net_sales],
+  ["Total sales", "inr", t => t.shopify_total_sales, true],
+  "Orders",
+  ["Orders", "num", t => t.orders, true],
+  ["Units", "num", t => t.units],
+  ["Units per order", "dec", t => t.qty_per_order],
+  ["AOV", "inr", t => t.aov, true],
+  ["ASP", "inr", t => t.asp],
+  ["Orders with a discount", "pct", t => t.discount_rate],
+  "Traffic",
+  ["Sessions", "num", t => t.sessions],
+  ["Paid share of sessions", "pct", t => CAMP_DIV(t.sessions_paid, t.sessions)],
+  ["Conversion rate", "pct2", t => t.conversion_rate, true],
+  "Customers",
+  ["New customers", "num", t => t.new_customers],
+  ["New customer %", "pct", t => CAMP_DIV(t.new_customers, t.orders)],
+  ["New customer sales", "inr", t => t.new_customer_revenue],
+  "Efficiency",
+  ["Blended ROAS (MER)", "x", t => t.mer, true],
+  ["AMER (new-customer sales / spend)", "x", t => t.amer, true],
+  ["Break-even ROAS (modelled)", "x", (t, p) => p.beRoas],
+  "P&L (modelled)",
+  ["Total sales", "inr", (t, p) => p.sales],
+  ["Realisable sales", "inr", (t, p) => p.net],
+  ["COGS", "inr", (t, p) => -p.cogs],
+  ["Logistics", "inr", (t, p) => -p.logistics],
+  ["Payment fees", "inr", (t, p) => -p.pgFees],
+  ["Ad spend", "inr", (t, p) => -p.adSpend],
+  ["GST on ad spend", "inr", (t, p) => -p.adGst],
+  ["Exchanges", "inr", (t, p) => -p.exchangeCost],
+  ["Silver coin", "inr", (t, p) => -p.coins],
+  ["Contribution margin", "inr", (t, p) => p.cm, true],
+  ["Contribution margin %", "pct", (t, p) => p.cmPct, true],
+  ["Contribution / order", "inr", (t, p) => CAMP_DIV(p.cm, p.orders)],
+];
+function campFmt(kind, v) {
+  if (v === null || v === undefined || !isFinite(v)) return "—";
+  return kind === "inr" ? inr(v, 0) : kind === "num" ? num(v) : kind === "dec" ? v.toFixed(2)
+       : kind === "pct" ? pc(v) : kind === "pct2" ? pc(v, 2) : v.toFixed(2) + "x";
+}
+
+function campDraw() {
+  if (!CAMP) return;
+  const a = pnlAssumptions();
+  const cols = [{ label: "Total", t: CAMP.total.today }]
+    .concat(CAMP.days.map(x => ({ label: dNice(x.day), t: x.d.today })))
+    .map(c => ({ label: c.label, t: c.t || {}, p: computePnl(c.t || {}, a) }));
+  const head = '<tr><th>' + esc(CAMP.name) + '</th>' +
+    cols.map((c, i) => '<th' + (i ? "" : ' class="tot"') + '>' + esc(c.label) + '</th>').join("") + '</tr>';
+  const body = CAMP_LINES.map(l => typeof l === "string"
+    ? '<tr class="sec"><td colspan="' + (cols.length + 1) + '">' + l + '</td></tr>'
+    : '<tr' + (l[3] ? ' class="key"' : "") + '><td>' + l[0] + '</td>' +
+      cols.map((c, i) => '<td' + (i ? "" : ' class="tot"') + '>' + campFmt(l[1], l[2](c.t, c.p)) + '</td>').join("") + '</tr>'
+  ).join("");
+
+  // HOURLY: one day of the campaign, or every day folded onto the clock.
+  const src = CAMP_DAY ? CAMP.days.find(x => x.day === CAMP_DAY).d : CAMP.total;
+  const hrs = (src.rows || []).map(r => {
+    const p = computePnl(r, a);
+    return '<tr><td>' + String(r.hour_of_day).padStart(2, "0") + ':00</td>' +
+      [inr(r.meta_spend, 0), inr(r.google_spend, 0), inr(r.kwikchat_spend, 0), inr(r.spend, 0),
+       inr(r.shopify_total_sales, 0), num(r.orders), inr(r.aov, 0), num(r.sessions),
+       pc(r.conversion_rate, 2), campFmt("x", r.mer), num(r.new_customers), inr(p.cm, 0)]
+      .map(v => '<td>' + v + '</td>').join("") + '</tr>';
+  }).join("");
+  const dayChips = [["", "Whole campaign"]].concat(CAMP.days.map(x => [x.day, dNice(x.day)])).map(([d, l]) =>
+    '<button type="button" class="chip" data-day="' + d + '" aria-pressed="' + (d === CAMP_DAY) + '">' + l + '</button>').join("");
+
+  $("camp-out").innerHTML =
+    '<div style="margin-top:12px;overflow:auto"><table class="camp-t" id="camp-table"><thead>' + head +
+    '</thead><tbody>' + body + '</tbody></table></div>' +
+    '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:baseline;margin-top:18px">' +
+    '<strong style="font-size:13px">⏱️ By the hour · ' + (CAMP_DAY ? dNice(CAMP_DAY) : "all days, by hour of day") + '</strong>' +
+    '<button type="button" class="xbtn" id="x-camp-hrs">Export CSV</button></div>' +
+    '<div class="camp-bar" id="camp-days">' + dayChips + '</div>' +
+    '<div style="margin-top:12px;overflow:auto"><table id="camp-hours"><thead><tr>' +
+    ["Hour", "Meta", "Google", "Kwikchat", "Ad spend", "Total sales", "Orders", "AOV", "Sessions",
+     "Conv. rate", "ROAS", "New cust.", "Contribution"].map(h => '<th>' + h + '</th>').join("") +
+    '</tr></thead><tbody>' + hrs + '</tbody></table></div>';
+  $("x-camp-hrs").onclick = () => exportDomTable("camp-hours", "campaign-hourly-" + (CAMP_DAY || CAMP.lo + "_" + CAMP.hi));
+  $("camp-days").onclick = e => {
+    const b = e.target.closest("[data-day]");
+    if (b) { CAMP_DAY = b.dataset.day; campDraw(); }
+  };
+}
+
+$("camp-chips").onclick = e => {
+  const rm = e.target.closest("[data-rm]"), b = e.target.closest("[data-i]");
+  if (rm) {
+    // Removing is two clicks: the first arms the ×, so a slip does not lose a campaign.
+    if (!rm.dataset.armed) { rm.dataset.armed = "1"; rm.textContent = "remove?"; return; }
+    const list = campList().slice(), i = +rm.dataset.rm;
+    list.splice(i, 1); campSave(list);
+    if (CAMP_SEL >= i && CAMP_SEL > 0) CAMP_SEL--;
+    CAMP_DAY = ""; return campLoad();
+  }
+  if (b) { CAMP_SEL = +b.dataset.i; CAMP_DAY = ""; campLoad(); }
+};
+$("camp-form").onsubmit = e => {
+  e.preventDefault();
+  const name = $("camp-name").value.trim(), lo = $("camp-lo").value, hi = $("camp-hi").value;
+  const span = (new Date(hi) - new Date(lo)) / 86400000 + 1;
+  const bad = !name || !lo || !hi ? "Give it a name and both dates."
+    : hi < lo ? "The last day is before the first."
+    : span > CAMP_MAX_DAYS ? "A campaign can cover at most " + CAMP_MAX_DAYS + " days."
+    : DATA_FLOOR && lo < DATA_FLOOR ? "The tracker holds nothing before " + dNice(DATA_FLOOR) + "." : "";
+  $("camp-msg").textContent = bad;
+  if (bad) return;
+  const list = campList().concat([[name, lo, hi]]);
+  campSave(list); CAMP_SEL = list.length - 1; CAMP_DAY = "";
+  e.target.reset(); campLoad();
+};
+// The campaign's dates, carried to another view of the page.
+function campOpen(view) {
+  const c = campList()[CAMP_SEL];
+  if (!c) return;
+  const today = istToday(), hi = c[2] < today ? c[2] : today;
+  $("day").value = hi; $("day-from").value = c[1] === hi ? "" : c[1];
+  DAY_PINNED = true; QTY = null;
+  cmpResolve(); dpLabels();
+  VIEW = view; applyView(); load();
+}
+$("camp-to-tracker").onclick = () => campOpen("tracker");
+$("camp-to-pnl").onclick = () => campOpen("pnl");
+$("x-camp").onclick = () => exportDomTable("camp-table", "campaign-" + (CAMP ? CAMP.lo + "_" + CAMP.hi : "report"));
+
 // --- Kwikchat import --------------------------------------------------
 // Kwikchat is the only channel in the spend block with no feed: it is a
 // CSV somebody downloads per workspace. This puts that job on the page
@@ -6025,7 +6269,7 @@ document.addEventListener("keydown", e => {
 $("chart").addEventListener("pointermove", hoverAt);
 $("chart").addEventListener("pointerleave", hideTip);
 
-$("refresh").onclick = load;
+$("refresh").onclick = () => { load(); if (VIEW === "camp") { CAMP = null; campLoad(); } };
 $("kw-files").onchange = kwChosen;
 $("kw-acct").onchange = kwChosen;   // the hint names the workspace
 $("kw-chosen").onclick = e => {
