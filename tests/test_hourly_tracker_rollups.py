@@ -454,3 +454,16 @@ def test_orders_aov_and_new_customers_are_shopifys_report_figures():
     assert (r.orders, r.units, r.new_customers, r.new_customer_revenue) == (10, 17, 6, 600.0)
     assert r.aov == pytest.approx(100.0)  # net sales before returns / Shopify's orders
     assert _totals(date(2026, 10, 30), [r]).aov == pytest.approx(100.0)
+
+
+def test_mer_cac_asp_and_discount_rate():
+    m = _blank()
+    m.update(shopify_total_sales=1000.0, meta_spend=300.0, google_spend=100.0, kwikchat_spend=100.0,
+             ql_orders=10, ql_net_sales=900.0, shopify_returns=-100.0, qty_ordered=20,
+             ql_new_customers=5, ql_sales_first_time=400.0, pnl_orders=8, pnl_discount_orders=2)
+    r = _derive_hourly(m)
+    assert (r.mer, r.cac, r.asp, r.qty_per_order, r.discount_rate) == (2.0, 100.0, 50.0, 2.0, 0.25)
+    # An hour stored before the discount count existed must not dilute the day's rate.
+    old = _derive_hourly({**_blank(), "pnl_orders": 100})
+    t = _totals(date(2026, 10, 30), [r, old])
+    assert (t.mer, t.cac, t.discount_rate) == (2.0, 100.0, 0.25)
