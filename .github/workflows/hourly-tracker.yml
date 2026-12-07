@@ -98,6 +98,22 @@ jobs:
             || { echo "::warning::GOOGLE_CREDS_JSON is not valid JSON -- GA4 columns will be null."; exit 0; }
           echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/gcp.json" >> "$GITHUB_ENV"
 
+      # GA4 reads this token, not the credential above: that one is a
+      # gcloud login, which Google refuses the Analytics scope, so every
+      # hour answered ACCESS_TOKEN_SCOPE_INSUFFICIENT and ARPU went
+      # blank. Same secret and path the nightly uses.
+      - name: Write GA4 OAuth token
+        continue-on-error: true
+        env:
+          GA4_OAUTH_TOKEN: ${{ secrets.GA4_OAUTH_TOKEN }}
+        run: |
+          if [ -z "$GA4_OAUTH_TOKEN" ]; then
+            echo "::warning::GA4_OAUTH_TOKEN not set -- GA4 columns will be null."
+            exit 0
+          fi
+          mkdir -p secrets
+          printf '%s' "$GA4_OAUTH_TOKEN" > secrets/ga4_token.json
+
       # Both spend sources are refreshed BEFORE the tracker runs, because
       # the tracker READS them: it shares Google's daily total across the
       # hours and divides Kwikchat's by 24. Running them afterwards would
