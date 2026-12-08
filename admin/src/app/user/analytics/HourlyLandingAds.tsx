@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { ApiError, LandingAdRow, LandingAdsResponse, fetchLandingAds } from "@/lib/api";
 import { ExportButton } from "@/components/ExportButton";
+import { MultiFilter, MultiFilterRule, MultiFilterState } from "./MultiFilter";
 import { FilterCell, SectionHeader, Segmented, TableFrame, filterControlClass } from "./SectionChrome";
 
 /**
@@ -61,6 +62,42 @@ const METRICS: { key: keyof LandingAdRow; label: string; kind: Kind; src: Src }[
   { key: "roas", label: "ROAS", kind: "ratio", src: "calc" },
 ];
 
+// The Multi-Filter's fields here. Its rules run in the browser, over
+// every ad of the window: the fetch asks for the endpoint's maximum so
+// a rule is never judged against only the biggest spenders.
+const FILTER_FIELDS = [
+  { key: "ad_id", label: "Ad ID" },
+  { key: "ad_name", label: "Ad Name" },
+  { key: "campaign_name", label: "Campaign" },
+  { key: "landing_page_path", label: "Landing Page" },
+];
+const AD_LIMIT = 2000;
+
+/** One rule against one row, the way `_multi_filter_sql` reads it:
+ *  the "contains" operators take several space-separated words. */
+function ruleHolds(r: LandingAdRow, rule: MultiFilterRule): boolean {
+  const have = String(r[rule.field as keyof LandingAdRow] ?? "").toLowerCase();
+  const want = rule.value.trim().toLowerCase();
+  const words = want.split(/\s+/);
+  switch (rule.op) {
+    case "contains_all": return words.every((w) => have.includes(w));
+    case "contains_any": return words.some((w) => have.includes(w));
+    case "contains_none": return !words.some((w) => have.includes(w));
+    case "equals": return have === want;
+    case "not_equals": return have !== want;
+    case "starts_with": return have.startsWith(want);
+    case "ends_with": return have.endsWith(want);
+    default: return true;
+  }
+}
+
+function passes(r: LandingAdRow, f: MultiFilterState | null): boolean {
+  const hits = (f?.rules ?? []).filter((x) => x.value.trim()).map((x) => ruleHolds(r, x));
+  if (!f || !hits.length) return true;
+  const all = hits.every(Boolean), any = hits.some(Boolean);
+  return f.join === "and" ? all : f.join === "or" ? any : f.join === "nand" ? !all : !any;
+}
+
 type SortKey = keyof LandingAdRow;
 type Sort = { key: SortKey; dir: "asc" | "desc" } | null;
 
@@ -82,12 +119,7 @@ export function HourlyLandingAds() {
   const [range, setRange] = useState("0");
   const [view, setView] = useState<View>("ads");
   const [search, setSearch] = useState("");
-  // Search terms kept as chips; a row matching ANY of them is shown.
-  const [terms, setTerms] = useState<string[]>([]);
-  const addTerms = (text: string) => setTerms((old) => {
-    const add = text.split(/[\n\r\t,]+/).map((t) => t.trim().toLowerCase()).filter(Boolean);
-    return [...old, ...add.filter((t, i) => !old.includes(t) && add.indexOf(t) === i)];
-  });
+  const [multiFilter, setMultiFilter] = useState<MultiFilterState | null>(null);
   const [sort, setSort] = useState<Sort>(null);   // null = as served, biggest spend first
   const [data, setData] = useState<LandingAdsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -102,7 +134,7 @@ export function HourlyLandingAds() {
   // the last good figures while it refetches instead of blanking.
   useEffect(() => {
     let cancelled = false;
-    fetchLandingAds({ day: today, from_day: from, limit: 500 })
+    fetchLandingAds({ day: today, from_day: from, limit: AD_LIMIT })
       .then((r) => { if (!cancelled) { setData(r); setError(null); } })
       .catch((e) => { if (!cancelled) setError(e instanceof ApiError ? e.message : String(e)); })
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -118,12 +150,10 @@ export function HourlyLandingAds() {
     if (!data) return [];
     const all = view === "ads" ? data.ads : data.pages;
     const q = search.trim().toLowerCase();
-    const wanted = q ? [...terms, q] : terms;
-    const found = !wanted.length ? all : all.filter((r) => {
-      const hay = [r.landing_page_path, r.ad_name, r.campaign_name, r.ad_id]
-        .map((v) => (v ?? "").toLowerCase());
-      return wanted.some((t) => hay.some((v) => v.includes(t)));
-    });
+    const found = all.filter((r) =>
+      (!q || [r.landing_page_path, r.ad_name, r.campaign_name, r.ad_id]
+        .some((v) => (v ?? "").toLowerCase().includes(q)))
+      && (view !== "ads" || passes(r, multiFilter)));
     if (!sort) return found;
     const val = (r: LandingAdRow) => {
       const v = r[sort.key];
@@ -136,7 +166,7 @@ export function HourlyLandingAds() {
       const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
       return sort.dir === "asc" ? c : -c;
     });
-  }, [data, view, search, terms, sort]);
+  }, [data, view, search, multiFilter, sort]);
 
   // First click sorts high to low (A to Z for text), the next reverses it.
   const sortTh = (key: SortKey, label: string, extra = "", text = false) => {
@@ -165,6 +195,7 @@ export function HourlyLandingAds() {
     [rows, view],
   );
 
+  const filtering = view === "ads" && !!multiFilter?.rules.some((x) => x.value.trim());
   const f = data?.funnel;
 
   return (
@@ -192,28 +223,9 @@ export function HourlyLandingAds() {
           </select>
         </FilterCell>
         <FilterCell label={view === "ads" ? "Ad, campaign or page contains" : "Page contains"}>
-          <input className={filterControlClass} placeholder="Type, then Enter to add another"
-                 title="Press Enter or comma to keep a term and add another. Paste a list to add them all. A row is shown if it matches any of them."
-                 value={search} onChange={(e) => setSearch(e.target.value)}
-                 onKeyDown={(e) => {
-                   if (e.key !== "Enter" && e.key !== ",") return;
-                   e.preventDefault(); addTerms(search); setSearch("");
-                 }}
-                 onPaste={(e) => {
-                   const text = e.clipboardData.getData("text");
-                   if (!/[\n\r\t,]/.test(text)) return;   // one term: let it land in the box
-                   e.preventDefault(); addTerms(text);
-                 }} />
+          <input className={filterControlClass} placeholder="/collections/short-kurtas"
+                 value={search} onChange={(e) => setSearch(e.target.value)} />
         </FilterCell>
-        {terms.map((t) => (
-          <button key={t} type="button" title="Remove" className={`${filterControlClass} max-w-[260px] truncate`}
-                  onClick={() => setTerms((old) => old.filter((x) => x !== t))}>
-            {t} ×
-          </button>
-        ))}
-        {terms.length > 1 && (
-          <button type="button" className={filterControlClass} onClick={() => setTerms([])}>Clear all</button>
-        )}
         {sort && (
           <button type="button" className={filterControlClass} onClick={() => setSort(null)}>
             Clear sort
@@ -230,6 +242,11 @@ export function HourlyLandingAds() {
           ))}
         </div>
       </div>
+
+      {/* By ad only: a page row has no ad name or id for a rule to read. */}
+      {view === "ads" && (
+        <MultiFilter applied={multiFilter} onApply={setMultiFilter} fields={FILTER_FIELDS} />
+      )}
 
       {f && !data?.empty && (
         <div className="rounded-md border border-border-soft bg-bg-subtle px-3 py-2 text-[12px] text-text-secondary">
@@ -276,7 +293,7 @@ export function HourlyLandingAds() {
               </tr>
             </thead>
             <tbody>
-              {!search && !terms.length && (
+              {!search && !filtering && (
                 <tr className="bg-bg-subtle font-semibold">
                   <td className={`sticky left-0 z-10 bg-bg-subtle ${td}`}>All ads</td>
                   {view === "ads" ? <td className={`${TINT.meta} ${td}`} />
