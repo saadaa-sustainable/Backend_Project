@@ -157,6 +157,13 @@
   .embed header, .embed #f-window { display: none; }
   .embed .wrap { padding: 0 2px 24px; max-width: none; }  /* 2px: room for the cards' edge shadow */
   .view-ads .pages-only { display: none; }
+  .view-ads #coverage, .view-pages #addefs { display: none; }
+  #addefs dt { font-weight: 650; color: var(--text); margin-top: 10px; }
+  #addefs dd { margin: 2px 0 0; }
+  /* The header-click sort, as a control people can see. */
+  .sortbar { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text-3); }
+  .sortbar select, .sortbar button { font: inherit; font-size: 12px; padding: 5px 8px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text); max-width: 190px; }
   dialog { border: 0; border-radius: 12px; padding: 20px 22px; max-width: min(640px, calc(100vw - 32px));
            background: var(--surface); color: var(--text); box-shadow: 0 8px 40px rgba(0,0,0,.25); }
   dialog::backdrop { background: rgba(0,0,0,.4); }
@@ -359,7 +366,8 @@
         <span class="sub" style="margin-left:8px">every ad counted on the page the ad map
           gives it &middot; an order belongs to the page its ad sent the buyer to
           &middot; click a page to see its ads</span></span>
-      <span class="c-note" id="crpagenote"></span>
+      <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="c-note" id="crpagenote"></span><span class="sortbar" id="sort-pg"></span></span>
     </div>
     <div class="tablewrap" style="max-height:520px;overflow-y:auto">
       <table id="crpagetable">
@@ -374,8 +382,8 @@
       <span><span class="c-title">Landing Pages by Ads</span>
         <span class="sub" style="margin-left:8px">spend by ad id &middot; Shopify sessions
           and orders by utm_content &middot; landing page from the ad map</span></span>
-      <span style="display:flex;gap:8px;align-items:center">
-        <span class="c-note" id="crnote"></span>
+      <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="c-note" id="crnote"></span><span class="sortbar" id="sort-ad"></span>
         <select id="crcheck" style="font:inherit;font-size:12px;padding:5px 8px;border-radius:8px;
                 border:1px solid var(--border);background:transparent;color:var(--text)">
           <option value="">All ads</option>
@@ -387,6 +395,7 @@
                style="font:inherit;font-size:12px;padding:5px 8px;border-radius:8px;
                       border:1px solid var(--border);background:transparent;color:var(--text);width:210px">
         <button id="crexport">Export CSV</button>
+        <button type="button" class="toggle" onclick="document.getElementById('defdlg').showModal()">ℹ️ Definitions</button>
       </span>
     </div>
     <div class="tablewrap" style="max-height:560px;overflow-y:auto">
@@ -399,6 +408,7 @@
   </div>
 
   <div class="card" style="padding:0">
+    <div style="padding:10px 14px 0;text-align:right"><span class="sortbar" id="sort-main"></span></div>
     <div class="tablewrap">
       <table id="table">
         <thead id="thead"></thead>
@@ -417,6 +427,25 @@
 <dialog id="defdlg" aria-labelledby="defttl">
   <h2 id="defttl">How to read these figures</h2>
   <div class="note" id="coverage" hidden></div>
+  <dl class="note" id="addefs">
+    <dt>Landing page</dt>
+    <dd>The page the ad is <em>meant</em> to send people to, taken from the ad map (the Ads Manager
+      export of each ad&rsquo;s link). &ldquo;Not in ad map&rdquo; means the map has no link for that ad.</dd>
+    <dt>Shopify landing page</dt>
+    <dd>The page most of that ad&rsquo;s visitors <em>actually</em> landed on, as Shopify recorded it,
+      with that page&rsquo;s share of the ad&rsquo;s sessions in brackets.</dd>
+    <dt>Page check</dt>
+    <dd>Compares the two pages above for each ad.<br>
+      <span class="chip ok">match</span> the ad map and Shopify name the same page.<br>
+      <span class="chip bad">mismatch</span> they differ: the ad&rsquo;s link was changed, it redirects,
+      or the map is out of date. That ad&rsquo;s figures sit under the wrong page in &ldquo;By landing page&rdquo;.<br>
+      <span class="chip">not in map</span> the ad has no link in the ad map, so there is nothing to compare.<br>
+      <span class="chip">no sessions</span> Shopify recorded no visit from this ad in the period.</dd>
+    <dt>On mapped page</dt>
+    <dd>Share of the ad&rsquo;s sessions that landed on the page the map names. Low means the map is wrong for this ad.</dd>
+    <dt>CVR and ROAS</dt>
+    <dd>Orders over sessions, and sales over spend, both for the same ad id. ROAS is shown from ₹1,000 of spend.</dd>
+  </dl>
   <form method="dialog"><button autofocus>Close</button></form>
 </dialog>
 
@@ -589,7 +618,7 @@ const AD_COLS = [
   { g: "ads",     k: "spend",               label: "Ad spend",      f: inr0 },
   { g: "traffic", k: "seen_page",           label: "Shopify landing page",
     f: (v, r) => v ? v + " (" + pc1(r.seen_share) + ")" : "—", text: true },
-  { g: "traffic", k: "page_status",         label: "Check", html: true,
+  { g: "traffic", k: "page_status",         label: "Page check", html: true,
     f: v => v === "match" ? '<span class="chip ok">match</span>'
           : v === "mismatch" ? '<span class="chip bad">mismatch</span>'
           : v === "unmapped" ? '<span class="chip">not in map</span>'
@@ -611,7 +640,7 @@ const AD_COLS = [
 const AD_HELP = {
   landing_page_path: "The page the ad map names for this ad -- from the Ads Manager export, not from the order.",
   seen_page: "Where most of this ad's sessions really landed, per Shopify, and that page's share of them.",
-  page_status: "match: the ad map and Shopify name the same page. mismatch: they differ.",
+  page_status: "match: the ad map and Shopify name the same page. mismatch: they differ. not in map: the ad has no link in the map. no sessions: Shopify saw no visit from it.",
   page_match: "Share of this ad's sessions that Shopify saw land on the mapped page. Low means the map is wrong for this ad.",
   cvr: "Orders with this ad id over sessions with this ad id.",
   roas: "Sales with this ad id over the ad's spend. Shown from Rs 1,000 of spend.",
@@ -853,8 +882,23 @@ function renderFunnel() {
   $("fn-note").textContent = S ? "" : "store total not recorded for this window";
 }
 
+// The same sort the column headers do, as a visible control.
+function drawSort(id, first, cols, key, dir) {
+  $(id).innerHTML = 'Sort by <select aria-label="Sort by">' +
+    [first].concat(cols.map(c => [c.k, c.label])).map(([k, l]) =>
+      '<option value="' + k + '"' + (k === key ? " selected" : "") + ">" + esc(l) + "</option>").join("") +
+    '</select><button type="button" aria-label="Switch sort order">' +
+    (dir < 0 ? "▼ Descending" : "▲ Ascending") + "</button>";
+}
+/** apply(column or null, flip the direction?) */
+function onSort(id, apply) {
+  $(id).addEventListener("change", e => apply(e.target.value, false));
+  $(id).addEventListener("click", e => { if (e.target.closest("button")) apply(null, true); });
+}
+
 function renderAdPages() {
   if (!ADS) return;
+  drawSort("sort-pg", ["landing_page_path", "Landing page"], PAGE_COLS, pgSortKey, pgSortDir);
   const arr = k => pgSortKey === k ? ' <span class="arrow">' + (pgSortDir < 0 ? "▼" : "▲") + "</span>" : "";
   const start = i => i > 0 && PAGE_COLS[i].g !== PAGE_COLS[i - 1].g;
   $("crpagehead").innerHTML =
@@ -930,6 +974,7 @@ function adRows() {
 
 function renderAds() {
   if (!ADS) return;
+  drawSort("sort-ad", ["ad_id", "Ad"], AD_COLS, adSortKey, adSortDir);
   const arr = k => adSortKey === k ? ' <span class="arrow">' + (adSortDir < 0 ? "▼" : "▲") + "</span>" : "";
   const start = i => i > 0 && AD_COLS[i].g !== AD_COLS[i - 1].g;
   $("crhead").innerHTML =
@@ -1198,10 +1243,11 @@ function renderCoverage() {
     "two columns are facts about the same page, not a funnel, and there is " +
     "deliberately no conversion rate dividing one by the other. Bounce, ATC and " +
     "Checkout % are all session-based and safe to read as rates. " +
-    "<b>Meta spend</b>: " + pc(c.order_spend_share ?? c.spend_share) + " of " +
-    inr0(c.all_spend) + " reaches a page, through the orders each ad earned — an " +
-    "order carries its page and its ad, so the ad's spend follows its orders. The " +
-    "rest is ads with no order yet in this window. " +
+    "<b>Meta spend</b>: " + pc(c.spend_share) + " of " + inr0(c.all_spend) +
+    " is on ads whose own URL names a page — the Meta spend column and the card. " +
+    "<b>Order spend</b> and page ROAS use a narrower figure, " + pc(c.order_spend_share) +
+    ": the spend of ads that earned an order here, following those orders to the " +
+    "page they were placed on. The rest is ads with no order yet in this window. " +
     "Cross-check: the hourly campaign tracker has " + num(c.all_orders) + " orders / " +
     inr0(c.all_revenue) + " for this window on its own cadence.";
 }
@@ -1237,7 +1283,12 @@ function renderHeroes() {
   const storeOrders = c.store_orders || c.all_orders;
   const [salesTop, salesSub] = headline(storeSales, t.revenue, inr0);
   const [ordersTop, ordersSub] = headline(storeOrders, t.orders, num);
-  const [spendTop, spendSub] = headline(c.all_spend, spendOf(t), inr0);
+  // Spend by the AD'S OWN URL, not the spend that followed orders: the
+  // card answers "how much of the account's spend has a page", and an
+  // ad with no order yet still has one.
+  const mapped = t.meta_spend || 0;
+  const [spendTop, spendSub] = !c.all_spend ? [inr0(mapped), "mapped only"]
+    : [inr0(c.all_spend), inr0(mapped) + " mapped to a page (" + pctOf(mapped, c.all_spend) + ")"];
 
   const tiles = [
     ["Sessions",      num(t.sessions), num(t.visitors) + " visitors"],
@@ -1348,6 +1399,7 @@ function renderAdCharts() {
 
 function renderTable() {
   const rows = visiblePages();
+  drawSort("sort-main", ["landing_page_path", "Landing page"], COLS, sortKey, sortDir);
   const band = GROUPS.map(g => {
     const n = COLS.filter(c => c.g === g.g).length;
     return n ? '<th class="band band-' + g.g + '" colspan="' + n + '">' +
@@ -1463,6 +1515,10 @@ for (const b of document.querySelectorAll(".hourbtn")) {
   });
 }
 try { if (localStorage.getItem("tracker_landing_hours") === "1") setHours(true); } catch {}
+
+onSort("sort-main", (k, flip) => { if (k) sortKey = k; if (flip) sortDir = -sortDir; renderTable(); });
+onSort("sort-pg", (k, flip) => { if (k) pgSortKey = k; if (flip) pgSortDir = -pgSortDir; renderAdPages(); });
+onSort("sort-ad", (k, flip) => { if (k) adSortKey = k; if (flip) adSortDir = -adSortDir; renderAds(); });
 
 // --- by ad: sort, filter, export ---------------------------------------
 $("crhead").addEventListener("click", e => {
