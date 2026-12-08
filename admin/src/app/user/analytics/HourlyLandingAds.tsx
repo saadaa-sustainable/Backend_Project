@@ -61,6 +61,18 @@ const STATUS: Record<string, string> = {
   no_sessions: "No sessions",
 };
 
+// What "Page check" compares: the page the ad is set to open, against
+// the page most of the ad's sessions actually landed on.
+const PAGE_CHECK_HELP =
+  "Compares the landing page set on the ad with the page most of the ad's sessions actually opened on.\n"
+  + "• Matches — they are the same page\n"
+  + "• Lands elsewhere — most sessions opened on a different page (hover the cell to see which)\n"
+  + "• No page on file — we have no landing page for this ad\n"
+  + "• No sessions — the ad brought no sessions in this window, so there is nothing to compare";
+
+type SortKey = keyof LandingAdRow;
+type Sort = { key: SortKey; dir: "asc" | "desc" } | null;
+
 const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 
 function cell(v: number | null | undefined, kind: Kind): string {
@@ -79,6 +91,7 @@ export function HourlyLandingAds() {
   const [range, setRange] = useState("0");
   const [view, setView] = useState<View>("ads");
   const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<Sort>(null);   // null = as served, biggest spend first
   const [data, setData] = useState<LandingAdsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -108,11 +121,37 @@ export function HourlyLandingAds() {
     if (!data) return [];
     const all = view === "ads" ? data.ads : data.pages;
     const q = search.trim().toLowerCase();
-    if (!q) return all;
-    return all.filter((r) =>
+    const found = !q ? all : all.filter((r) =>
       [r.landing_page_path, r.ad_name, r.campaign_name, r.ad_id]
         .some((v) => (v ?? "").toLowerCase().includes(q)));
-  }, [data, view, search]);
+    if (!sort) return found;
+    const val = (r: LandingAdRow) => {
+      const v = sort.key === "page_status" ? STATUS[r.page_status ?? ""] : r[sort.key];
+      return v === "" ? null : v ?? null;
+    };
+    // Blanks stay at the bottom whichever way the column is sorted.
+    return [...found].sort((a, b) => {
+      const x = val(a), y = val(b);
+      if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+      const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
+      return sort.dir === "asc" ? c : -c;
+    });
+  }, [data, view, search, sort]);
+
+  // First click sorts high to low (A to Z for text), the next reverses it.
+  const sortTh = (key: SortKey, label: string, extra = "", text = false, title?: string) => {
+    const on = sort?.key === key;
+    const first = text ? "asc" : "desc";
+    return (
+      <th key={key} title={title} className={`${extra} ${th}`}
+          aria-sort={on ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+        <button type="button" className="cursor-pointer whitespace-nowrap uppercase tracking-wide hover:text-text-primary"
+                onClick={() => setSort({ key, dir: on && sort.dir === first ? (text ? "desc" : "asc") : first })}>
+          {label}<span aria-hidden className="ml-1">{on ? (sort.dir === "asc" ? "▲" : "▼") : "↕"}</span>
+        </button>
+      </th>
+    );
+  };
 
   const exportRows = useMemo(
     () => rows.map((r) => {
@@ -156,6 +195,11 @@ export function HourlyLandingAds() {
           <input className={filterControlClass} placeholder="/collections/short-kurtas"
                  value={search} onChange={(e) => setSearch(e.target.value)} />
         </FilterCell>
+        {sort && (
+          <button type="button" className={filterControlClass} onClick={() => setSort(null)}>
+            Clear sort
+          </button>
+        )}
         <div className="text-[12px] text-text-tertiary">
           {from} to {today} (IST) · rebuilt every hour
         </div>
@@ -189,23 +233,23 @@ export function HourlyLandingAds() {
             <span className="text-[12px] text-text-tertiary">
               {rows.length.toLocaleString("en-IN")} {view === "ads" ? "ad" : "page"}{rows.length === 1 ? "" : "s"}
               {view === "ads" && data.ad_count > data.ads.length
-                ? ` shown of ${data.ad_count.toLocaleString("en-IN")}, biggest spend first` : ""}
+                ? ` shown of ${data.ad_count.toLocaleString("en-IN")}, the biggest spenders` : ""}
             </span>
           }
         >
           <table className="border-collapse bg-bg-white text-[12.5px]">
             <thead>
               <tr className="bg-bg-white text-left text-[11px] uppercase tracking-wide text-text-tertiary">
-                <th style={{ minWidth: 260 }} className={`sticky left-0 z-10 bg-bg-white ${th}`}>
-                  {view === "ads" ? "Ad" : "Landing page"}
-                </th>
+                {view === "ads"
+                  ? sortTh("ad_name", "Ad", "sticky left-0 z-10 min-w-[260px] bg-bg-white", true)
+                  : sortTh("landing_page_path", "Landing page", "sticky left-0 z-10 min-w-[260px] bg-bg-white", true)}
                 {view === "ads" ? (
                   <>
-                    <th className={th}>Landing page</th>
-                    <th className={th}>Page check</th>
+                    {sortTh("landing_page_path", "Landing page", "", true)}
+                    {sortTh("page_status", "Page check ⓘ", "", true, PAGE_CHECK_HELP)}
                   </>
-                ) : <th className={`text-right ${th}`}>Ads</th>}
-                {METRICS.map((m) => <th key={m.key} className={`text-right ${th}`}>{m.label}</th>)}
+                ) : sortTh("ad_count", "Ads", "text-right")}
+                {METRICS.map((m) => sortTh(m.key, m.label, "text-right"))}
               </tr>
             </thead>
             <tbody>
