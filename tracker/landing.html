@@ -1243,10 +1243,11 @@ function renderCoverage() {
     "two columns are facts about the same page, not a funnel, and there is " +
     "deliberately no conversion rate dividing one by the other. Bounce, ATC and " +
     "Checkout % are all session-based and safe to read as rates. " +
-    "<b>Meta spend</b>: " + pc(c.order_spend_share ?? c.spend_share) + " of " +
-    inr0(c.all_spend) + " reaches a page, through the orders each ad earned — an " +
-    "order carries its page and its ad, so the ad's spend follows its orders. The " +
-    "rest is ads with no order yet in this window. " +
+    "<b>Meta spend</b>: " + pc(c.spend_share) + " of " + inr0(c.all_spend) +
+    " is on ads whose own URL names a page — the Meta spend column and the card. " +
+    "<b>Order spend</b> and page ROAS use a narrower figure, " + pc(c.order_spend_share) +
+    ": the spend of ads that earned an order here, following those orders to the " +
+    "page they were placed on. The rest is ads with no order yet in this window. " +
     "Cross-check: the hourly campaign tracker has " + num(c.all_orders) + " orders / " +
     inr0(c.all_revenue) + " for this window on its own cadence.";
 }
@@ -1282,7 +1283,12 @@ function renderHeroes() {
   const storeOrders = c.store_orders || c.all_orders;
   const [salesTop, salesSub] = headline(storeSales, t.revenue, inr0);
   const [ordersTop, ordersSub] = headline(storeOrders, t.orders, num);
-  const [spendTop, spendSub] = headline(c.all_spend, spendOf(t), inr0);
+  // Spend by the AD'S OWN URL, not the spend that followed orders: the
+  // card answers "how much of the account's spend has a page", and an
+  // ad with no order yet still has one.
+  const mapped = t.meta_spend || 0;
+  const [spendTop, spendSub] = !c.all_spend ? [inr0(mapped), "mapped only"]
+    : [inr0(c.all_spend), inr0(mapped) + " mapped to a page (" + pctOf(mapped, c.all_spend) + ")"];
 
   const tiles = [
     ["Sessions",      num(t.sessions), num(t.visitors) + " visitors"],
