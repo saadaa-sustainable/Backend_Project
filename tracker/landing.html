@@ -563,6 +563,11 @@ const COLS = [
   { g: "traffic", k: "bounce_rate",            label: "Bounce %",         f: pc1  },
   { g: "traffic", k: "atc_rate",               label: "ATC %",            f: pc1  },
   { g: "traffic", k: "checkout_rate",          label: "Checkout %",       f: pc1  },
+  // The page's orders and sales over its own traffic -- see withRates().
+  { g: "traffic", k: "order_session_rate",     label: "Order to session %", f: pc2 },
+  { g: "traffic", k: "order_visitor_rate",     label: "Order to visitor %", f: pc2 },
+  { g: "traffic", k: "arpu", label: "ARPU", f: v => v == null ? "—" : "₹" + v.toFixed(2) },
+  { g: "traffic", k: "rps", label: "RPS", f: v => v == null ? "—" : "₹" + v.toFixed(2) },
   { g: "orders",  k: "revenue",                label: "Shopify sales",    f: inr0 },
   { g: "orders",  k: "orders",                 label: "Orders",           f: num  },
   { g: "orders",  k: "order_spend",            label: "Meta spend",       f: inr0 },
@@ -588,6 +593,10 @@ const COL_HELP = {
   visitors: "Distinct people who landed here. Always <= sessions.",
   bounce_rate: "Of sessions that landed here, the share that left without a second page.",
   atc_rate: "Of sessions that landed here, the share that added something to a cart.",
+  order_session_rate: "Orders placed on this page over sessions that landed on it. Fair for All pages; on one page the buyers often landed somewhere else, so it can read high.",
+  order_visitor_rate: "Orders placed on this page over visitors who landed on it. Same caution as Order to session %.",
+  arpu: "Average revenue per visitor: sales placed on this page over visitors who landed on it.",
+  rps: "Revenue per session: sales placed on this page over sessions that landed on it.",
   checkout_rate: "Of sessions that landed here, the share that reached checkout.",
   revenue: "Value of orders PLACED on this page -- not of orders by people who landed here.",
   orders: "Orders placed on this page, keyed on the order's own URL.",
@@ -600,6 +609,15 @@ const COL_HELP = {
 };
 
 let DATA = null;
+// Stored on the row, like the API's own rates, so sort and export see them.
+// Null with no traffic: a page people only ever bought from has no rate.
+function withRates(r) {
+  const over = (a, b) => b ? (a || 0) / b : null;
+  r.order_session_rate = over(r.orders, r.sessions);
+  r.order_visitor_rate = over(r.orders, r.visitors);
+  r.arpu = over(r.revenue, r.visitors);
+  r.rps = over(r.revenue, r.sessions);
+}
 
 /* ------------------------------------------------------------------ *
  * by ad                                                              *
@@ -1048,6 +1066,7 @@ async function load() {
     const res = await fetch(url, { headers: { "Content-Type": "application/json" } });
     if (!res.ok) throw new Error("HTTP " + res.status);
     DATA = await res.json();
+    (DATA.pages || []).concat(DATA.totals ? [DATA.totals] : []).forEach(withRates);
   } catch (e) {
     DATA = null;
     $("msg").className = "msg err";
@@ -1241,7 +1260,9 @@ function renderCoverage() {
     "on it, keyed on the order's own URL. Those are different pages for 94% of " +
     "ad-driven orders — people land on a collection and buy from a product — so the " +
     "two columns are facts about the same page, not a funnel, and there is " +
-    "deliberately no conversion rate dividing one by the other. Bounce, ATC and " +
+    "Order to session %, Order to visitor %, ARPU and RPS divide one by the other " +
+    "anyway: read them on All pages, where they are the site's real rates, and treat a " +
+    "single page's as a rough guide. Bounce, ATC and " +
     "Checkout % are all session-based and safe to read as rates. " +
     "<b>Meta spend</b>: " + pc(c.spend_share) + " of " + inr0(c.all_spend) +
     " is on ads whose own URL names a page — the Meta spend column and the card. " +
