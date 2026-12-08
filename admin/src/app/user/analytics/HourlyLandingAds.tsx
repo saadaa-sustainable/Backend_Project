@@ -39,36 +39,27 @@ const RANGES = [
 
 type View = "ads" | "pages";
 type Kind = "money" | "int" | "ratio" | "pct" | "pct2";
-const METRICS: { key: keyof LandingAdRow; label: string; kind: Kind }[] = [
-  { key: "spend", label: "Meta spend", kind: "money" },
-  { key: "impressions", label: "Impressions", kind: "int" },
-  { key: "sessions", label: "Sessions", kind: "int" },
-  { key: "bounce_rate", label: "Bounce %", kind: "pct" },
-  { key: "atc_rate", label: "ATC %", kind: "pct" },
-  { key: "orders", label: "Orders", kind: "int" },
-  { key: "quantity", label: "Quantity", kind: "int" },
-  { key: "revenue", label: "Sales", kind: "money" },
-  { key: "new_sales", label: "New customer sales", kind: "money" },
-  { key: "rep_sales", label: "Repeat customer sales", kind: "money" },
-  { key: "cvr", label: "Conversion %", kind: "pct2" },
-  { key: "roas", label: "ROAS", kind: "ratio" },
-];
-
-const STATUS: Record<string, string> = {
-  match: "Matches",
-  mismatch: "Lands elsewhere",
-  unmapped: "No page on file",
-  no_sessions: "No sessions",
+// Where a column's figure comes from, which colours it: Meta blue,
+// Shopify green, and yellow for a ratio worked out from the others.
+type Src = "meta" | "shopify" | "calc";
+const TINT: Record<Src, string> = {
+  meta: "bg-blue-500/10", shopify: "bg-green-500/10", calc: "bg-yellow-500/20",
 };
-
-// What "Page check" compares: the page the ad is set to open, against
-// the page most of the ad's sessions actually landed on.
-const PAGE_CHECK_HELP =
-  "Compares the landing page set on the ad with the page most of the ad's sessions actually opened on.\n"
-  + "• Matches — they are the same page\n"
-  + "• Lands elsewhere — most sessions opened on a different page (hover the cell to see which)\n"
-  + "• No page on file — we have no landing page for this ad\n"
-  + "• No sessions — the ad brought no sessions in this window, so there is nothing to compare";
+const SRC_KEY: [Src, string][] = [["meta", "Meta"], ["shopify", "Shopify"], ["calc", "Calculated"]];
+const METRICS: { key: keyof LandingAdRow; label: string; kind: Kind; src: Src }[] = [
+  { key: "spend", label: "Meta spend", kind: "money", src: "meta" },
+  { key: "impressions", label: "Impressions", kind: "int", src: "meta" },
+  { key: "sessions", label: "Sessions", kind: "int", src: "shopify" },
+  { key: "bounce_rate", label: "Bounce %", kind: "pct", src: "calc" },
+  { key: "atc_rate", label: "ATC %", kind: "pct", src: "calc" },
+  { key: "orders", label: "Orders", kind: "int", src: "shopify" },
+  { key: "quantity", label: "Quantity", kind: "int", src: "shopify" },
+  { key: "revenue", label: "Sales", kind: "money", src: "shopify" },
+  { key: "new_sales", label: "New customer sales", kind: "money", src: "shopify" },
+  { key: "rep_sales", label: "Repeat customer sales", kind: "money", src: "shopify" },
+  { key: "cvr", label: "Conversion %", kind: "pct2", src: "calc" },
+  { key: "roas", label: "ROAS", kind: "ratio", src: "calc" },
+];
 
 type SortKey = keyof LandingAdRow;
 type Sort = { key: SortKey; dir: "asc" | "desc" } | null;
@@ -91,6 +82,12 @@ export function HourlyLandingAds() {
   const [range, setRange] = useState("0");
   const [view, setView] = useState<View>("ads");
   const [search, setSearch] = useState("");
+  // Search terms kept as chips; a row matching ANY of them is shown.
+  const [terms, setTerms] = useState<string[]>([]);
+  const addTerms = (text: string) => setTerms((old) => {
+    const add = text.split(/[\n\r\t,]+/).map((t) => t.trim().toLowerCase()).filter(Boolean);
+    return [...old, ...add.filter((t, i) => !old.includes(t) && add.indexOf(t) === i)];
+  });
   const [sort, setSort] = useState<Sort>(null);   // null = as served, biggest spend first
   const [data, setData] = useState<LandingAdsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -121,12 +118,15 @@ export function HourlyLandingAds() {
     if (!data) return [];
     const all = view === "ads" ? data.ads : data.pages;
     const q = search.trim().toLowerCase();
-    const found = !q ? all : all.filter((r) =>
-      [r.landing_page_path, r.ad_name, r.campaign_name, r.ad_id]
-        .some((v) => (v ?? "").toLowerCase().includes(q)));
+    const wanted = q ? [...terms, q] : terms;
+    const found = !wanted.length ? all : all.filter((r) => {
+      const hay = [r.landing_page_path, r.ad_name, r.campaign_name, r.ad_id]
+        .map((v) => (v ?? "").toLowerCase());
+      return wanted.some((t) => hay.some((v) => v.includes(t)));
+    });
     if (!sort) return found;
     const val = (r: LandingAdRow) => {
-      const v = sort.key === "page_status" ? STATUS[r.page_status ?? ""] : r[sort.key];
+      const v = r[sort.key];
       return v === "" ? null : v ?? null;
     };
     // Blanks stay at the bottom whichever way the column is sorted.
@@ -136,14 +136,14 @@ export function HourlyLandingAds() {
       const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
       return sort.dir === "asc" ? c : -c;
     });
-  }, [data, view, search, sort]);
+  }, [data, view, search, terms, sort]);
 
   // First click sorts high to low (A to Z for text), the next reverses it.
-  const sortTh = (key: SortKey, label: string, extra = "", text = false, title?: string) => {
+  const sortTh = (key: SortKey, label: string, extra = "", text = false) => {
     const on = sort?.key === key;
     const first = text ? "asc" : "desc";
     return (
-      <th key={key} title={title} className={`${extra} ${th}`}
+      <th key={key} className={`${extra} ${th}`}
           aria-sort={on ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
         <button type="button" className="cursor-pointer whitespace-nowrap uppercase tracking-wide hover:text-text-primary"
                 onClick={() => setSort({ key, dir: on && sort.dir === first ? (text ? "desc" : "asc") : first })}>
@@ -157,7 +157,7 @@ export function HourlyLandingAds() {
     () => rows.map((r) => {
       const out: Record<string, string | number> = view === "ads"
         ? { "Ad": r.ad_name ?? r.ad_id, "Ad id": r.ad_id, "Campaign": r.campaign_name ?? "",
-            "Landing page": r.landing_page_path ?? "", "Page check": STATUS[r.page_status ?? ""] ?? "" }
+            "Landing page": r.landing_page_path ?? "" }
         : { "Landing page": r.landing_page_path ?? "(no page on file)", "Ads": r.ad_count ?? 0 };
       for (const m of METRICS) out[m.label] = (r[m.key] as number | null) ?? "";
       return out;
@@ -192,9 +192,28 @@ export function HourlyLandingAds() {
           </select>
         </FilterCell>
         <FilterCell label={view === "ads" ? "Ad, campaign or page contains" : "Page contains"}>
-          <input className={filterControlClass} placeholder="/collections/short-kurtas"
-                 value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className={filterControlClass} placeholder="Type, then Enter to add another"
+                 title="Press Enter or comma to keep a term and add another. Paste a list to add them all. A row is shown if it matches any of them."
+                 value={search} onChange={(e) => setSearch(e.target.value)}
+                 onKeyDown={(e) => {
+                   if (e.key !== "Enter" && e.key !== ",") return;
+                   e.preventDefault(); addTerms(search); setSearch("");
+                 }}
+                 onPaste={(e) => {
+                   const text = e.clipboardData.getData("text");
+                   if (!/[\n\r\t,]/.test(text)) return;   // one term: let it land in the box
+                   e.preventDefault(); addTerms(text);
+                 }} />
         </FilterCell>
+        {terms.map((t) => (
+          <button key={t} type="button" title="Remove" className={`${filterControlClass} max-w-[260px] truncate`}
+                  onClick={() => setTerms((old) => old.filter((x) => x !== t))}>
+            {t} ×
+          </button>
+        ))}
+        {terms.length > 1 && (
+          <button type="button" className={filterControlClass} onClick={() => setTerms([])}>Clear all</button>
+        )}
         {sort && (
           <button type="button" className={filterControlClass} onClick={() => setSort(null)}>
             Clear sort
@@ -202,6 +221,13 @@ export function HourlyLandingAds() {
         )}
         <div className="text-[12px] text-text-tertiary">
           {from} to {today} (IST) · rebuilt every hour
+        </div>
+        <div className="flex items-center gap-3 text-[12px] text-text-tertiary">
+          {SRC_KEY.map(([src, label]) => (
+            <span key={src} className="flex items-center gap-1">
+              <i className={`inline-block h-3 w-3 rounded-sm border border-border-soft ${TINT[src]}`} />{label}
+            </span>
+          ))}
         </div>
       </div>
 
@@ -243,23 +269,20 @@ export function HourlyLandingAds() {
                 {view === "ads"
                   ? sortTh("ad_name", "Ad", "sticky left-0 z-10 min-w-[260px] bg-bg-white", true)
                   : sortTh("landing_page_path", "Landing page", "sticky left-0 z-10 min-w-[260px] bg-bg-white", true)}
-                {view === "ads" ? (
-                  <>
-                    {sortTh("landing_page_path", "Landing page", "", true)}
-                    {sortTh("page_status", "Page check ⓘ", "", true, PAGE_CHECK_HELP)}
-                  </>
-                ) : sortTh("ad_count", "Ads", "text-right")}
-                {METRICS.map((m) => sortTh(m.key, m.label, "text-right"))}
+                {view === "ads"
+                  ? sortTh("landing_page_path", "Landing page", TINT.meta, true)
+                  : sortTh("ad_count", "Ads", `text-right ${TINT.meta}`)}
+                {METRICS.map((m) => sortTh(m.key, m.label, `text-right ${TINT[m.src]}`))}
               </tr>
             </thead>
             <tbody>
-              {!search && (
+              {!search && !terms.length && (
                 <tr className="bg-bg-subtle font-semibold">
                   <td className={`sticky left-0 z-10 bg-bg-subtle ${td}`}>All ads</td>
-                  {view === "ads" ? <><td className={td} /><td className={td} /></>
-                    : <td className={`text-right tabular-nums ${td}`}>{data.ad_count.toLocaleString("en-IN")}</td>}
+                  {view === "ads" ? <td className={`${TINT.meta} ${td}`} />
+                    : <td className={`text-right tabular-nums ${TINT.meta} ${td}`}>{data.ad_count.toLocaleString("en-IN")}</td>}
                   {METRICS.map((m) => (
-                    <td key={m.key} className={`text-right tabular-nums ${td}`}>
+                    <td key={m.key} className={`text-right tabular-nums ${TINT[m.src]} ${td}`}>
                       {cell(data.totals[m.key] as number | null, m.kind)}
                     </td>
                   ))}
@@ -273,12 +296,8 @@ export function HourlyLandingAds() {
                           className={`sticky left-0 z-10 max-w-[320px] truncate bg-bg-white ${td}`}>
                         {r.ad_name || r.ad_id}
                       </td>
-                      <td title={r.landing_page_path ?? ""} className={`max-w-[280px] truncate ${td}`}>
+                      <td title={r.landing_page_path ?? ""} className={`max-w-[280px] truncate ${TINT.meta} ${td}`}>
                         {r.landing_page_path ?? "—"}
-                      </td>
-                      <td title={r.page_status === "mismatch" && r.seen_page ? `Most sessions landed on ${r.seen_page}` : undefined}
-                          className={`whitespace-nowrap ${td}`}>
-                        {STATUS[r.page_status ?? ""] ?? "—"}
                       </td>
                     </>
                   ) : (
@@ -286,11 +305,11 @@ export function HourlyLandingAds() {
                       <td title={r.landing_page_path ?? ""} className={`sticky left-0 z-10 max-w-[320px] truncate bg-bg-white ${td}`}>
                         {r.landing_page_path ?? "(no page on file)"}
                       </td>
-                      <td className={`text-right tabular-nums ${td}`}>{(r.ad_count ?? 0).toLocaleString("en-IN")}</td>
+                      <td className={`text-right tabular-nums ${TINT.meta} ${td}`}>{(r.ad_count ?? 0).toLocaleString("en-IN")}</td>
                     </>
                   )}
                   {METRICS.map((m) => (
-                    <td key={m.key} className={`text-right tabular-nums ${td}`}>
+                    <td key={m.key} className={`text-right tabular-nums ${TINT[m.src]} ${td}`}>
                       {cell(r[m.key] as number | null, m.kind)}
                     </td>
                   ))}
