@@ -434,13 +434,6 @@
     <dt>Shopify landing page</dt>
     <dd>The page most of that ad&rsquo;s visitors <em>actually</em> landed on, as Shopify recorded it,
       with that page&rsquo;s share of the ad&rsquo;s sessions in brackets.</dd>
-    <dt>Page check</dt>
-    <dd>Compares the two pages above for each ad.<br>
-      <span class="chip ok">match</span> the ad map and Shopify name the same page.<br>
-      <span class="chip bad">mismatch</span> they differ: the ad&rsquo;s link was changed, it redirects,
-      or the map is out of date. That ad&rsquo;s figures sit under the wrong page in &ldquo;By landing page&rdquo;.<br>
-      <span class="chip">not in map</span> the ad has no link in the ad map, so there is nothing to compare.<br>
-      <span class="chip">no sessions</span> Shopify recorded no visit from this ad in the period.</dd>
     <dt>On mapped page</dt>
     <dd>Share of the ad&rsquo;s sessions that landed on the page the map names. Low means the map is wrong for this ad.</dd>
     <dt>CVR and ROAS</dt>
@@ -636,11 +629,6 @@ const AD_COLS = [
   { g: "ads",     k: "spend",               label: "Ad spend",      f: inr0 },
   { g: "traffic", k: "seen_page",           label: "Shopify landing page",
     f: (v, r) => v ? v + " (" + pc1(r.seen_share) + ")" : "—", text: true },
-  { g: "traffic", k: "page_status",         label: "Page check", html: true,
-    f: v => v === "match" ? '<span class="chip ok">match</span>'
-          : v === "mismatch" ? '<span class="chip bad">mismatch</span>'
-          : v === "unmapped" ? '<span class="chip">not in map</span>'
-          : v === "no_sessions" ? '<span class="chip">no sessions</span>' : "" },
   { g: "traffic", k: "sessions",            label: "Sessions",      f: num },
   { g: "traffic", k: "page_match",          label: "On mapped page", f: pc1 },
   { g: "traffic", k: "atc_rate",            label: "ATC %",         f: pc1 },
@@ -658,7 +646,6 @@ const AD_COLS = [
 const AD_HELP = {
   landing_page_path: "The page the ad map names for this ad -- from the Ads Manager export, not from the order.",
   seen_page: "Where most of this ad's sessions really landed, per Shopify, and that page's share of them.",
-  page_status: "match: the ad map and Shopify name the same page. mismatch: they differ. not in map: the ad has no link in the map. no sessions: Shopify saw no visit from it.",
   page_match: "Share of this ad's sessions that Shopify saw land on the mapped page. Low means the map is wrong for this ad.",
   cvr: "Orders with this ad id over sessions with this ad id.",
   roas: "Sales with this ad id over the ad's spend. Shown from Rs 1,000 of spend.",
@@ -668,7 +655,7 @@ let ADS = null, adSortKey = "spend", adSortDir = -1;
 // The same measures, summed over every ad the map sends to one page.
 const PAGE_COLS = [
   { g: "ads", k: "ad_count", label: "Ads", f: num },
-].concat(AD_COLS.filter(c => !["landing_page_path", "seen_page", "page_status"].includes(c.k)));
+].concat(AD_COLS.filter(c => !["landing_page_path", "seen_page"].includes(c.k)));
 // PAGE_COLS[0] sits beside spend in the Meta band; put spend second.
 PAGE_COLS.sort((a, b) => (a.g === "ads" ? 0 : a.g === "traffic" ? 1 : 2) -
                          (b.g === "ads" ? 0 : b.g === "traffic" ? 1 : 2));
