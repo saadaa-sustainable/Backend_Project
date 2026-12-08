@@ -56,7 +56,7 @@ def _blank() -> dict:
                "pct_direct", "revenue_per_session", "revenue_per_meta_session",
                "revenue_per_google_session", "revenue_per_paid_session", "aov",
                "conversion_rate", "conversion_rate_paid", "conversion_rate_direct",
-               "amer", "ga4_arpu"}
+               "amer", "ga4_arpu", "order_to_visitor"}
     # `spend` is derived, but its three components are stored columns.
     m = {k: None for k in HourlyRow.model_fields if k not in derived}
     m.update(hour="2026-10-30T01:00:00+00:00", day_ist="2026-10-30", hour_of_day=1)
@@ -467,3 +467,10 @@ def test_mer_cac_asp_and_discount_rate():
     old = _derive_hourly({**_blank(), "pnl_orders": 100})
     t = _totals(date(2026, 10, 30), [r, old])
     assert (t.mer, t.cac, t.discount_rate) == (2.0, 100.0, 0.25)
+
+
+def test_order_to_visitor_skips_hours_ga4_has_not_reported():
+    a = _derive_hourly({**_blank(), "ql_orders": 10, "ga4_active_users": 200})
+    late = _derive_hourly({**_blank(), "ql_orders": 30})
+    assert (a.order_to_visitor, late.order_to_visitor) == (0.05, None)
+    assert _totals(date(2026, 10, 30), [a, late]).order_to_visitor == 0.05

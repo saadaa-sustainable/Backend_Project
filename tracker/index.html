@@ -1893,7 +1893,9 @@ const METRICS = [
   // shares above. A rising paid share that does not lift CR / paid is
   // traffic bought at the wrong quality -- which is the whole reason
   // to carry the split rather than one site-wide number.
-  ["conversion_rate", "CR", v => pc(v, 2), "up", true],
+  ["conversion_rate", "Order to session %", v => pc(v, 2), "up", true],
+  // Shopify orders over GA4 active users: the only visitor count held by the hour.
+  ["order_to_visitor", "Order to visitor %", v => pc(v, 2), "up", true],
   ["conversion_rate_paid", "CR / paid", v => pc(v, 2), "up", true],
   ["conversion_rate_direct", "CR / direct", v => pc(v, 2), "up", true],
   ["meta_impressions", "Impressions", num, "up"],
@@ -1908,7 +1910,7 @@ const METRICS = [
   // Rev / session by converting more of the same traffic while AOV
   // sits still -- the two moving apart is the useful signal.
   ["aov", "AOV", v => inr(v), "up"],
-  ["revenue_per_session", "Rev / session", v => inr(v), "up"],
+  ["revenue_per_session", "RPS", v => inr(v), "up"],
   // Per-channel revenue columns are deliberately NOT here. Google Ads
   // spend comes from a BigQuery export that cannot run hourly, so a
   // revenue-per-Google-session sitting beside a spend figure that
@@ -1923,7 +1925,7 @@ const METRICS = [
   ["asp", "ASP", v => inr(v, 0), "up"],
   ["qty_per_order", "Qty / order", v => v == null ? "\u2014" : v.toFixed(2), "up"],
   ["discount_rate", "% discount", v => pc(v, 1), "flat", true],
-  ["ga4_arpu", "ARPU (GA4)", v => inr(v), "up"],
+  ["ga4_arpu", "ARPU", v => inr(v), "up"],
 ];
 
 const HEROES = [
@@ -2273,6 +2275,10 @@ function render(d, day) {
   }).join("");
 
   $("footnote").textContent =
+    "Order to session % is orders over sessions; RPS is total sales over sessions. Order to " +
+    "visitor % and ARPU divide by visitors, which here are GA4's active users — the only " +
+    "visitor count held by the hour — so ARPU is GA4's revenue per visitor and both run a few " +
+    "hours behind. " +
     "Same definitions as the Overview's session band, bucketed by hour. Revenue is the sum of " +
     "order totals, which is why the per-channel columns add up to it. Cancelled and returned " +
     "orders are left out; EXCHANGES are counted, because the customer swapped for equal value " +
@@ -5112,6 +5118,7 @@ const HD_GROUPS = [
     ["ga4_sessions", "Sessions (GA4)", num, ""],
     ["ga4_revenue", "Revenue (GA4)", v => inr(v, 0), ""],
     ["ga4_arpu", "ARPU", v => inr(v), ""],
+    ["order_to_visitor", "Order to visitor %", v => pc(v, 2), ""],
   ]],
   ["Not counted", "Cancelled, returned without an exchange, or tagged Return_Prime — a return flowing back is not a sale. Report orders (inf) are still counted. Set aside rather than dropped silently, so a gap against Shopify's admin has an explanation.", [
     ["orders_excluded", "Orders excluded", num, "flat"],

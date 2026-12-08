@@ -14388,6 +14388,8 @@ class HourlyRow(BaseModel):
     conversion_rate_direct: float | None = None
     amer: float | None = None
     ga4_arpu: float | None = None
+    #: Shopify orders over GA4 active users -- the only visitor count held by the hour.
+    order_to_visitor: float | None = None
 
 
 def _derive_hourly(m: dict) -> HourlyRow:
@@ -14472,6 +14474,7 @@ def _derive_hourly(m: dict) -> HourlyRow:
         conversion_rate_direct=over(m.get("orders_direct"), m.get("sessions_direct")),
         amer=over(m.get("new_customer_revenue"), spend),
         ga4_arpu=over(m.get("ga4_revenue"), m.get("ga4_active_users")),
+        order_to_visitor=over(m.get("orders"), m.get("ga4_active_users")),
     )
 
 
@@ -14573,6 +14576,7 @@ class HourlyTotals(BaseModel):
     conversion_rate_direct: float | None
     amer: float | None
     ga4_arpu: float | None
+    order_to_visitor: float | None = None
 
 
 class SourceSlice(BaseModel):
@@ -14786,6 +14790,10 @@ def _totals(day: date, rows: list[HourlyRow],
                                if (s("sessions_direct") and have("orders_direct")) else None,
         amer=(ncr / spend) if spend else None,
         ga4_arpu=(s("ga4_revenue") / users) if users else None,
+        # Only hours that have a visitor count: an hour GA4 has not reported
+        # yet would add its orders to the top and nothing to the bottom.
+        order_to_visitor=(sum(r.orders or 0 for r in rows if r.ga4_active_users) / users)
+                         if users else None,
     )
 
 
