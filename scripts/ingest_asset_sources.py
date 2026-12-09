@@ -182,6 +182,10 @@ TARGET_DSN = _dsn(os.environ["DATABASE_URL_SYNC"])
 #: Deliberately a fixed list rather than SELECT * -- an upstream schema
 #: change should surface as a loud KeyError here, not silently widen or
 #: reorder what lands in BP.
+#: graphic_asset_register, read in this order by _graphics_register.
+GRAPHIC_REGISTER_COLUMNS = ["asset_id", "planning_nomenclature", "link_to_asset",
+                            "date_of_production", "status"]
+
 VIDEO_COLUMNS = [
     "seq", "asset_id", "source_parent", "asset_type", "category",
     "planning_nomenclature", "link_to_asset", "origin", "creative_effort_type",
@@ -925,14 +929,15 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--source",
                     choices=["video", "influencer", "historic", "graphics",
-                             "graphics_historic", "iterated", "edited", "all"],
+                             "graphics_historic", "graphics_register",
+                             "iterated", "edited", "all"],
                     default="all")
     ap.add_argument("--dry-run", action="store_true",
                     help="fetch from every source and report counts, then ROLL BACK.")
     args = ap.parse_args()
 
     want = (("video", "historic", "influencer", "graphics_historic", "graphics",
-             "iterated")
+             "graphics_register", "iterated")
             if args.source == "all" else (args.source,))
     t0 = time.time()
     summary: list[tuple[str, int]] = []
@@ -1096,6 +1101,37 @@ def main() -> int:
             _run("graphics",
                  _graphics("GRAPHICS_SHEET_TAB", "Performance Ad Req",
                            "GRAPHICS_SHEET_GID"))
+
+            def _graphics_register() -> int:
+                # The graphics team's own register, which took over from
+                # the mastersheet on 2026-11-18: ids like NNC248-G004,
+                # nomenclature SDFSK_VRP_CT_AD_NNC248-G004_09122026. It
+                # lands in the SAME table as the sheet's requisitions, so
+                # the ad map, Untested Assets, Creative Testing and CPIS
+                # all pick it up without knowing it is a second source.
+                #
+                # Graphic Ad lane only: an organic social graphic was
+                # never meant for an ad, so it is not ad backlog.
+                rows = _pull_postgrest(
+                    "graphic_asset_register", GRAPHIC_REGISTER_COLUMNS, {},
+                    query="lane=eq.Graphic%20Ad&asset_id=not.is.null",
+                    base_env="ASSET_REGISTER_REST_URL",
+                    key_env="ASSET_REGISTER_ANON_KEY")
+                if not rows:
+                    # Row-level security answers a key it does not admit
+                    # with an empty list, not an error. A register with
+                    # hundreds of graphics is never really empty.
+                    raise SystemExit(
+                        "graphic_asset_register returned no rows -- the key "
+                        "is probably not allowed to read it.")
+                return _upsert(
+                    cur, "content_graphic_register", "requisition_id",
+                    ["requisition_id", "nomenclature", "product", "link_1",
+                     "asset_date", "status"],
+                    [(aid, nom, (nom or "").split("_")[0] or None, link, made, status)
+                     for aid, nom, link, made, status in rows])
+
+            _run("graphics_register", _graphics_register)
 
             if args.dry_run:
                 conn.rollback()
