@@ -1116,14 +1116,19 @@ def main() -> int:
                     "graphic_asset_register", GRAPHIC_REGISTER_COLUMNS, {},
                     query="lane=eq.Graphic%20Ad&asset_id=not.is.null",
                     base_env="ASSET_REGISTER_REST_URL",
-                    key_env="ASSET_REGISTER_ANON_KEY")
+                    # Signed-in users only: unlike asset_register, the
+                    # publishable key is not admitted, so this source
+                    # needs the project's secret key.
+                    key_env=("ASSET_REGISTER_SERVICE_KEY"
+                             if os.environ.get("ASSET_REGISTER_SERVICE_KEY")
+                             else "ASSET_REGISTER_ANON_KEY"))
                 if not rows:
                     # Row-level security answers a key it does not admit
                     # with an empty list, not an error. A register with
                     # hundreds of graphics is never really empty.
                     raise SystemExit(
                         "graphic_asset_register returned no rows -- the key "
-                        "is probably not allowed to read it.")
+                        "is not allowed to read it. Set ASSET_REGISTER_SERVICE_KEY.")
                 return _upsert(
                     cur, "content_graphic_register", "requisition_id",
                     ["requisition_id", "nomenclature", "product", "link_1",
