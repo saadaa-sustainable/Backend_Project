@@ -118,7 +118,6 @@ const td = "border-b border-r border-border-soft px-3 py-2 last:border-r-0";
 export function HourlyLandingAds() {
   const [range, setRange] = useState("0");
   const [view, setView] = useState<View>("ads");
-  const [search, setSearch] = useState("");
   const [multiFilter, setMultiFilter] = useState<MultiFilterState | null>(null);
   const [sort, setSort] = useState<Sort>(null);   // null = as served, biggest spend first
   const [data, setData] = useState<LandingAdsResponse | null>(null);
@@ -149,11 +148,7 @@ export function HourlyLandingAds() {
   const rows = useMemo(() => {
     if (!data) return [];
     const all = view === "ads" ? data.ads : data.pages;
-    const q = search.trim().toLowerCase();
-    const found = all.filter((r) =>
-      (!q || [r.landing_page_path, r.ad_name, r.campaign_name, r.ad_id]
-        .some((v) => (v ?? "").toLowerCase().includes(q)))
-      && (view !== "ads" || passes(r, multiFilter)));
+    const found = view === "ads" ? all.filter((r) => passes(r, multiFilter)) : all;
     if (!sort) return found;
     const val = (r: LandingAdRow) => {
       const v = r[sort.key];
@@ -166,7 +161,7 @@ export function HourlyLandingAds() {
       const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
       return sort.dir === "asc" ? c : -c;
     });
-  }, [data, view, search, multiFilter, sort]);
+  }, [data, view, multiFilter, sort]);
 
   // First click sorts high to low (A to Z for text), the next reverses it.
   const sortTh = (key: SortKey, label: string, extra = "", text = false) => {
@@ -221,10 +216,6 @@ export function HourlyLandingAds() {
           <select className={filterControlClass} value={range} onChange={(e) => setRange(e.target.value)}>
             {RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
           </select>
-        </FilterCell>
-        <FilterCell label={view === "ads" ? "Ad, campaign or page contains" : "Page contains"}>
-          <input className={filterControlClass} placeholder="/collections/short-kurtas"
-                 value={search} onChange={(e) => setSearch(e.target.value)} />
         </FilterCell>
         {sort && (
           <button type="button" className={filterControlClass} onClick={() => setSort(null)}>
@@ -293,7 +284,7 @@ export function HourlyLandingAds() {
               </tr>
             </thead>
             <tbody>
-              {!search && !filtering && (
+              {!filtering && (
                 <tr className="bg-bg-subtle font-semibold">
                   <td className={`sticky left-0 z-10 bg-bg-subtle ${td}`}>All ads</td>
                   {view === "ads" ? <td className={`${TINT.meta} ${td}`} />
