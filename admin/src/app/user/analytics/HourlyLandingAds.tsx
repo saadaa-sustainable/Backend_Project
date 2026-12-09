@@ -69,6 +69,7 @@ const FILTER_FIELDS = [
   { key: "ad_id", label: "Ad ID" },
   { key: "ad_name", label: "Ad Name" },
   { key: "campaign_name", label: "Campaign" },
+  { key: "account_name", label: "Ad Account" },
   { key: "landing_page_path", label: "Landing Page" },
 ];
 const AD_LIMIT = 2000;
@@ -119,6 +120,7 @@ export function HourlyLandingAds() {
   const [range, setRange] = useState("0");
   const [view, setView] = useState<View>("ads");
   const [multiFilter, setMultiFilter] = useState<MultiFilterState | null>(null);
+  const [account, setAccount] = useState("");   // "" = every ad account
   const [sort, setSort] = useState<Sort>(null);   // null = as served, biggest spend first
   const [data, setData] = useState<LandingAdsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -148,7 +150,9 @@ export function HourlyLandingAds() {
   const rows = useMemo(() => {
     if (!data) return [];
     const all = view === "ads" ? data.ads : data.pages;
-    const found = view === "ads" ? all.filter((r) => passes(r, multiFilter)) : all;
+    const found = view === "ads"
+      ? all.filter((r) => (!account || r.account_name === account) && passes(r, multiFilter))
+      : all;
     if (!sort) return found;
     const val = (r: LandingAdRow) => {
       const v = r[sort.key];
@@ -161,7 +165,7 @@ export function HourlyLandingAds() {
       const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
       return sort.dir === "asc" ? c : -c;
     });
-  }, [data, view, multiFilter, sort]);
+  }, [data, view, account, multiFilter, sort]);
 
   // First click sorts high to low (A to Z for text), the next reverses it.
   const sortTh = (key: SortKey, label: string, extra = "", text = false) => {
@@ -182,7 +186,7 @@ export function HourlyLandingAds() {
     () => rows.map((r) => {
       const out: Record<string, string | number> = view === "ads"
         ? { "Ad": r.ad_name ?? r.ad_id, "Ad id": r.ad_id, "Campaign": r.campaign_name ?? "",
-            "Landing page": r.landing_page_path ?? "" }
+            "Ad account": r.account_name ?? "", "Landing page": r.landing_page_path ?? "" }
         : { "Landing page": r.landing_page_path ?? "(no page on file)", "Ads": r.ad_count ?? 0 };
       for (const m of METRICS) out[m.label] = (r[m.key] as number | null) ?? "";
       return out;
@@ -190,7 +194,10 @@ export function HourlyLandingAds() {
     [rows, view],
   );
 
-  const filtering = view === "ads" && !!multiFilter?.rules.some((x) => x.value.trim());
+  const filtering = view === "ads" && (!!account || !!multiFilter?.rules.some((x) => x.value.trim()));
+  const accounts = useMemo(
+    () => [...new Set((data?.ads ?? []).map((r) => r.account_name).filter(Boolean))].sort() as string[],
+    [data]);
   const f = data?.funnel;
 
   return (
@@ -217,6 +224,14 @@ export function HourlyLandingAds() {
             {RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
           </select>
         </FilterCell>
+        {view === "ads" && (
+          <FilterCell label="Ad account">
+            <select className={filterControlClass} value={account} onChange={(e) => setAccount(e.target.value)}>
+              <option value="">All accounts</option>
+              {accounts.map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+          </FilterCell>
+        )}
         {sort && (
           <button type="button" className={filterControlClass} onClick={() => setSort(null)}>
             Clear sort
@@ -277,6 +292,7 @@ export function HourlyLandingAds() {
                 {view === "ads"
                   ? sortTh("ad_name", "Ad", "sticky left-0 z-10 min-w-[260px] bg-bg-white", true)
                   : sortTh("landing_page_path", "Landing page", "sticky left-0 z-10 min-w-[260px] bg-bg-white", true)}
+                {view === "ads" && sortTh("account_name", "Ad account", TINT.meta, true)}
                 {view === "ads"
                   ? sortTh("landing_page_path", "Landing page", TINT.meta, true)
                   : sortTh("ad_count", "Ads", `text-right ${TINT.meta}`)}
@@ -287,7 +303,7 @@ export function HourlyLandingAds() {
               {!filtering && (
                 <tr className="bg-bg-subtle font-semibold">
                   <td className={`sticky left-0 z-10 bg-bg-subtle ${td}`}>All ads</td>
-                  {view === "ads" ? <td className={`${TINT.meta} ${td}`} />
+                  {view === "ads" ? <><td className={`${TINT.meta} ${td}`} /><td className={`${TINT.meta} ${td}`} /></>
                     : <td className={`text-right tabular-nums ${TINT.meta} ${td}`}>{data.ad_count.toLocaleString("en-IN")}</td>}
                   {METRICS.map((m) => (
                     <td key={m.key} className={`text-right tabular-nums ${TINT[m.src]} ${td}`}>
@@ -304,6 +320,7 @@ export function HourlyLandingAds() {
                           className={`sticky left-0 z-10 max-w-[320px] truncate bg-bg-white ${td}`}>
                         {r.ad_name || r.ad_id}
                       </td>
+                      <td className={`whitespace-nowrap ${TINT.meta} ${td}`}>{r.account_name ?? "—"}</td>
                       <td title={r.landing_page_path ?? ""} className={`max-w-[280px] truncate ${TINT.meta} ${td}`}>
                         {r.landing_page_path ?? "—"}
                       </td>
