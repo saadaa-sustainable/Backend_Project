@@ -31,12 +31,43 @@ function daysAgo(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+// "Last N days" are N COMPLETE days ending yesterday, as Shopify counts
+// them: a part-day today against whole days would read as a fall.
 const RANGES = [
-  { value: "0", label: "Today" },
-  { value: "1", label: "2 days" },
-  { value: "6", label: "7 days" },
-  { value: "29", label: "30 days" },
+  { value: "today", label: "Today" },
+  { value: "1", label: "Yesterday" },
+  { value: "3", label: "Last 3 days" },
+  { value: "7", label: "Last 7 days" },
+  { value: "14", label: "Last 14 days" },
+  { value: "30", label: "Last 30 days" },
+  { value: "custom", label: "Custom" },
 ];
+const COMPARES = [
+  { value: "prev", label: "Previous period" },
+  { value: "year", label: "Previous year" },
+  { value: "custom", label: "Custom start" },
+  { value: "none", label: "No comparison" },
+];
+
+const dayCount = (a: string, b: string) =>
+  Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000) + 1;
+
+/** The change against the comparison window, as Shopify shows it: a
+ *  percentage of the earlier figure. Nothing when there is no earlier
+ *  figure to take a percentage of. */
+function Delta({ now, was, kind }: { now: number | null | undefined; was: number | null | undefined; kind: Kind }) {
+  if (was === undefined) return null;
+  if (now == null || was == null || was === 0) {
+    return <div className="text-[10.5px] font-normal text-text-tertiary" title={`Before: ${cell(was, kind)}`}>—</div>;
+  }
+  const pct = (now - was) / Math.abs(was) * 100;
+  const flat = Math.abs(pct) < 0.05;
+  return (
+    <div className="text-[10.5px] font-normal text-text-tertiary" title={`Before: ${cell(was, kind)}`}>
+      {flat ? "0%" : `${pct > 0 ? "▲" : "▼"} ${Math.abs(pct).toFixed(Math.abs(pct) < 10 ? 1 : 0)}%`}
+    </div>
+  );
+}
 
 type View = "ads" | "pages";
 type Kind = "money" | "int" | "ratio" | "pct" | "pct2";
@@ -117,7 +148,11 @@ const th = "whitespace-nowrap border-b border-r border-border-soft px-3 py-2 fon
 const td = "border-b border-r border-border-soft px-3 py-2 last:border-r-0";
 
 export function HourlyLandingAds() {
-  const [range, setRange] = useState("0");
+  const [range, setRange] = useState("today");
+  const [custom, setCustom] = useState({ from: "", to: "" });
+  const [cmpMode, setCmpMode] = useState("prev");
+  const [cmpStart, setCmpStart] = useState("");
+  const [cmp, setCmp] = useState<LandingAdsResponse | null>(null);
   const [view, setView] = useState<View>("ads");
   const [multiFilter, setMultiFilter] = useState<MultiFilterState | null>(null);
   const [account, setAccount] = useState("");   // "" = every ad account
@@ -129,18 +164,54 @@ export function HourlyLandingAds() {
   const [tick, setTick] = useState(0);
   // Recomputed on each tick, so a tab left open rolls over at midnight.
   const today = useMemo(() => istToday(), [tick]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const from = useMemo(() => daysAgo(today, Number(range)), [today, range]);
+  // [from, to]: the window on screen. An unfinished custom range shows today.
+  const [from, to] = useMemo(() => {
+    if (range === "today") return [today, today];
+    if (range === "custom") {
+      return custom.from && custom.to && custom.from <= custom.to && custom.to <= today
+        ? [custom.from, custom.to] : [today, today];
+    }
+    return [daysAgo(today, Number(range)), daysAgo(today, 1)];
+  }, [today, range, custom]);
+  // The comparison window is always as long as the one on screen.
+  const [cmpFrom, cmpTo] = useMemo(() => {
+    const n = dayCount(from, to);
+    if (cmpMode === "none") return ["", ""];
+    if (cmpMode === "custom") return cmpStart ? [cmpStart, daysAgo(cmpStart, -(n - 1))] : ["", ""];
+    if (cmpMode === "year") return [daysAgo(from, 365), daysAgo(to, 365)];
+    return [daysAgo(from, n), daysAgo(from, 1)];
+  }, [from, to, cmpMode, cmpStart]);
 
   // No setState in the effect body, as in HourlyTracker: the table keeps
   // the last good figures while it refetches instead of blanking.
   useEffect(() => {
     let cancelled = false;
-    fetchLandingAds({ day: today, from_day: from, limit: AD_LIMIT })
+    fetchLandingAds({ day: to, from_day: from, limit: AD_LIMIT })
       .then((r) => { if (!cancelled) { setData(r); setError(null); } })
       .catch((e) => { if (!cancelled) setError(e instanceof ApiError ? e.message : String(e)); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [today, from, tick]);
+  }, [to, from, tick]);
+
+  // The comparison window, fetched on its own so the table never waits on it.
+  useEffect(() => {
+    let cancelled = false;
+    if (!cmpFrom) return;
+    fetchLandingAds({ day: cmpTo, from_day: cmpFrom, limit: AD_LIMIT })
+      .then((r) => { if (!cancelled) setCmp(r); })
+      .catch(() => { if (!cancelled) setCmp(null); });
+    return () => { cancelled = true; };
+  }, [cmpFrom, cmpTo, tick]);
+  // Only a comparison that is for the window asked for: a slower, older
+  // answer must not be shown against the new dates.
+  const before = cmpFrom && cmp && cmp.from_day === cmpFrom && cmp.to_day === cmpTo ? cmp : null;
+  const beforeRow = useMemo(() => {
+    const m = new Map<string, LandingAdRow>();
+    if (before) for (const r of view === "ads" ? before.ads : before.pages) {
+      m.set(view === "ads" ? r.ad_id : r.landing_page_path ?? "", r);
+    }
+    return m;
+  }, [before, view]);
 
   useEffect(() => {
     const t = setInterval(() => setTick((n) => n + 1), REFRESH_MS);
@@ -213,7 +284,7 @@ export function HourlyLandingAds() {
         />
         <ExportButton
           rows={exportRows}
-          filename={`landing-by-${view}-${from}-to-${today}.csv`}
+          filename={`landing-by-${view}-${from}-to-${to}.csv`}
           disabled={!exportRows.length}
         />
       </SectionHeader>
@@ -224,6 +295,25 @@ export function HourlyLandingAds() {
             {RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
           </select>
         </FilterCell>
+        {range === "custom" && (
+          <FilterCell label="From – to">
+            <input type="date" aria-label="From" className={filterControlClass} value={custom.from} max={today}
+                   onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} />
+            <input type="date" aria-label="To" className={filterControlClass} value={custom.to} max={today}
+                   onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} />
+          </FilterCell>
+        )}
+        <FilterCell label="Compare to">
+          <select className={filterControlClass} value={cmpMode} onChange={(e) => setCmpMode(e.target.value)}>
+            {COMPARES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+          </select>
+        </FilterCell>
+        {cmpMode === "custom" && (
+          <FilterCell label="Comparison starts">
+            <input type="date" className={filterControlClass} value={cmpStart} max={today}
+                   onChange={(e) => setCmpStart(e.target.value)} />
+          </FilterCell>
+        )}
         {view === "ads" && (
           <FilterCell label="Ad account">
             <select className={filterControlClass} value={account} onChange={(e) => setAccount(e.target.value)}>
@@ -238,7 +328,7 @@ export function HourlyLandingAds() {
           </button>
         )}
         <div className="text-[12px] text-text-tertiary">
-          {from} to {today} (IST) · rebuilt every hour
+          {from} to {to} (IST){cmpFrom ? ` · compared to ${cmpFrom} to ${cmpTo}` : ""} · rebuilt every hour
         </div>
         <div className="flex items-center gap-3 text-[12px] text-text-tertiary">
           {SRC_KEY.map(([src, label]) => (
@@ -301,13 +391,14 @@ export function HourlyLandingAds() {
             </thead>
             <tbody>
               {!filtering && (
-                <tr className="bg-bg-subtle font-semibold">
-                  <td className={`sticky left-0 z-10 bg-bg-subtle ${td}`}>All ads</td>
+                <tr className="bg-bg-muted font-semibold">
+                  <td className={`sticky left-0 z-10 bg-bg-muted ${td}`}>All ads</td>
                   {view === "ads" ? <><td className={`${TINT.meta} ${td}`} /><td className={`${TINT.meta} ${td}`} /></>
                     : <td className={`text-right tabular-nums ${TINT.meta} ${td}`}>{data.ad_count.toLocaleString("en-IN")}</td>}
                   {METRICS.map((m) => (
                     <td key={m.key} className={`text-right tabular-nums ${TINT[m.src]} ${td}`}>
                       {cell(data.totals[m.key] as number | null, m.kind)}
+                      {before && <Delta now={data.totals[m.key] as number | null} was={before.totals[m.key] as number | null} kind={m.kind} />}
                     </td>
                   ))}
                 </tr>
@@ -336,6 +427,10 @@ export function HourlyLandingAds() {
                   {METRICS.map((m) => (
                     <td key={m.key} className={`text-right tabular-nums ${TINT[m.src]} ${td}`}>
                       {cell(r[m.key] as number | null, m.kind)}
+                      {before && (
+                        <Delta now={r[m.key] as number | null} kind={m.kind}
+                               was={(beforeRow.get(view === "ads" ? r.ad_id : r.landing_page_path ?? "")?.[m.key] ?? null) as number | null} />
+                      )}
                     </td>
                   ))}
                 </tr>
