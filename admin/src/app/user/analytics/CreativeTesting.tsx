@@ -736,6 +736,119 @@ function detectCtype(row: CreativeTestingRow): CtypeKey {
 function iso(d: Date) {
   return d.toISOString().slice(0, 10);
 }
+// Spend split: three creative types by three test sets.
+const SPLIT_MEDIA = [
+  { key: "graphic", label: "GAD", color: theme.infoMid },
+  { key: "video", label: "Video", color: theme.warningMid },
+  { key: "influencer", label: "SIF", color: theme.accentPurple },
+] as const;
+const SPLIT_KINDS = [
+  { key: "new", label: "New creatives" },
+  { key: "historical_discarded", label: "Historical Discarded" },
+  { key: "refresh_discarded", label: "Retested" },
+] as const;
+
+/** Where the window's spend went: creative type by test set, with how
+ *  many creatives spent and how many did not, each as a share of
+ *  everything Meta spent in the same dates. Built from the rows already
+ *  on screen, so it follows the filters above it. */
+function SpendSplit({ rows, metaSpend, from, to }: {
+  rows: CreativeTestingRow[]; metaSpend: number; from: string; to: string;
+}) {
+  const cell = useMemo(() => {
+    const m = new Map<string, { spend: number; spent: number; idle: number }>();
+    for (const r of rows) {
+      const s = r.spend ?? 0;
+      for (const k of [`${r.kind}|${r.media}`, `${r.kind}|all`, `all|${r.media}`, "all|all"]) {
+        const c = m.get(k) ?? { spend: 0, spent: 0, idle: 0 };
+        c.spend += s;
+        if (s > 0) c.spent += 1; else c.idle += 1;
+        m.set(k, c);
+      }
+    }
+    return (kind: string, media: string) => m.get(`${kind}|${media}`) ?? { spend: 0, spent: 0, idle: 0 };
+  }, [rows]);
+  if (!rows.length) return null;
+
+  const share = (v: number) => (metaSpend > 0 ? `${(v / metaSpend * 100).toFixed(1)}%` : "—");
+  const all = cell("all", "all");
+  const rest = Math.max(metaSpend - all.spend, 0);
+  const segments = [
+    ...SPLIT_MEDIA.map((md) => ({ label: md.label, color: md.color as string, spend: cell("all", md.key).spend })),
+    { label: "Other Meta spend", color: theme.borderPrimary as string, spend: rest },
+  ];
+  const cols = [...SPLIT_MEDIA.map((md) => ({ key: md.key as string, label: md.label, color: md.color as string })),
+                { key: "all", label: "All types", color: "" }];
+  const lines = [...SPLIT_KINDS.map((k) => ({ key: k.key as string, label: k.label })),
+                 { key: "all", label: "All tested" }];
+
+  return (
+    <div className="mt-4 rounded-md border border-border-soft bg-bg-white p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <div className="text-[13px] text-text-primary">
+          <b>{fmtMoney(all.spend)}</b> of <b>{fmtMoney(metaSpend)}</b> Meta spend went to these
+          creatives — <b>{share(all.spend)}</b>
+        </div>
+        <div className="text-[11px] text-text-tertiary">{from} to {to} · follows the filters above</div>
+      </div>
+
+      {/* One bar for the whole of Meta's spend: three types, then the rest. */}
+      <div className="mt-3 flex h-3 w-full gap-[2px] overflow-hidden rounded" role="img"
+           aria-label={segments.map((s) => `${s.label} ${share(s.spend)}`).join(", ")}>
+        {segments.filter((s) => s.spend > 0).map((s) => (
+          <div key={s.label} title={`${s.label}: ${fmtMoney(s.spend)} · ${share(s.spend)} of Meta spend`}
+               style={{ backgroundColor: s.color, flexGrow: s.spend, flexBasis: 0, minWidth: 3 }} />
+        ))}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[11.5px] text-text-secondary">
+        {segments.map((s) => (
+          <span key={s.label} className="flex items-center gap-1.5">
+            <i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: s.color }} />
+            {s.label} <b className="tabular-nums text-text-primary">{share(s.spend)}</b>
+          </span>
+        ))}
+      </div>
+
+      <div className="mt-4 overflow-x-auto">
+        <table className="w-full border-collapse text-[12.5px]">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-text-tertiary">
+              <th className="border-b border-border-soft px-3 py-2 font-medium">Set</th>
+              {cols.map((c) => (
+                <th key={c.key} className="border-b border-l border-border-soft px-3 py-2 text-right font-medium">
+                  {c.color && <i className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: c.color }} />}
+                  {c.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((ln) => (
+              <tr key={ln.key} className={ln.key === "all" ? "bg-bg-muted font-semibold" : ""}>
+                <td className="border-b border-border-soft px-3 py-2 align-top">{ln.label}</td>
+                {cols.map((c) => {
+                  const v = cell(ln.key, c.key);
+                  return (
+                    <td key={c.key} className="border-b border-l border-border-soft px-3 py-2 text-right align-top tabular-nums">
+                      <div>{fmtMoney(v.spend)} <span className="font-normal text-text-tertiary">· {share(v.spend)}</span></div>
+                      <div className="text-[11px] font-normal text-text-secondary">
+                        {v.spent} with spend · {v.idle} without
+                      </div>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-2 text-[11px] text-text-tertiary">
+        % is the share of all Meta spend in these dates. A creative counts as “without spend” when none of its ads spent in the window.
+      </div>
+    </div>
+  );
+}
+
 function fmtMoney(n: number | null | undefined) {
   if (n === null || n === undefined) return "—";
   return "₹" + Math.round(n).toLocaleString("en-IN");
@@ -857,6 +970,7 @@ export function CreativeTesting() {
   const [totals, setTotals] = useState<CreativeTestingTotals | null>(null);
   const [kindCounts, setKindCounts] = useState<Record<string, number>>({});
   const [unmatched, setUnmatched] = useState<Record<string, number>>({});
+  const [metaSpend, setMetaSpend] = useState(0);
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -911,6 +1025,7 @@ export function CreativeTesting() {
         setTotals(res.totals);
         setKindCounts(res.kind_counts);
         setUnmatched(res.unmatched_counts ?? {});
+        setMetaSpend(res.meta_total_spend ?? 0);
         setCategoryCounts(res.category_counts);
       })
       .catch((e) => {
@@ -1345,6 +1460,8 @@ export function CreativeTesting() {
           the asset, not the selected dates.
         </span>
       </div>
+
+      <SpendSplit rows={allRows} metaSpend={metaSpend} from={fromDate} to={toDate} />
 
       {/* ── verdict buckets ───────────────────────────────────── */}
       {/* Cards, not chips. An earlier pass made these a chip row with the

@@ -2805,6 +2805,8 @@ export interface CreativeTestingResponse {
    *  Same rule as the Untested Assets tab. NOT windowed: an asset with
    *  no ad has no date to fall inside. */
   unmatched_counts: Record<string, number>;
+  /** Everything Meta spent in the window, matched to a creative or not. */
+  meta_total_spend?: number;
 }
 
 export interface CreativeTestingParams {
