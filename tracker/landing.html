@@ -223,6 +223,20 @@
   tr.bandrow th.band-traffic { background: color-mix(in srgb, var(--traffic) 18%, var(--surface)); }
   tr.bandrow th.band-orders  { background: color-mix(in srgb, var(--rev) 18%, var(--surface)); }
   tr.bandrow th.band-ads     { background: color-mix(in srgb, var(--cost) 18%, var(--surface)); }
+  /* By ad: columns are coloured by SOURCE -- Meta blue, Shopify green, calculated yellow. */
+  :root { --calc: #c79a00; }
+  td.tint-calc, th.tint-calc { background: color-mix(in srgb, var(--calc) 16%, var(--surface)); }
+  tr.total td.tint-calc { background: color-mix(in srgb, var(--calc) 30%, var(--surface)); }
+  .view-ads tr.bandrow th.band-traffic { color: var(--rev); background: color-mix(in srgb, var(--rev) 18%, var(--surface)); }
+  .srckey { display: inline-flex; gap: 10px; align-items: center; font-size: 11px; color: var(--text-3); }
+  .srckey i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+  /* Several search terms at once, each a removable chip. */
+  .terms { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 14px 0; }
+  .terms:empty { display: none; }
+  .terms button { font: inherit; font-size: 11.5px; padding: 3px 9px; border-radius: 999px; cursor: pointer;
+                  border: 1px solid var(--border); background: var(--surface); color: var(--text); max-width: 320px;
+                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .terms button.clear { border-style: dashed; color: var(--text-3); }
   .toggle[aria-pressed="true"] { border-color: var(--text-2); }
 
   /* ---- Polaris skin ----------------------------------------------
@@ -367,6 +381,7 @@
           gives it &middot; an order belongs to the page its ad sent the buyer to
           &middot; click a page to see its ads</span></span>
       <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="srckey"><span><i style="background:var(--cost)"></i>Meta</span><span><i style="background:var(--rev)"></i>Shopify</span><span><i style="background:var(--calc)"></i>Calculated</span></span>
         <span class="c-note" id="crpagenote"></span><span class="sortbar" id="sort-pg"></span></span>
     </div>
     <div class="tablewrap" style="max-height:520px;overflow-y:auto">
@@ -383,6 +398,7 @@
         <span class="sub" style="margin-left:8px">spend by ad id &middot; Shopify sessions
           and orders by utm_content &middot; landing page from the ad map</span></span>
       <span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="srckey"><span><i style="background:var(--cost)"></i>Meta</span><span><i style="background:var(--rev)"></i>Shopify</span><span><i style="background:var(--calc)"></i>Calculated</span></span>
         <span class="c-note" id="crnote"></span><span class="sortbar" id="sort-ad"></span>
         <select id="crcheck" style="font:inherit;font-size:12px;padding:5px 8px;border-radius:8px;
                 border:1px solid var(--border);background:transparent;color:var(--text)">
@@ -391,13 +407,15 @@
           <option value="unmapped">Not in ad map</option>
           <option value="match">Page matches</option>
         </select>
-        <input id="crfilter" placeholder="Filter: ad id, name or page"
+        <input id="crfilter" placeholder="Search ad id, name or page · Enter to add another"
+               title="Type an ad id, part of an ad or campaign name, or a landing page, then press Enter or comma to keep it and add another. Paste a list to add them all. An ad is shown if it matches any of them."
                style="font:inherit;font-size:12px;padding:5px 8px;border-radius:8px;
-                      border:1px solid var(--border);background:transparent;color:var(--text);width:210px">
+                      border:1px solid var(--border);background:transparent;color:var(--text);width:300px">
         <button id="crexport">Export CSV</button>
         <button type="button" class="toggle" onclick="document.getElementById('defdlg').showModal()">ℹ️ Definitions</button>
       </span>
     </div>
+    <div class="terms" id="crterms"></div>
     <div class="tablewrap" style="max-height:560px;overflow-y:auto">
       <table id="crtable">
         <thead id="crhead"></thead>
@@ -434,13 +452,6 @@
     <dt>Shopify landing page</dt>
     <dd>The page most of that ad&rsquo;s visitors <em>actually</em> landed on, as Shopify recorded it,
       with that page&rsquo;s share of the ad&rsquo;s sessions in brackets.</dd>
-    <dt>Page check</dt>
-    <dd>Compares the two pages above for each ad.<br>
-      <span class="chip ok">match</span> the ad map and Shopify name the same page.<br>
-      <span class="chip bad">mismatch</span> they differ: the ad&rsquo;s link was changed, it redirects,
-      or the map is out of date. That ad&rsquo;s figures sit under the wrong page in &ldquo;By landing page&rdquo;.<br>
-      <span class="chip">not in map</span> the ad has no link in the ad map, so there is nothing to compare.<br>
-      <span class="chip">no sessions</span> Shopify recorded no visit from this ad in the period.</dd>
     <dt>On mapped page</dt>
     <dd>Share of the ad&rsquo;s sessions that landed on the page the map names. Low means the map is wrong for this ad.</dd>
     <dt>CVR and ROAS</dt>
@@ -631,44 +642,43 @@ const AD_GROUPS = [
   { g: "traffic", label: "Shopify sessions — utm_content" },
   { g: "orders",  label: "Shopify orders — utm_content" },
 ];
+// `g` is the band a column sits under; `src` is where its figure comes
+// from, and colours it: m Meta (blue), s Shopify (green), c calculated
+// from the others (yellow).
+const tintOf = c => "tint-" + { m: "ads", s: "orders", c: "calc" }[c.src];
 const AD_COLS = [
-  { g: "ads",     k: "landing_page_path",   label: "Landing page",  f: v => v || "not in ad map", text: true },
-  { g: "ads",     k: "spend",               label: "Ad spend",      f: inr0 },
-  { g: "traffic", k: "seen_page",           label: "Shopify landing page",
+  { g: "ads",     src: "m", k: "landing_page_path",   label: "Landing page",  f: v => v || "not in ad map", text: true },
+  { g: "ads",     src: "m", k: "spend",               label: "Ad spend",      f: inr0 },
+  { g: "traffic", src: "s", k: "seen_page",           label: "Shopify landing page",
     f: (v, r) => v ? v + " (" + pc1(r.seen_share) + ")" : "—", text: true },
-  { g: "traffic", k: "page_status",         label: "Page check", html: true,
-    f: v => v === "match" ? '<span class="chip ok">match</span>'
-          : v === "mismatch" ? '<span class="chip bad">mismatch</span>'
-          : v === "unmapped" ? '<span class="chip">not in map</span>'
-          : v === "no_sessions" ? '<span class="chip">no sessions</span>' : "" },
-  { g: "traffic", k: "sessions",            label: "Sessions",      f: num },
-  { g: "traffic", k: "page_match",          label: "On mapped page", f: pc1 },
-  { g: "traffic", k: "atc_rate",            label: "ATC %",         f: pc1 },
-  { g: "traffic", k: "bounce_rate",         label: "Bounce %",      f: pc1 },
-  { g: "traffic", k: "avg_session_seconds", label: "Avg. duration", f: mmss },
-  { g: "orders",  k: "revenue",             label: "Total sales",   f: inr0 },
-  { g: "orders",  k: "new_sales",           label: "New cust. sales", f: inr0 },
-  { g: "orders",  k: "rep_sales",           label: "Repeat sales",  f: inr0 },
-  { g: "orders",  k: "new_orders",          label: "New orders",    f: num },
-  { g: "orders",  k: "rep_orders",          label: "Repeat orders", f: num },
-  { g: "orders",  k: "quantity",            label: "Qty ordered",   f: num },
-  { g: "orders",  k: "cvr",                 label: "CVR",           f: v => v == null ? "—" : (v * 100).toFixed(2) + "%" },
-  { g: "orders",  k: "roas",                label: "ROAS",          f: v => v == null ? "—" : xx(v) },
+  { g: "traffic", src: "s", k: "sessions",            label: "Sessions",      f: num },
+  { g: "traffic", src: "c", k: "page_match",          label: "On mapped page", f: pc1 },
+  { g: "traffic", src: "c", k: "atc_rate",            label: "ATC %",         f: pc1 },
+  { g: "traffic", src: "c", k: "bounce_rate",         label: "Bounce %",      f: pc1 },
+  { g: "traffic", src: "c", k: "avg_session_seconds", label: "Avg. duration", f: mmss },
+  { g: "orders",  src: "s", k: "revenue",             label: "Total sales",   f: inr0 },
+  { g: "orders",  src: "s", k: "new_sales",           label: "New cust. sales", f: inr0 },
+  { g: "orders",  src: "s", k: "rep_sales",           label: "Repeat sales",  f: inr0 },
+  { g: "orders",  src: "s", k: "new_orders",          label: "New orders",    f: num },
+  { g: "orders",  src: "s", k: "rep_orders",          label: "Repeat orders", f: num },
+  { g: "orders",  src: "s", k: "quantity",            label: "Qty ordered",   f: num },
+  { g: "orders",  src: "c", k: "cvr",                 label: "CVR",           f: v => v == null ? "—" : (v * 100).toFixed(2) + "%" },
+  { g: "orders",  src: "c", k: "roas",                label: "ROAS",          f: v => v == null ? "—" : xx(v) },
 ];
 const AD_HELP = {
   landing_page_path: "The page the ad map names for this ad -- from the Ads Manager export, not from the order.",
   seen_page: "Where most of this ad's sessions really landed, per Shopify, and that page's share of them.",
-  page_status: "match: the ad map and Shopify name the same page. mismatch: they differ. not in map: the ad has no link in the map. no sessions: Shopify saw no visit from it.",
   page_match: "Share of this ad's sessions that Shopify saw land on the mapped page. Low means the map is wrong for this ad.",
   cvr: "Orders with this ad id over sessions with this ad id.",
   roas: "Sales with this ad id over the ad's spend. Shown from Rs 1,000 of spend.",
 };
 let ADS = null, adSortKey = "spend", adSortDir = -1;
+const AD_TERMS = [];   // search terms kept as chips; an ad matching ANY is shown
 
 // The same measures, summed over every ad the map sends to one page.
 const PAGE_COLS = [
-  { g: "ads", k: "ad_count", label: "Ads", f: num },
-].concat(AD_COLS.filter(c => !["landing_page_path", "seen_page", "page_status"].includes(c.k)));
+  { g: "ads", src: "m", k: "ad_count", label: "Ads", f: num },
+].concat(AD_COLS.filter(c => !["landing_page_path", "seen_page"].includes(c.k)));
 // PAGE_COLS[0] sits beside spend in the Meta band; put spend second.
 PAGE_COLS.sort((a, b) => (a.g === "ads" ? 0 : a.g === "traffic" ? 1 : 2) -
                          (b.g === "ads" ? 0 : b.g === "traffic" ? 1 : 2));
@@ -924,7 +934,7 @@ function renderAdPages() {
       '<th class="band band-' + g.g + '" colspan="' + PAGE_COLS.filter(c => c.g === g.g).length +
       '">' + esc(g.label) + "</th>").join("") + "</tr>" +
     '<tr><th data-pk="landing_page_path">Landing page' + arr("landing_page_path") + "</th>" +
-    PAGE_COLS.map((c, i) => '<th class="tint-' + c.g + (start(i) ? " bandstart" : "") + '" data-pk="' + c.k +
+    PAGE_COLS.map((c, i) => '<th class="' + tintOf(c) + (start(i) ? " bandstart" : "") + '" data-pk="' + c.k +
       '" title="' + esc(AD_HELP[c.k] || "") + '">' + esc(c.label) + arr(c.k) + "</th>").join("") + "</tr>";
   const k = pgSortKey;
   const rows = (ADS.pages || []).slice().sort((a, b) => {
@@ -935,7 +945,7 @@ function renderAdPages() {
     return (typeof x === "string" ? x.localeCompare(y) : x - y) * pgSortDir;
   });
   const line = (r, label, cls, key) => '<tr class="' + cls + '"' + key + "><td>" + esc(label) + "</td>" +
-    PAGE_COLS.map((c, i) => '<td class="tint-' + c.g + (start(i) ? " bandstart" : "") + '">' +
+    PAGE_COLS.map((c, i) => '<td class="' + tintOf(c) + (start(i) ? " bandstart" : "") + '">' +
       esc(c.f(r[c.k], r)) + "</td>").join("") + "</tr>";
   $("crpagebody").innerHTML =
     line(Object.assign({ ad_count: ADS.ad_count }, ADS.totals), "All pages", "total", ' data-all="1"') +
@@ -978,8 +988,13 @@ function adRows() {
   if (adPage !== undefined) rows = rows.filter(r => (r.landing_page_path ?? null) === adPage);
   const want = $("crcheck").value;
   if (want) rows = rows.filter(r => r.page_status === want);
-  if (q) rows = rows.filter(r => (r.ad_id + " " + (r.ad_name || "") + " " +
-                                  (r.landing_page_path || "")).toLowerCase().includes(q));
+  // ANY term: a pasted list of ad ids means "these ads", not "an ad that is all of them".
+  const terms = AD_TERMS.concat(q ? [q] : []);
+  if (terms.length) rows = rows.filter(r => {
+    const hay = [r.ad_id, r.ad_name, r.campaign_name, r.landing_page_path, r.seen_page]
+      .map(v => v || "").join(" ").toLowerCase();
+    return terms.some(t => hay.includes(t));
+  });
   const k = adSortKey;
   return rows.slice().sort((a, b) => {
     const x = a[k], y = b[k];
@@ -1000,17 +1015,17 @@ function renderAds() {
       '<th class="band band-' + g.g + '" colspan="' + AD_COLS.filter(c => c.g === g.g).length +
       '">' + esc(g.label) + "</th>").join("") + "</tr>" +
     '<tr><th data-ak="ad_id">Ad' + arr("ad_id") + "</th>" + AD_COLS.map((c, i) =>
-      '<th class="tint-' + c.g + (start(i) ? " bandstart" : "") + '"' + (c.text ? ' style="text-align:left"' : "") +
+      '<th class="' + tintOf(c) + (start(i) ? " bandstart" : "") + '"' + (c.text ? ' style="text-align:left"' : "") +
       ' data-ak="' + c.k + '" title="' +
       esc(AD_HELP[c.k] || "") + '">' + esc(c.label) + arr(c.k) + "</th>").join("") + "</tr>";
-  const cell = (c, i, r) => '<td class="tint-' + c.g + (start(i) ? " bandstart" : "") + '"' +
+  const cell = (c, i, r) => '<td class="' + tintOf(c) + (start(i) ? " bandstart" : "") + '"' +
     (c.text ? ' style="text-align:left"' : "") + ">" +
     (c.html ? c.f(r[c.k], r) : esc(c.f(r[c.k], r))) + "</td>";
   const rows = adRows();
   const t = ADS.totals;
   $("crbody").innerHTML =
     '<tr class="total"><td>All ads (' + num(ADS.ad_count) + ")</td>" +
-      AD_COLS.map((c, i) => (c.text || c.html) ? '<td class="tint-' + c.g + (start(i) ? " bandstart" : "") + '"></td>'
+      AD_COLS.map((c, i) => (c.text || c.html) ? '<td class="' + tintOf(c) + (start(i) ? " bandstart" : "") + '"></td>'
                                    : cell(c, i, t)).join("") + "</tr>" +
     rows.map(r =>
       '<tr><td title="' + esc((r.ad_name || "") + (r.campaign_name ? " · " + r.campaign_name : "")) +
@@ -1571,6 +1586,32 @@ $("crpagebody").addEventListener("click", e => {
   if (adPage !== undefined) $("crwrap").scrollIntoView({ behavior: "smooth", block: "start" });
 });
 $("crfilter").addEventListener("input", renderAds);
+// Enter or a comma keeps what is typed as a chip; a pasted list (one per
+// line, or comma separated) is added whole.
+function addTerms(text) {
+  text.split(/[\n\r\t,]+/).map(t => t.trim().toLowerCase()).filter(Boolean)
+      .forEach(t => { if (!AD_TERMS.includes(t)) AD_TERMS.push(t); });
+  $("crterms").innerHTML = AD_TERMS.map((t, i) =>
+    '<button type="button" data-i="' + i + '" title="Remove">' + esc(t) + " ×</button>").join("") +
+    (AD_TERMS.length > 1 ? '<button type="button" class="clear" data-i="all">Clear all</button>' : "");
+  renderAds();
+}
+$("crfilter").addEventListener("keydown", e => {
+  if (e.key !== "Enter" && e.key !== ",") return;
+  e.preventDefault();
+  const v = e.target.value; e.target.value = ""; addTerms(v);
+});
+$("crfilter").addEventListener("paste", e => {
+  const text = (e.clipboardData || window.clipboardData).getData("text");
+  if (!/[\n\r\t,]/.test(text)) return;          // one term: let it land in the box
+  e.preventDefault(); addTerms(text);
+});
+$("crterms").addEventListener("click", e => {
+  const i = (e.target.closest("button") || {}).dataset?.i;
+  if (i === undefined) return;
+  if (i === "all") AD_TERMS.length = 0; else AD_TERMS.splice(+i, 1);
+  addTerms("");
+});
 $("crcheck").addEventListener("change", renderAds);
 $("crexport").addEventListener("click", () => {
   if (!ADS) return;
