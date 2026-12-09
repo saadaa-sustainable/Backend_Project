@@ -2807,6 +2807,8 @@ export interface CreativeTestingResponse {
   unmatched_counts: Record<string, number>;
   /** Everything Meta spent in the window, matched to a creative or not. */
   meta_total_spend?: number;
+  /** The part of it on ads matched to any registered creative. */
+  meta_matched_spend?: number;
 }
 
 export interface CreativeTestingParams {

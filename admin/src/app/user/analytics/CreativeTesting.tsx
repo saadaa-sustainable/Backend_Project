@@ -752,9 +752,10 @@ const SPLIT_KINDS = [
  *  many creatives spent and how many did not, each as a share of
  *  everything Meta spent in the same dates. Built from the rows already
  *  on screen, so it follows the filters above it. */
-function SpendSplit({ rows, metaSpend, from, to }: {
-  rows: CreativeTestingRow[]; metaSpend: number; from: string; to: string;
+function SpendSplit({ rows, metaSpend, matchedSpend, from, to }: {
+  rows: CreativeTestingRow[]; metaSpend: number; matchedSpend: number; from: string; to: string;
 }) {
+  const [mode, setMode] = useState<"spend" | "count">("spend");
   const cell = useMemo(() => {
     const m = new Map<string, { spend: number; spent: number; idle: number }>();
     for (const r of rows) {
@@ -770,41 +771,74 @@ function SpendSplit({ rows, metaSpend, from, to }: {
   }, [rows]);
   if (!rows.length) return null;
 
-  const share = (v: number) => (metaSpend > 0 ? `${(v / metaSpend * 100).toFixed(1)}%` : "—");
+  const pctOf = (v: number, total: number) => (total > 0 ? `${(v / total * 100).toFixed(1)}%` : "—");
+  const share = (v: number) => pctOf(v, metaSpend);
   const all = cell("all", "all");
-  const rest = Math.max(metaSpend - all.spend, 0);
-  const segments = [
-    ...SPLIT_MEDIA.map((md) => ({ label: md.label, color: md.color as string, spend: cell("all", md.key).spend })),
-    { label: "Other Meta spend", color: theme.borderPrimary as string, spend: rest },
-  ];
+  const allCount = all.spent + all.idle;
+  // Matched elsewhere: on a registered creative that has no new ad in these dates.
+  const elsewhere = Math.max(matchedSpend - all.spend, 0);
+  const unmatched = Math.max(metaSpend - Math.max(matchedSpend, all.spend), 0);
+  const bySpend = mode === "spend";
+  const segments = bySpend
+    ? [
+        ...SPLIT_MEDIA.map((md) => ({ label: md.label, color: md.color as string, value: cell("all", md.key).spend })),
+        { label: "Matched, not in this section", color: theme.textTertiary as string, value: elsewhere },
+        { label: "Not matched to a creative", color: theme.borderPrimary as string, value: unmatched },
+      ]
+    : SPLIT_MEDIA.map((md) => {
+        const c = cell("all", md.key);
+        return { label: md.label, color: md.color as string, value: c.spent + c.idle };
+      });
+  const segTotal = bySpend ? metaSpend : allCount;
+  const segText = (v: number) => (bySpend ? fmtMoney(v) : v.toLocaleString("en-IN"));
   const cols = [...SPLIT_MEDIA.map((md) => ({ key: md.key as string, label: md.label, color: md.color as string })),
                 { key: "all", label: "All types", color: "" }];
   const lines = [...SPLIT_KINDS.map((k) => ({ key: k.key as string, label: k.label })),
                  { key: "all", label: "All tested" }];
+  const tiles: [string, string, string][] = [
+    ["Total Meta spend", fmtMoney(metaSpend), "everything Meta spent in these dates"],
+    ["Matched to a creative", fmtMoney(matchedSpend), `${share(matchedSpend)} of Meta spend`],
+    ["In this section", fmtMoney(all.spend), `${share(all.spend)} of Meta spend`],
+    ["Not matched", fmtMoney(unmatched), `${share(unmatched)} of Meta spend`],
+  ];
 
   return (
     <div className="mt-4 rounded-md border border-border-soft bg-bg-white p-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <div className="text-[13px] text-text-primary">
-          <b>{fmtMoney(all.spend)}</b> of <b>{fmtMoney(metaSpend)}</b> Meta spend went to these
-          creatives — <b>{share(all.spend)}</b>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="text-[11px] text-text-tertiary">{from} to {to} · follows the filters above</div>
+        <div className="flex overflow-hidden rounded border border-border-soft text-[12px]" role="group" aria-label="Show spend or count">
+          {(["spend", "count"] as const).map((m) => (
+            <button key={m} type="button" onClick={() => setMode(m)} aria-pressed={mode === m}
+                    className={`px-3 py-1 ${mode === m ? "bg-text-primary text-bg-white" : "text-text-secondary"}`}>
+              {m === "spend" ? "Spend" : "Count"}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* One bar for the whole of Meta's spend: three types, then the rest. */}
+      <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+        {tiles.map(([label, value, sub]) => (
+          <div key={label} className="rounded border border-border-soft px-3 py-2">
+            <div className="text-[11px] uppercase tracking-wide text-text-tertiary">{label}</div>
+            <div className="text-[16px] font-semibold tabular-nums text-text-primary">{value}</div>
+            <div className="text-[11px] text-text-secondary">{sub}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Spend: the whole of Meta's spend. Count: the creatives in this section. */}
       <div className="mt-3 flex h-3 w-full gap-[2px] overflow-hidden rounded" role="img"
-           aria-label={segments.map((s) => `${s.label} ${share(s.spend)}`).join(", ")}>
-        {segments.filter((s) => s.spend > 0).map((s) => (
-          <div key={s.label} title={`${s.label}: ${fmtMoney(s.spend)} · ${share(s.spend)} of Meta spend`}
-               style={{ backgroundColor: s.color, flexGrow: s.spend, flexBasis: 0, minWidth: 3 }} />
+           aria-label={segments.map((s) => `${s.label} ${pctOf(s.value, segTotal)}`).join(", ")}>
+        {segments.filter((s) => s.value > 0).map((s) => (
+          <div key={s.label} title={`${s.label}: ${segText(s.value)} · ${pctOf(s.value, segTotal)}`}
+               style={{ backgroundColor: s.color, flexGrow: s.value, flexBasis: 0, minWidth: 3 }} />
         ))}
       </div>
       <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[11.5px] text-text-secondary">
         {segments.map((s) => (
           <span key={s.label} className="flex items-center gap-1.5">
             <i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: s.color }} />
-            {s.label} <b className="tabular-nums text-text-primary">{share(s.spend)}</b>
+            {s.label} <b className="tabular-nums text-text-primary">{segText(s.value)}</b> · {pctOf(s.value, segTotal)}
           </span>
         ))}
       </div>
@@ -828,9 +862,14 @@ function SpendSplit({ rows, metaSpend, from, to }: {
                 <td className="border-b border-border-soft px-3 py-2 align-top">{ln.label}</td>
                 {cols.map((c) => {
                   const v = cell(ln.key, c.key);
+                  const n = v.spent + v.idle;
                   return (
                     <td key={c.key} className="border-b border-l border-border-soft px-3 py-2 text-right align-top tabular-nums">
-                      <div>{fmtMoney(v.spend)} <span className="font-normal text-text-tertiary">· {share(v.spend)}</span></div>
+                      {bySpend ? (
+                        <div>{fmtMoney(v.spend)} <span className="font-normal text-text-tertiary">· {share(v.spend)}</span></div>
+                      ) : (
+                        <div>{n.toLocaleString("en-IN")} <span className="font-normal text-text-tertiary">· {pctOf(n, allCount)}</span></div>
+                      )}
                       <div className="text-[11px] font-normal text-text-secondary">
                         {v.spent} with spend · {v.idle} without
                       </div>
@@ -843,7 +882,8 @@ function SpendSplit({ rows, metaSpend, from, to }: {
         </table>
       </div>
       <div className="mt-2 text-[11px] text-text-tertiary">
-        % is the share of all Meta spend in these dates. A creative counts as “without spend” when none of its ads spent in the window.
+        {bySpend ? "% is the share of all Meta spend in these dates." : "% is the share of the creatives in this section."}{" "}
+        Matched means the ad carries a registered creative id. A creative counts as “without spend” when none of its ads spent in the window.
       </div>
     </div>
   );
@@ -971,6 +1011,7 @@ export function CreativeTesting() {
   const [kindCounts, setKindCounts] = useState<Record<string, number>>({});
   const [unmatched, setUnmatched] = useState<Record<string, number>>({});
   const [metaSpend, setMetaSpend] = useState(0);
+  const [matchedSpend, setMatchedSpend] = useState(0);
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1026,6 +1067,7 @@ export function CreativeTesting() {
         setKindCounts(res.kind_counts);
         setUnmatched(res.unmatched_counts ?? {});
         setMetaSpend(res.meta_total_spend ?? 0);
+        setMatchedSpend(res.meta_matched_spend ?? 0);
         setCategoryCounts(res.category_counts);
       })
       .catch((e) => {
@@ -1461,7 +1503,7 @@ export function CreativeTesting() {
         </span>
       </div>
 
-      <SpendSplit rows={allRows} metaSpend={metaSpend} from={fromDate} to={toDate} />
+      <SpendSplit rows={allRows} metaSpend={metaSpend} matchedSpend={matchedSpend} from={fromDate} to={toDate} />
 
       {/* ── verdict buckets ───────────────────────────────────── */}
       {/* Cards, not chips. An earlier pass made these a chip row with the
