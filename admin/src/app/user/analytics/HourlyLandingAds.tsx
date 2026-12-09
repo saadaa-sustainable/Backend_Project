@@ -57,14 +57,12 @@ const dayCount = (a: string, b: string) =>
  *  figure to take a percentage of. */
 function Delta({ now, was, kind }: { now: number | null | undefined; was: number | null | undefined; kind: Kind }) {
   if (was === undefined) return null;
-  if (now == null || was == null || was === 0) {
-    return <div className="text-[10.5px] font-normal text-text-tertiary" title={`Before: ${cell(was, kind)}`}>—</div>;
-  }
-  const pct = (now - was) / Math.abs(was) * 100;
-  const flat = Math.abs(pct) < 0.05;
+  const pct = now == null || was == null || was === 0 ? null : (now - was) / Math.abs(was) * 100;
+  const change = pct === null ? "" : Math.abs(pct) < 0.05 ? "0%"
+    : `${pct > 0 ? "▲" : "▼"} ${Math.abs(pct).toFixed(Math.abs(pct) < 10 ? 1 : 0)}%`;
   return (
-    <div className="text-[10.5px] font-normal text-text-tertiary" title={`Before: ${cell(was, kind)}`}>
-      {flat ? "0%" : `${pct > 0 ? "▲" : "▼"} ${Math.abs(pct).toFixed(Math.abs(pct) < 10 ? 1 : 0)}%`}
+    <div className="whitespace-nowrap text-[10.5px] font-normal text-text-tertiary" title="The comparison window's figure, and the change from it">
+      {cell(was, kind)}{change && <span className="ml-1.5">{change}</span>}
     </div>
   );
 }
