@@ -285,8 +285,8 @@ export function HourlyLandingAds() {
             </thead>
             <tbody>
               {!filtering && (
-                <tr className="bg-bg-subtle font-semibold">
-                  <td className={`sticky left-0 z-10 bg-bg-subtle ${td}`}>All ads</td>
+                <tr className="bg-bg-muted font-semibold">
+                  <td className={`sticky left-0 z-10 bg-bg-muted ${td}`}>All ads</td>
                   {view === "ads" ? <td className={`${TINT.meta} ${td}`} />
                     : <td className={`text-right tabular-nums ${TINT.meta} ${td}`}>{data.ad_count.toLocaleString("en-IN")}</td>}
                   {METRICS.map((m) => (
