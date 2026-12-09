@@ -1,0 +1,168 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { fetchCpisV2, type CpisV2Campaign, type CpisV2Response } from "@/lib/api";
+import { FieldLabel, SectionHeader, TableFrame } from "./SectionChrome";
+
+const inr = (n: number | null) => (n === null ? "—" : "₹" + Math.round(n).toLocaleString("en-IN"));
+const num = (n: number) => n.toLocaleString("en-IN");
+const SLOT = { hero: "Hero · every week", A: "Rotation A · W1 + W3", B: "Rotation B · W2 + W4" } as const;
+
+/** What to do about a campaign, in words: the gap is the recommendation. */
+function action(c: CpisV2Campaign): string {
+  if (!c.needed) return c.status;
+  if (c.gap > 0) return `Make ${c.gap} more`;
+  if (c.gap < 0) return `Pause the ${-c.gap} weakest`;
+  return "On target";
+}
+
+const th = "border-b border-border-primary px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.07em] text-text-tertiary";
+const td = "border-b border-border-primary px-3 py-2 tabular-nums";
+
+export function CpisV2() {
+  const [data, setData] = useState<CpisV2Response | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    fetchCpisV2().then(setData).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, []);
+
+  if (error) return <div className="p-4 text-[13px] text-error-text">Could not load CPIS v2: {error}</div>;
+  if (!data) return <div className="p-4 text-[13px] text-text-tertiary">Loading…</div>;
+
+  const { campaigns, skus } = data;
+  const sum = (f: (c: CpisV2Campaign) => number) => campaigns.reduce((a, c) => a + f(c), 0);
+  const byWeek = [0, 1, 2, 3].map((i) => skus.reduce((a, s) => a + s.weeks[i], 0));
+  const weekLabel = (i: number) => {
+    const d = new Date(data.week_starts[i] + "T00:00:00");
+    return `W${i + 1} · ${d.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`;
+  };
+  const tiles: [string, string, string][] = [
+    ["Creatives needed", num(sum((c) => c.needed)), "across all campaigns"],
+    ["Live now", num(sum((c) => c.live_now)), `≥ ₹100 spend, ${data.live_from} to ${data.live_to}`],
+    ["To make", num(sum((c) => Math.max(c.gap, 0))), "campaigns short of creatives"],
+    ["To pause", num(sum((c) => Math.max(-c.gap, 0))), "campaigns over their number"],
+    ["New creatives, 4 weeks", num(byWeek.reduce((a, b) => a + b, 0)), byWeek.join(" / ")],
+    ["Daily budget", inr(sum((c) => c.daily_budget)), `${inr(sum((c) => c.weekly_budget))} a week`],
+  ];
+
+  return (
+    <div className="flex flex-col gap-4">
+      <SectionHeader title="CPIS v2 · creatives to make" />
+
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6">
+        {tiles.map(([label, value, sub]) => (
+          <div key={label} className="border border-border-primary bg-bg-white px-3 py-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.07em] text-text-tertiary">{label}</div>
+            <div className="mt-1 text-[22px] font-medium leading-none tabular-nums text-text-primary">{value}</div>
+            <div className="mt-1.5 text-[11px] text-text-tertiary">{sub}</div>
+          </div>
+        ))}
+      </div>
+
+      <div>
+        <FieldLabel className="mb-2">Campaigns · CPM from {data.cpm_from} to {data.cpm_to}</FieldLabel>
+        <TableFrame>
+          <table className="w-full border-collapse border border-border-primary bg-bg-white text-[12.5px]">
+            <thead>
+              <tr>
+                <th className={`${th} text-left`}>Campaign</th>
+                <th className={`${th} text-left`}>Account</th>
+                {["Daily budget", "Weekly budget", "CPM", "Cost / creative", "Needed", "Live now", "Gap"].map((h) => (
+                  <th key={h} className={`${th} text-right`}>{h}</th>
+                ))}
+                <th className={`${th} text-left`}>Recommendation</th>
+              </tr>
+            </thead>
+            <tbody>
+              {campaigns.map((c) => (
+                <tr key={c.campaign_id}>
+                  <td className={`${td} text-left`} title={c.campaign_name ?? c.campaign_id}>
+                    <div className="font-medium text-text-primary">{c.label}</div>
+                    {c.note && <div className="text-[11px] text-text-tertiary">{c.note}</div>}
+                  </td>
+                  <td className={`${td} text-left text-text-secondary`}>{c.account_name ?? "—"}</td>
+                  <td className={`${td} text-right`}>{inr(c.daily_budget)}</td>
+                  <td className={`${td} text-right`}>{inr(c.weekly_budget)}</td>
+                  <td className={`${td} text-right`}>{c.cpm === null ? "—" : "₹" + c.cpm.toFixed(2)}</td>
+                  <td className={`${td} text-right`}>{inr(c.cost_per_creative)}</td>
+                  <td className={`${td} text-right font-semibold`}>{c.needed}</td>
+                  <td className={`${td} text-right`}>{c.live_now}</td>
+                  <td className={`${td} text-right font-semibold`}>{c.needed ? (c.gap > 0 ? `+${c.gap}` : c.gap) : "—"}</td>
+                  <td className={`${td} text-left`}>
+                    <span className={c.needed && c.gap > 0 ? "font-semibold text-text-primary" : "text-text-secondary"}>{action(c)}</span>
+                    {c.needed > 0 && c.status !== "Active" && <span className="text-text-tertiary"> · {c.status}</span>}
+                  </td>
+                </tr>
+              ))}
+              <tr className="bg-bg-surface font-semibold">
+                <td className={`${td} text-left`} colSpan={2}>Total</td>
+                <td className={`${td} text-right`}>{inr(sum((c) => c.daily_budget))}</td>
+                <td className={`${td} text-right`}>{inr(sum((c) => c.weekly_budget))}</td>
+                <td className={td} colSpan={2} />
+                <td className={`${td} text-right`}>{sum((c) => c.needed)}</td>
+                <td className={`${td} text-right`}>{sum((c) => c.live_now)}</td>
+                <td className={td} colSpan={2} />
+              </tr>
+            </tbody>
+          </table>
+        </TableFrame>
+      </div>
+
+      <div>
+        <FieldLabel className="mb-2">New creatives to make, by SKU and week · stock as of {data.stock_as_of ?? "—"}</FieldLabel>
+        <TableFrame>
+          <table className="w-full border-collapse border border-border-primary bg-bg-white text-[12.5px]">
+            <thead>
+              <tr>
+                <th className={`${th} text-left`}>Campaign</th>
+                <th className={`${th} text-left`}>SKU</th>
+                <th className={`${th} text-left`}>Schedule</th>
+                <th className={`${th} text-right`}>In-stock rate</th>
+                <th className={`${th} text-right`}>Stock (pcs)</th>
+                <th className={`${th} text-right`}>Live creatives</th>
+                {[0, 1, 2, 3].map((i) => <th key={i} className={`${th} text-right`}>{weekLabel(i)}</th>)}
+                <th className={`${th} text-right`}>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {skus.map((s) => (
+                <tr key={s.campaign_id + s.master_sku} className={s.eligible ? "" : "text-text-tertiary"}>
+                  <td className={`${td} text-left text-text-secondary`}>{s.label}</td>
+                  <td className={`${td} text-left`}>
+                    <div className="font-medium">{s.master_sku}</div>
+                    {s.product_name && <div className="text-[11px] text-text-tertiary">{s.product_name}</div>}
+                  </td>
+                  <td className={`${td} text-left`}>
+                    {SLOT[s.slot]}
+                    {!s.eligible && <div className="text-[11px]">Skipped · stock at or below 65%</div>}
+                  </td>
+                  <td className={`${td} text-right`}>{s.stock_rate === null ? "—" : s.stock_rate.toFixed(1) + "%"}</td>
+                  <td className={`${td} text-right`}>{num(s.stock_units)}</td>
+                  <td className={`${td} text-right`}>{s.live_creatives}</td>
+                  {s.weeks.map((w, i) => (
+                    <td key={i} className={`${td} text-right ${w ? "font-semibold" : "text-text-tertiary"}`}>{w || "·"}</td>
+                  ))}
+                  <td className={`${td} text-right font-semibold`}>{s.total}</td>
+                </tr>
+              ))}
+              <tr className="bg-bg-surface font-semibold">
+                <td className={`${td} text-left`} colSpan={6}>Total</td>
+                {byWeek.map((w, i) => <td key={i} className={`${td} text-right`}>{w}</td>)}
+                <td className={`${td} text-right`}>{byWeek.reduce((a, b) => a + b, 0)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </TableFrame>
+      </div>
+
+      <div className="border border-border-primary bg-bg-white px-4 py-3 text-[12px] leading-relaxed text-text-secondary">
+        <FieldLabel className="mb-1.5">How the numbers are made</FieldLabel>
+        <div><b>Weekly budget</b> = daily budget × 7. <b>Cost to judge one creative</b> = 50,000 impressions at the campaign’s own CPM.</div>
+        <div><b>Needed</b> = weekly budget ÷ cost per creative, rounded down, between 3 and 50; 0 when the campaign is paused or no SKU passes the stock rule.</div>
+        <div><b>Live now</b> = creatives with at least ₹100 spend in the last 7 days. <b>Gap</b> = needed − live now.</div>
+        <div><b>New each week</b> = 25% of needed, plus half of a positive gap in W1 and W2. Every scheduled SKU gets at least 1, heroes at least 2, the rest by 30-day turnover share.</div>
+        <div><b>SKU eligibility</b> = in-stock rate above 65%; heroes are kept even below it.</div>
+      </div>
+    </div>
+  );
+}

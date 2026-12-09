@@ -20,6 +20,7 @@ const LandingPageAnalysis = dynamic(() => import("./LandingPageAnalysis").then((
 const ShopifyExplorer = dynamic(() => import("./ShopifyExplorer").then((m) => m.ShopifyExplorer), { loading: TabLoading });
 const MetaExplorer = dynamic(() => import("./MetaExplorer").then((m) => m.MetaExplorer), { loading: TabLoading });
 const Cpis = dynamic(() => import("./Cpis").then((m) => m.Cpis), { loading: TabLoading });
+const CpisV2 = dynamic(() => import("./CpisV2").then((m) => m.CpisV2), { loading: TabLoading });
 const MetaHypothesis = dynamic(() => import("./MetaHypothesis").then((m) => m.MetaHypothesis), { loading: TabLoading });
 const ComparativeAnalysis = dynamic(
   () => import("./ComparativeAnalysis").then((m) => m.ComparativeAnalysis),
@@ -62,6 +63,7 @@ const TAB_META: Record<Tab, { label: string; render: () => React.ReactNode }> = 
   "customer-journey": { label: "Customer Journey", render: () => <CustomerJourney /> },
   "landing-page": { label: "Landing Page Analysis", render: () => <LandingPageAnalysis /> },
   cpis: { label: "CPIS", render: () => <Cpis /> },
+  "cpis-v2": { label: "CPIS v2", render: () => <CpisV2 /> },
   "meta-hypothesis": { label: "Meta Hypothesis", render: () => <MetaHypothesis /> },
   "untested-assets": { label: "Untested Assets", render: () => <UntestedAssets /> },
   "campaign-tracker": { label: "Campaign Tracker", render: () => <CampaignTracker /> },

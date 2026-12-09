@@ -17126,3 +17126,128 @@ async def post_kwikchat_upload(
         account=account, files=names, written=written, skipped=skipped,
         days=results, updated_to=mine.updated_to if mine else None,
         rebuilt_days=len(to_write) - len(held), held_days=held, message=msg)
+
+
+# ── CPIS v2: creatives each testing campaign needs, by SKU and week ──
+# The rules and the campaign -> SKU plan live in app/services/cpis_v2.py.
+
+class CpisV2Campaign(BaseModel):
+    label: str
+    campaign_id: str
+    campaign_name: str | None
+    account_name: str | None
+    daily_budget: float
+    weekly_budget: float
+    cpm: float | None
+    cost_per_creative: float | None
+    needed: int
+    live_now: int
+    gap: int
+    status: str
+    note: str
+
+
+class CpisV2Sku(BaseModel):
+    label: str
+    campaign_id: str
+    master_sku: str
+    product_name: str | None
+    slot: str
+    stock_rate: float | None
+    stock_units: int
+    eligible: bool
+    live_creatives: int
+    weeks: list[int]
+    total: int
+
+
+class CpisV2Response(BaseModel):
+    campaigns: list[CpisV2Campaign]
+    skus: list[CpisV2Sku]
+    week_starts: list[date]
+    cpm_from: date
+    cpm_to: date
+    live_from: date
+    live_to: date
+    stock_as_of: date | None
+
+
+@router.get("/cpis-v2", response_model=CpisV2Response)
+@cached_analytics(until_nightly=True)
+async def get_cpis_v2(session: SessionDep) -> CpisV2Response:
+    from app.services import cpis_v2 as v2
+
+    yesterday = date.today() - timedelta(days=1)
+    cpm_from, live_from = yesterday - timedelta(days=29), yesterday - timedelta(days=6)
+    ids = [c[1] for c in v2.CAMPAIGNS]
+    all_skus = sorted({s for c in v2.CAMPAIGNS for s, _ in c[2]})
+
+    async def rows(sql: str, **p):
+        return (await session.execute(text(sql), p)).mappings().all()
+
+    camp = {r["campaign_id"]: r for r in await rows(
+        "SELECT c.campaign_id, c.campaign_name, c.account_name, c.campaign_effective_status AS status, "
+        # Meta stores budgets in paise.
+        "COALESCE(c.daily_budget, 0) / 100.0 AS daily_budget, "
+        "(SELECT SUM(i.spend) / NULLIF(SUM(i.impressions), 0) * 1000 "
+        "   FROM public.insights_daily_by_campaign i "
+        "  WHERE i.campaign_id = c.campaign_id AND i.day BETWEEN :f AND :t) AS cpm "
+        "FROM public.meta_campaigns c WHERE c.campaign_id = ANY(:ids)",
+        ids=ids, f=cpm_from, t=yesterday)}
+    # A creative is live when its ads in the campaign spent >= the floor in 7 days.
+    live_sql = (
+        "FROM (SELECT s.campaign_id, m.asset_id, MAX(p.master_sku) AS master_sku "
+        "        FROM public.insights_daily_by_ad i "
+        "        JOIN public.ad_performance_summary s ON s.ad_id = i.ad_id "
+        "        JOIN public.ad_asset_map m ON m.ad_id = i.ad_id "
+        "        LEFT JOIN public.ad_product_map p ON p.ad_id = i.ad_id "
+        "       WHERE i.day BETWEEN :f AND :t AND s.campaign_id = ANY(:ids) "
+        "       GROUP BY 1, 2 HAVING SUM(i.spend) >= :floor) x ")
+    lp = dict(ids=ids, f=live_from, t=yesterday, floor=v2.LIVE_SPEND_FLOOR)
+    live = {r["campaign_id"]: r["n"] for r in await rows(
+        "SELECT campaign_id, COUNT(*) AS n " + live_sql + "GROUP BY 1", **lp)}
+    live_sku = {(r["campaign_id"], r["master_sku"]): r["n"] for r in await rows(
+        "SELECT campaign_id, master_sku, COUNT(*) AS n " + live_sql + "GROUP BY 1, 2", **lp)}
+    sku = {r["master_sku"]: r for r in await rows(
+        "SELECT v.master_sku, MAX(v.as_of_date) AS as_of, "
+        "ROUND(100.0 * COUNT(*) FILTER (WHERE v.in_stock) / COUNT(*), 1) AS stock_rate, "
+        "SUM(GREATEST(v.units, 0)) AS units, "
+        "(SELECT x.product_name FROM public.cpis_sku_context x WHERE x.master_sku = v.master_sku) AS product_name, "
+        "(SELECT COALESCE(SUM(d.revenue), 0) FROM public.sku_sales_daily d "
+        "  WHERE d.master_sku = v.master_sku AND d.day BETWEEN :f AND :t) AS turnover "
+        "FROM public.inventory_variant_current v "
+        "WHERE v.master_sku = ANY(:skus) AND v.product_status = 'ACTIVE' GROUP BY 1",
+        skus=all_skus, f=cpm_from, t=yesterday)}
+
+    campaigns: list[CpisV2Campaign] = []
+    skus: list[CpisV2Sku] = []
+    for label, cid, plan_skus, note in v2.CAMPAIGNS:
+        c = camp.get(cid) or {}
+        ok = [(s, slot, float((sku.get(s) or {}).get("turnover") or 0))
+              for s, slot in plan_skus
+              if v2.eligible(slot, float(sku[s]["stock_rate"]) if s in sku else None)]
+        daily = float(c.get("daily_budget") or 0)
+        cpm = float(c["cpm"]) if c.get("cpm") else None
+        needed, status = v2.creatives_needed(
+            daily * 7, cpm, paused=c.get("status") != "ACTIVE", has_eligible_sku=bool(ok))
+        live_now = int(live.get(cid, 0))
+        gap = needed - live_now if needed else 0
+        campaigns.append(CpisV2Campaign(
+            label=label, campaign_id=cid, campaign_name=c.get("campaign_name"),
+            account_name=c.get("account_name"), daily_budget=daily, weekly_budget=daily * 7,
+            cpm=cpm, cost_per_creative=v2.IMPRESSIONS_TO_JUDGE / 1000 * cpm if cpm else None,
+            needed=needed, live_now=live_now, gap=gap, status=status, note=note))
+        plan = v2.weekly_plan(needed, gap, ok)
+        for s, slot in plan_skus:
+            info = sku.get(s) or {}
+            weeks = plan.get(s, [0, 0, 0, 0])
+            skus.append(CpisV2Sku(
+                label=label, campaign_id=cid, master_sku=s, product_name=info.get("product_name"),
+                slot=slot, stock_rate=float(info["stock_rate"]) if info else None,
+                stock_units=int(info.get("units") or 0), eligible=s in plan,
+                live_creatives=int(live_sku.get((cid, s), 0)), weeks=weeks, total=sum(weeks)))
+    return CpisV2Response(
+        campaigns=campaigns, skus=skus,
+        week_starts=[v2.PLAN_START + timedelta(days=7 * i) for i in range(4)],
+        cpm_from=cpm_from, cpm_to=yesterday, live_from=live_from, live_to=yesterday,
+        stock_as_of=max((r["as_of"] for r in sku.values()), default=None))
