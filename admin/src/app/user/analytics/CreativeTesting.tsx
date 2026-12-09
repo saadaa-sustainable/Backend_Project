@@ -738,9 +738,10 @@ function iso(d: Date) {
 }
 // Spend split: three creative types by three test sets.
 const SPLIT_MEDIA = [
-  { key: "graphic", label: "GAD", color: theme.infoMid },
-  { key: "video", label: "Video", color: theme.warningMid },
-  { key: "influencer", label: "SIF", color: theme.accentPurple },
+  // The section's own inks: Vienna blue, the ochre kept for data fills, and the theme's pink.
+  { key: "graphic", label: "GAD", color: CT.gold },
+  { key: "video", label: "Video", color: CT.goldFill },
+  { key: "influencer", label: "SIF", color: theme.accentPink },
 ] as const;
 const SPLIT_KINDS = [
   { key: "new", label: "New creatives" },
@@ -803,31 +804,31 @@ function SpendSplit({ rows, metaSpend, matchedSpend, from, to }: {
   ];
 
   return (
-    <div className="mt-4 rounded-md border border-border-soft bg-bg-white p-4">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="text-[11px] text-text-tertiary">{from} to {to} · follows the filters above</div>
-        <div className="flex overflow-hidden rounded border border-border-soft text-[12px]" role="group" aria-label="Show spend or count">
-          {(["spend", "count"] as const).map((m) => (
-            <button key={m} type="button" onClick={() => setMode(m)} aria-pressed={mode === m}
-                    className={`px-3 py-1 ${mode === m ? "bg-text-primary text-bg-white" : "text-text-secondary"}`}>
-              {m === "spend" ? "Spend" : "Count"}
-            </button>
-          ))}
+    <div data-spend-split className="mt-4 border-t border-border-primary pt-4">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <FieldLabel>Spend split · {from} to {to}</FieldLabel>
+        <div className="flex items-center gap-2">
+          <FieldLabel className="!inline">Show</FieldLabel>
+          <Segmented
+            options={[{ value: "spend", label: "Spend" }, { value: "count", label: "Count" }]}
+            value={mode}
+            onChange={(v) => setMode(v as "spend" | "count")}
+          />
         </div>
       </div>
 
-      <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         {tiles.map(([label, value, sub]) => (
-          <div key={label} className="rounded border border-border-soft px-3 py-2">
-            <div className="text-[11px] uppercase tracking-wide text-text-tertiary">{label}</div>
-            <div className="text-[16px] font-semibold tabular-nums text-text-primary">{value}</div>
-            <div className="text-[11px] text-text-secondary">{sub}</div>
+          <div key={label} className="border border-border-primary bg-bg-white px-3 py-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.07em] text-text-tertiary">{label}</div>
+            <div className="mt-1 text-[20px] font-medium leading-none tabular-nums text-text-primary">{value}</div>
+            <div className="mt-1.5 text-[11px] text-text-tertiary">{sub}</div>
           </div>
         ))}
       </div>
 
       {/* Spend: the whole of Meta's spend. Count: the creatives in this section. */}
-      <div className="mt-3 flex h-3 w-full gap-[2px] overflow-hidden rounded" role="img"
+      <div className="mt-3 flex h-3 w-full gap-[2px]" role="img"
            aria-label={segments.map((s) => `${s.label} ${pctOf(s.value, segTotal)}`).join(", ")}>
         {segments.filter((s) => s.value > 0).map((s) => (
           <div key={s.label} title={`${s.label}: ${segText(s.value)} · ${pctOf(s.value, segTotal)}`}
@@ -837,20 +838,20 @@ function SpendSplit({ rows, metaSpend, matchedSpend, from, to }: {
       <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[11.5px] text-text-secondary">
         {segments.map((s) => (
           <span key={s.label} className="flex items-center gap-1.5">
-            <i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: s.color }} />
+            <i className="inline-block h-2.5 w-2.5 " style={{ backgroundColor: s.color }} />
             {s.label} <b className="tabular-nums text-text-primary">{segText(s.value)}</b> · {pctOf(s.value, segTotal)}
           </span>
         ))}
       </div>
 
-      <div className="mt-4 overflow-x-auto">
+      <div className="mt-4 overflow-x-auto border border-border-primary bg-bg-white">
         <table className="w-full border-collapse text-[12.5px]">
           <thead>
-            <tr className="text-left text-[11px] uppercase tracking-wide text-text-tertiary">
-              <th className="border-b border-border-soft px-3 py-2 font-medium">Set</th>
+            <tr className="text-left text-[10px] font-semibold uppercase tracking-[0.07em] text-text-tertiary">
+              <th className="border-b border-border-primary px-3 py-2 ">Set</th>
               {cols.map((c) => (
-                <th key={c.key} className="border-b border-l border-border-soft px-3 py-2 text-right font-medium">
-                  {c.color && <i className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: c.color }} />}
+                <th key={c.key} className="border-b border-l border-border-primary px-3 py-2 text-right">
+                  {c.color && <i className="mr-1.5 inline-block h-2.5 w-2.5 " style={{ backgroundColor: c.color }} />}
                   {c.label}
                 </th>
               ))}
@@ -858,13 +859,13 @@ function SpendSplit({ rows, metaSpend, matchedSpend, from, to }: {
           </thead>
           <tbody>
             {lines.map((ln) => (
-              <tr key={ln.key} className={ln.key === "all" ? "bg-bg-muted font-semibold" : ""}>
-                <td className="border-b border-border-soft px-3 py-2 align-top">{ln.label}</td>
+              <tr key={ln.key} className={ln.key === "all" ? "bg-bg-surface font-semibold" : ""}>
+                <td className="border-b border-border-primary px-3 py-2 align-top">{ln.label}</td>
                 {cols.map((c) => {
                   const v = cell(ln.key, c.key);
                   const n = v.spent + v.idle;
                   return (
-                    <td key={c.key} className="border-b border-l border-border-soft px-3 py-2 text-right align-top tabular-nums">
+                    <td key={c.key} className="border-b border-l border-border-primary px-3 py-2 text-right align-top tabular-nums">
                       {bySpend ? (
                         <div>{fmtMoney(v.spend)} <span className="font-normal text-text-tertiary">· {share(v.spend)}</span></div>
                       ) : (
