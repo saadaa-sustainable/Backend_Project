@@ -10647,6 +10647,13 @@ class CreativeTestingResponse(BaseModel):
     #: That is not the same as never having run -- see _CT_UNMATCHED_SQL. NOT
     #: windowed -- see _CT_UNMATCHED_SQL.
     unmatched_counts: dict[str, int] = {}
+    #: Everything Meta spent in the window (in the one account, when an
+    #: account is asked for), matched to a creative or not. What the
+    #: section's own spend is a share of.
+    meta_total_spend: float = 0.0
+    #: The part of that spend on ads the ad map ties to any registered
+    #: creative, whether or not the creative is in this section.
+    meta_matched_spend: float = 0.0
 
 
 #: Fields the Creative Testing multi-filter can match on. Asset grain,
@@ -10870,7 +10877,24 @@ async def get_creative_testing(
         f"{_CT_BASE}{base_where}{kind_where} GROUP BY 1"
         ") categories), '{}'::jsonb) AS category_counts, "
         f"(SELECT to_jsonb(t) FROM ({totals_sql}) t) AS totals, "
-        f"(SELECT to_jsonb(u) FROM ({_CT_UNMATCHED_SQL}) u) AS unmatched_counts"
+        f"(SELECT to_jsonb(u) FROM ({_CT_UNMATCHED_SQL}) u) AS unmatched_counts, "
+        # Same statement on purpose: one round trip, one snapshot.
+        # Wrapped like every other panel: (SELECT .. FROM (subquery) x).
+        "(SELECT COALESCE(SUM(m.spend), 0) FROM ("
+        "SELECT i.spend FROM public.insights_daily_by_ad i "
+        "WHERE i.day BETWEEN :from_date AND :to_date"
+        + (" AND EXISTS (SELECT 1 FROM public.ad_performance_summary s "
+           "WHERE s.ad_id = i.ad_id AND s.account_name = :account_name)"
+           if account_name else "")
+        + ") m) AS meta_total_spend, "
+        "(SELECT COALESCE(SUM(m.spend), 0) FROM ("
+        "SELECT i.spend FROM public.insights_daily_by_ad i "
+        "WHERE i.day BETWEEN :from_date AND :to_date "
+        "AND EXISTS (SELECT 1 FROM public.ad_asset_map am WHERE am.ad_id = i.ad_id)"
+        + (" AND EXISTS (SELECT 1 FROM public.ad_performance_summary s "
+           "WHERE s.ad_id = i.ad_id AND s.account_name = :account_name)"
+           if account_name else "")
+        + ") m) AS meta_matched_spend"
     )
     result = (await session.execute(
         text(sql), {**params, "limit": limit, "offset": offset},
@@ -10880,6 +10904,9 @@ async def get_creative_testing(
     values = {k: json.loads(v) if isinstance(v, str) else v for k, v in result.items()}
     totals = CreativeTestingTotals(**values["totals"])
     return CreativeTestingResponse(
+        # .get for the same reason as unmatched_counts below.
+        meta_total_spend=float(values.get("meta_total_spend") or 0),
+        meta_matched_spend=float(values.get("meta_matched_spend") or 0),
         rows=values["rows"], total=totals.assets, totals=totals,
         category_counts=values["category_counts"],
         # Seeded so a bucket with no assets still renders its tab at zero
