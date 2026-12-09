@@ -15347,6 +15347,7 @@ SELECT t.ad_id,
        MAX(sn.seen_share)                                      AS seen_share,
        MAX(l.ad_name)                                          AS ad_name,
        MAX(l.campaign_name)                                    AS campaign_name,
+       MAX(l.account_name)                                     AS account_name,
        MAX(COALESCE(m.landing_page_url, g.landing_page_url))   AS landing_page_url,
        {_LANDING_ADS_MEASURES}
   FROM public.hourly_ad_tracker t
@@ -15380,6 +15381,8 @@ class LandingAdRow(BaseModel):
     ad_id: str = ""
     ad_name: str | None = None
     campaign_name: str | None = None
+    #: The Meta ad account the ad runs in.
+    account_name: str | None = None
     #: From the ad map: the creative's own URL, else the Ads Manager
     #: export. None when the ad is in neither.
     landing_page_url: str | None = None

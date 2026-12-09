@@ -4022,6 +4022,8 @@ export interface LandingAdRow {
   ad_id: string;
   ad_name: string | null;
   campaign_name: string | null;
+  /** The Meta ad account the ad runs in. */
+  account_name: string | null;
   /** The page the ad map names for the ad. Null when the ad is unmapped. */
   landing_page_path: string | null;
   spend: number;
