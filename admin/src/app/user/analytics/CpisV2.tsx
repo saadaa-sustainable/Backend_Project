@@ -68,6 +68,7 @@ export function CpisV2() {
             <thead>
               <tr>
                 <th className={`${th} text-left`}>Campaign</th>
+                <th className={`${th} text-left`}>Campaign name</th>
                 <th className={`${th} text-left`}>Account</th>
                 {["Daily budget", "Weekly budget", "CPM", "Cost / creative", "Needed", "Live now", "Gap"].map((h) => (
                   <th key={h} className={`${th} text-right`}>{h}</th>
@@ -93,6 +94,7 @@ export function CpisV2() {
                       <div className="font-medium text-text-primary">{c.label}</div>
                       {c.note && <div className="text-[11px] text-text-tertiary">{c.note}</div>}
                     </td>
+                    <td rowSpan={span} className={`${td} text-left align-top text-text-secondary`} title={c.campaign_id}>{c.campaign_name ?? "—"}</td>
                     <td rowSpan={span} className={`${td} text-left align-top text-text-secondary`}>{c.account_name ?? "—"}</td>
                     <td rowSpan={span} className={`${td} text-right align-top`}>{inr(c.daily_budget)}</td>
                     <td rowSpan={span} className={`${td} text-right align-top`}>{inr(c.weekly_budget)}</td>
@@ -137,7 +139,7 @@ export function CpisV2() {
                 ));
               })}
               <tr className="bg-bg-surface font-semibold">
-                <td className={`${td} text-left`} colSpan={2}>Total</td>
+                <td className={`${td} text-left`} colSpan={3}>Total</td>
                 <td className={`${td} text-right`}>{inr(sum((c) => c.daily_budget))}</td>
                 <td className={`${td} text-right`}>{inr(sum((c) => c.weekly_budget))}</td>
                 <td className={td} colSpan={2} />
