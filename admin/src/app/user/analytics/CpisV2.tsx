@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { fetchCpisV2, type CpisV2Campaign, type CpisV2Response } from "@/lib/api";
-import { FieldLabel, SectionHeader } from "./SectionChrome";
+import { FieldLabel } from "./SectionChrome";
 
 const inr = (n: number | null) => (n === null ? "—" : "₹" + Math.round(n).toLocaleString("en-IN"));
 const num = (n: number) => n.toLocaleString("en-IN");
@@ -27,6 +27,7 @@ const foot = "sticky bottom-0 z-[6] border-t bg-bg-surface";
 export function CpisV2() {
   const [data, setData] = useState<CpisV2Response | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [rulesOpen, setRulesOpen] = useState(false);
   useEffect(() => {
     fetchCpisV2().then(setData).catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
@@ -54,7 +55,40 @@ export function CpisV2() {
 
   return (
     <div className="flex flex-col gap-4">
-      <SectionHeader title="CPIS v2 · creatives to make" />
+      {/* The section's own header markup, so the (i) can sit beside the title. */}
+      <div className="flex items-center gap-2 border-b border-border-primary pb-2.5">
+        <h2 className="m-0 text-[18px] font-semibold tracking-[-0.02em] text-text-primary">CPIS v2 · creatives to make</h2>
+        <span className="relative inline-block">
+          <button
+            type="button"
+            aria-label="How the numbers are made"
+            aria-expanded={rulesOpen}
+            onClick={() => setRulesOpen((v) => !v)}
+            className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-full border text-[11px] font-semibold leading-none ${
+              rulesOpen ? "border-text-primary bg-text-primary text-bg-white" : "border-text-tertiary bg-bg-white text-text-primary"
+            }`}
+          >
+            i
+          </button>
+          {rulesOpen && (
+            <>
+              {/* Click-away: anywhere outside closes it. */}
+              <div className="fixed inset-0 z-30" onClick={() => setRulesOpen(false)} />
+              <div role="dialog" aria-label="How the numbers are made"
+                   className="absolute left-0 top-7 z-40 w-[min(46rem,80vw)] border border-border-primary bg-bg-white px-4 py-3 text-[12px] font-normal leading-relaxed text-text-secondary shadow-lg">
+                <FieldLabel className="mb-1.5">How the numbers are made</FieldLabel>
+<div><b>Weekly budget</b> = daily budget × 7. <b>Cost to judge one creative</b> = 50,000 impressions at the campaign’s own CPM.</div>
+                <div><b>Needed</b> = weekly budget ÷ cost per creative, rounded down, between 3 and 50; 0 when the campaign is paused or no SKU passes the stock rule.</div>
+                <div><b>Live now</b> = creatives with at least ₹100 spend in the last 7 days. Ads with no creative id are not creatives here; they are counted beside it.</div>
+                <div><b>Judged</b> = 50,000 or more lifetime impressions across every ad that carried the creative. <b>Under test</b> = below that: <b>new</b> when its first ad is within the last 30 days, <b>old</b> otherwise.</div>
+                <div><b>Gap</b> = needed − under test. A judged creative no longer needs judging, so it does not count against the campaign’s number.</div>
+                <div><b>New each week</b> = 25% of needed, plus half of a positive gap in W1 and W2. Every scheduled SKU gets at least 1, heroes at least 2, the rest by 30-day turnover share.</div>
+                <div><b>SKU eligibility</b> = in-stock rate above 65%; heroes are kept even below it.</div>
+              </div>
+            </>
+          )}
+        </span>
+      </div>
 
       <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-7">
         {tiles.map(([label, value, sub]) => (
@@ -173,16 +207,6 @@ export function CpisV2() {
         </div>
       </div>
 
-      <div className="border border-border-primary bg-bg-white px-4 py-3 text-[12px] leading-relaxed text-text-secondary">
-        <FieldLabel className="mb-1.5">How the numbers are made</FieldLabel>
-        <div><b>Weekly budget</b> = daily budget × 7. <b>Cost to judge one creative</b> = 50,000 impressions at the campaign’s own CPM.</div>
-        <div><b>Needed</b> = weekly budget ÷ cost per creative, rounded down, between 3 and 50; 0 when the campaign is paused or no SKU passes the stock rule.</div>
-        <div><b>Live now</b> = creatives with at least ₹100 spend in the last 7 days. Ads with no creative id are not creatives here; they are counted beside it.</div>
-        <div><b>Judged</b> = 50,000 or more lifetime impressions across every ad that carried the creative. <b>Under test</b> = below that: <b>new</b> when its first ad is within the last 30 days, <b>old</b> otherwise.</div>
-        <div><b>Gap</b> = needed − under test. A judged creative no longer needs judging, so it does not count against the campaign’s number.</div>
-        <div><b>New each week</b> = 25% of needed, plus half of a positive gap in W1 and W2. Every scheduled SKU gets at least 1, heroes at least 2, the rest by 30-day turnover share.</div>
-        <div><b>SKU eligibility</b> = in-stock rate above 65%; heroes are kept even below it.</div>
-      </div>
     </div>
   );
 }
