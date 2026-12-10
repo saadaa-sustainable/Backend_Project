@@ -17151,10 +17151,10 @@ class CpisV2Campaign(BaseModel):
     note: str
     #: Meta's own status for the campaign (ACTIVE / PAUSED / ...).
     meta_status: str | None
-    #: False for a campaign Meta has but the creative plan does not: its
-    #: budget and live creatives are shown, with no number to make.
-    in_plan: bool
     spend_7d: float
+    #: New creatives for W1..W4: the sum of the campaign's SKU rows, or
+    #: the campaign's own weekly numbers when it has no SKU list.
+    weeks: list[int]
 
 
 class CpisV2Sku(BaseModel):
@@ -17273,20 +17273,26 @@ async def get_cpis_v2(
     for label, cid, plan_skus, note in v2.CAMPAIGNS + [
             (c["campaign_name"] or c["campaign_id"], c["campaign_id"], [], "") for c in others]:
         c = camp.get(cid) or {}
-        in_plan = cid in planned
         ok = [(s, slot, float((sku.get(s) or {}).get("turnover") or 0))
               for s, slot in plan_skus
               if v2.eligible(slot, float(sku[s]["stock_rate"]) if s in sku else None)]
         daily = float(c.get("daily_budget") or 0)
         cpm = float(c["cpm"]) if c.get("cpm") else None
         needed, status = v2.creatives_needed(
-            daily * 7, cpm, paused=c.get("status") != "ACTIVE", has_eligible_sku=bool(ok))
-        if not in_plan:
-            needed, status = 0, "Not in the creative plan"
+            daily * 7, cpm, paused=c.get("status") != "ACTIVE",
+            # No SKU list means no stock rule to fail: judge on budget alone.
+            has_eligible_sku=bool(ok) or not plan_skus)
+        if needed and not float(c.get("spend_7d") or 0):
+            # Switched on in Meta but delivering nothing: no budget is
+            # being spent, so there is nothing to judge creatives with.
+            needed, status = 0, "Not spending"
         lv = live.get(cid) or {}
         live_now, judged, test_new = int(lv.get("n") or 0), int(lv.get("judged") or 0), int(lv.get("test_new") or 0)
         under_test = live_now - judged
         gap = needed - under_test if needed else 0
+        plan = v2.weekly_plan(needed, gap, ok)
+        weeks = ([sum(w[i] for w in plan.values()) for i in range(4)] if plan_skus
+                 else v2.weekly_totals(needed, gap))
         campaigns.append(CpisV2Campaign(
             label=label, campaign_id=cid, campaign_name=c.get("campaign_name"),
             account_name=c.get("account_name"), daily_budget=daily, weekly_budget=daily * 7,
@@ -17294,8 +17300,7 @@ async def get_cpis_v2(
             needed=needed, live_now=live_now, under_test_new=test_new,
             under_test_old=under_test - test_new, judged=judged,
             gap=gap, status=status, note=note, meta_status=c.get("status"),
-            in_plan=in_plan, spend_7d=float(c.get("spend_7d") or 0)))
-        plan = v2.weekly_plan(needed, gap, ok)
+            spend_7d=float(c.get("spend_7d") or 0), weeks=weeks))
         for s, slot in plan_skus:
             info = sku.get(s) or {}
             weeks = plan.get(s, [0, 0, 0, 0])

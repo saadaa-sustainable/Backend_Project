@@ -1,7 +1,14 @@
 """The CPIS v2 rules, checked against rows of the team's December sheet."""
 from datetime import date
 
-from app.services.cpis_v2 import creatives_needed, eligible, plan_month, week_starts, weekly_plan
+from app.services.cpis_v2 import (
+    creatives_needed, eligible, plan_month, week_starts, weekly_plan, weekly_totals)
+
+
+def test_a_campaign_without_skus_still_gets_weekly_numbers():
+    assert weekly_totals(45, 22) == [23, 23, 12, 12]
+    assert weekly_totals(10, -4) == [3, 3, 3, 3]
+    assert weekly_totals(0, 0) == [0, 0, 0, 0]
 
 
 def test_weeks_are_the_first_four_mondays():

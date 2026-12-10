@@ -40,21 +40,20 @@ export function CpisV2() {
   const { skus } = data;
   const isActive = (c: CpisV2Campaign) => c.meta_status === "ACTIVE";
   const campaigns = data.campaigns.filter((c) =>
-    show === "all" ? true : show === "plan" ? c.in_plan : show === "active" ? isActive(c) : !isActive(c));
+    show === "all" ? true : show === "active" ? isActive(c) : !isActive(c));
   const count = (f: (c: CpisV2Campaign) => boolean) => data.campaigns.filter(f).length;
   const sum = (f: (c: CpisV2Campaign) => number) => campaigns.reduce((a, c) => a + f(c), 0);
-  const byWeek = [0, 1, 2, 3].map((i) => skus.reduce((a, s) => a + s.weeks[i], 0));
+  const byWeek = [0, 1, 2, 3].map((i) => data.campaigns.reduce((a, c) => a + c.weeks[i], 0));
   const weekLabel = (i: number) => {
     const d = new Date(data.week_starts[i] + "T00:00:00");
     return `W${i + 1} · ${d.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`;
   };
   // Creative tiles cover the plan's campaigns; the budget tile covers every active campaign.
-  // The totals row follows the Show filter; the tiles do not.
-  const shownIds = new Set(campaigns.map((c) => c.campaign_id));
-  const shownWeek = [0, 1, 2, 3].map((i) => skus.reduce((a, s) => a + (shownIds.has(s.campaign_id) ? s.weeks[i] : 0), 0));
-  const planSum = (f: (c: CpisV2Campaign) => number) => data.campaigns.filter((c) => c.in_plan).reduce((a, c) => a + f(c), 0);
+  // The totals row follows the Show filter; the tiles cover every campaign.
+  const shownWeek = [0, 1, 2, 3].map((i) => campaigns.reduce((a, c) => a + c.weeks[i], 0));
+  const planSum = (f: (c: CpisV2Campaign) => number) => data.campaigns.reduce((a, c) => a + f(c), 0);
   const tiles: [string, string, string][] = [
-    ["Creatives needed", num(planSum((c) => c.needed)), "across the creative plan’s campaigns"],
+    ["Creatives needed", num(planSum((c) => c.needed)), "across all active campaigns"],
     ["Live now", num(planSum((c) => c.live_now)), `≥ ₹100 spend, ${data.live_from} to ${data.live_to}`],
     ["Under test", num(planSum((c) => c.under_test_new + c.under_test_old)),
       `${num(planSum((c) => c.under_test_new))} new · ${num(planSum((c) => c.under_test_old))} old · ${num(planSum((c) => c.judged))} judged`],
@@ -90,7 +89,7 @@ export function CpisV2() {
                    className="absolute left-0 top-7 z-40 w-[min(46rem,80vw)] border border-border-primary bg-bg-white px-4 py-3 text-[12px] font-normal leading-relaxed text-text-secondary shadow-lg">
                 <FieldLabel className="mb-1.5">How the numbers are made</FieldLabel>
 <div><b>Weekly budget</b> = daily budget × 7. <b>Cost to judge one creative</b> = 50,000 impressions at the campaign’s own CPM.</div>
-                <div><b>Needed</b> = weekly budget ÷ cost per creative, rounded down, between 3 and 50; 0 when the campaign is paused or no SKU passes the stock rule.</div>
+                <div><b>Needed</b> = weekly budget ÷ cost per creative, rounded down, between 3 and 50; 0 when the campaign is paused, spent nothing in the last 7 days, or no SKU passes the stock rule. Every campaign is judged; one with no SKU list is judged on its budget alone.</div>
                 <div><b>Live now</b> = creatives with at least ₹100 spend in the last 7 days.</div>
                 <div><b>Judged</b> = 50,000 or more lifetime impressions across every ad that carried the creative. <b>Under test</b> = below that: <b>new</b> when its first ad is within the last 30 days, <b>old</b> otherwise.</div>
                 <div><b>Gap</b> = needed − under test. A judged creative no longer needs judging, so it does not count against the campaign’s number.</div>
@@ -142,7 +141,6 @@ export function CpisV2() {
                 { value: "all", label: `All ${data.campaigns.length}` },
                 { value: "active", label: `Active ${count(isActive)}` },
                 { value: "paused", label: `Paused ${count((c) => !isActive(c))}` },
-                { value: "plan", label: `In creative plan ${count((c) => c.in_plan)}` },
               ]}
               value={show}
               onChange={setShow}
@@ -196,7 +194,7 @@ export function CpisV2() {
                     <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{inr(c.spend_7d)}</div></td>
                     <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{c.cpm === null ? "—" : "₹" + c.cpm.toFixed(2)}</div></td>
                     <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{inr(c.cost_per_creative)}</div></td>
-                    <td rowSpan={span} className={`${td} text-right align-top font-semibold`}><div className="sticky top-10">{c.in_plan ? c.needed : "—"}</div></td>
+                    <td rowSpan={span} className={`${td} text-right align-top font-semibold`}><div className="sticky top-10">{c.needed}</div></td>
                     <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{c.live_now}</div></td>
                     <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{c.under_test_new}</div></td>
                     <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{c.under_test_old}</div></td>
@@ -212,7 +210,11 @@ export function CpisV2() {
                   return [
                     <tr key={c.campaign_id}>
                       {head}
-                      <td className={`${td} text-left text-text-tertiary`} colSpan={10}>{c.in_plan ? "No SKU scheduled" : "—"}</td>
+                      <td className={`${td} text-left text-text-tertiary`} colSpan={5}>No SKU list · numbers are for the campaign</td>
+                      {c.weeks.map((w, i) => (
+                        <td key={i} className={`${td} text-right ${w ? "font-semibold" : "text-text-tertiary"}`}>{w || "·"}</td>
+                      ))}
+                      <td className={`${td} text-right font-semibold`}>{c.weeks.reduce((a, b) => a + b, 0)}</td>
                     </tr>,
                   ];
                 }

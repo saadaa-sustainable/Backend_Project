@@ -20,8 +20,10 @@ The rules are the team's "Creative Testing" method:
   weeks              = heroes every week; rotation A in W1 + W3; B in W2 + W4;
                        W1..W4 are the first four Mondays of the plan month
 
-Which SKUs sit in which campaign, and their hero / rotation slot, is a
-planning decision the data cannot derive, so it lives here.
+Every campaign gets its number. Which SKUs sit in which campaign, and
+their hero / rotation slot, is a planning decision the data cannot
+derive, so it lives here; a campaign with no SKU list is judged on its
+budget alone and its new creatives are given per week, not per SKU.
 """
 from __future__ import annotations
 
@@ -94,6 +96,16 @@ def creatives_needed(weekly_budget: float, cpm: float | None,
     if raw > MAX_CREATIVES:
         return MAX_CREATIVES, f"Maximum {MAX_CREATIVES} applied"
     return raw, "Active"
+
+
+def weekly_totals(needed: int, gap: int) -> list[int]:
+    """New creatives for W1..W4 of a campaign that has no SKU list to
+    split them across: 25% of needed, plus half of a positive gap in W1 and W2."""
+    if needed <= 0:
+        return [0, 0, 0, 0]
+    base = math.ceil(needed * 0.25)
+    extra = math.ceil(gap / 2) if gap > 0 else 0
+    return [base + extra, base + extra, base, base]
 
 
 def weekly_plan(needed: int, gap: int,
