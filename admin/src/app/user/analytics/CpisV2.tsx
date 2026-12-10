@@ -115,9 +115,16 @@ export function CpisV2() {
 
       <div>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <FieldLabel>
-            Campaigns and the new creatives to make · CPM from {data.cpm_from} to {data.cpm_to} · stock as of {data.stock_as_of ?? "—"}
-          </FieldLabel>
+          {/* Same source colours as the Landing Pages tables: Meta blue, Shopify green. */}
+          <div className="flex flex-wrap items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.08em]">
+            <span className="text-text-primary">Campaigns and the new creatives to make</span>
+            <span className="border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-info-text" title="From Meta Ads">
+              CPM from {data.cpm_from} to {data.cpm_to}
+            </span>
+            <span className="border border-green-500/30 bg-green-500/10 px-2 py-0.5 text-success-text" title="From Shopify inventory">
+              Stock as of {data.stock_as_of ?? "—"}
+            </span>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <FieldLabel className="!inline">Plan month</FieldLabel>
             <Segmented
