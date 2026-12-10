@@ -12,7 +12,7 @@ const SLOT = { hero: "Hero · every week", A: "Rotation A · W1 + W3", B: "Rotat
 function action(c: CpisV2Campaign): string {
   if (!c.needed) return c.status;
   if (c.gap > 0) return `Make ${c.gap} more`;
-  if (c.gap < 0) return `Pause the ${-c.gap} weakest`;
+  if (c.gap < 0) return `Pause the ${-c.gap} weakest under test`;
   return "On target";
 }
 
@@ -39,6 +39,8 @@ export function CpisV2() {
   const tiles: [string, string, string][] = [
     ["Creatives needed", num(sum((c) => c.needed)), "across all campaigns"],
     ["Live now", num(sum((c) => c.live_now)), `≥ ₹100 spend, ${data.live_from} to ${data.live_to}`],
+    ["Under test", num(sum((c) => c.under_test_new + c.under_test_old)),
+      `${num(sum((c) => c.under_test_new))} new · ${num(sum((c) => c.under_test_old))} old · ${num(sum((c) => c.judged))} judged`],
     ["To make", num(sum((c) => Math.max(c.gap, 0))), "campaigns short of creatives"],
     ["To pause", num(sum((c) => Math.max(-c.gap, 0))), "campaigns over their number"],
     ["New creatives, 4 weeks", num(byWeek.reduce((a, b) => a + b, 0)), byWeek.join(" / ")],
@@ -49,7 +51,7 @@ export function CpisV2() {
     <div className="flex flex-col gap-4">
       <SectionHeader title="CPIS v2 · creatives to make" />
 
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-7">
         {tiles.map(([label, value, sub]) => (
           <div key={label} className="border border-border-primary bg-bg-white px-3 py-2.5">
             <div className="text-[10px] font-semibold uppercase tracking-[0.07em] text-text-tertiary">{label}</div>
@@ -70,7 +72,8 @@ export function CpisV2() {
                 <th className={`${th} text-left`}>Campaign</th>
                 <th className={`${th} text-left`}>Campaign name</th>
                 <th className={`${th} text-left`}>Account</th>
-                {["Daily budget", "Weekly budget", "CPM", "Cost / creative", "Needed", "Live now", "Gap"].map((h) => (
+                {["Daily budget", "Weekly budget", "CPM", "Cost / creative", "Needed", "Live now", "Under test · new",
+                  "Under test · old", "Judged (50K+)", "Ads without id", "Gap"].map((h) => (
                   <th key={h} className={`${th} text-right`}>{h}</th>
                 ))}
                 <th className={`${th} text-left`}>Recommendation</th>
@@ -102,6 +105,10 @@ export function CpisV2() {
                     <td rowSpan={span} className={`${td} text-right align-top`}>{inr(c.cost_per_creative)}</td>
                     <td rowSpan={span} className={`${td} text-right align-top font-semibold`}>{c.needed}</td>
                     <td rowSpan={span} className={`${td} text-right align-top`}>{c.live_now}</td>
+                    <td rowSpan={span} className={`${td} text-right align-top`}>{c.under_test_new}</td>
+                    <td rowSpan={span} className={`${td} text-right align-top`}>{c.under_test_old}</td>
+                    <td rowSpan={span} className={`${td} text-right align-top text-text-tertiary`}>{c.judged}</td>
+                    <td rowSpan={span} className={`${td} text-right align-top text-text-tertiary`}>{c.unmatched_ads || "·"}</td>
                     <td rowSpan={span} className={`${td} text-right align-top font-semibold`}>{c.needed ? (c.gap > 0 ? `+${c.gap}` : c.gap) : "—"}</td>
                     <td rowSpan={span} className={`${td} text-left align-top`}>
                       <span className={c.needed && c.gap > 0 ? "font-semibold text-text-primary" : "text-text-secondary"}>{action(c)}</span>
@@ -145,6 +152,10 @@ export function CpisV2() {
                 <td className={td} colSpan={2} />
                 <td className={`${td} text-right`}>{sum((c) => c.needed)}</td>
                 <td className={`${td} text-right`}>{sum((c) => c.live_now)}</td>
+                <td className={`${td} text-right`}>{sum((c) => c.under_test_new)}</td>
+                <td className={`${td} text-right`}>{sum((c) => c.under_test_old)}</td>
+                <td className={`${td} text-right`}>{sum((c) => c.judged)}</td>
+                <td className={`${td} text-right`}>{sum((c) => c.unmatched_ads)}</td>
                 <td className={td} colSpan={7} />
                 {byWeek.map((w, i) => <td key={i} className={`${td} text-right`}>{w}</td>)}
                 <td className={`${td} text-right`}>{byWeek.reduce((a, b) => a + b, 0)}</td>
@@ -158,7 +169,9 @@ export function CpisV2() {
         <FieldLabel className="mb-1.5">How the numbers are made</FieldLabel>
         <div><b>Weekly budget</b> = daily budget × 7. <b>Cost to judge one creative</b> = 50,000 impressions at the campaign’s own CPM.</div>
         <div><b>Needed</b> = weekly budget ÷ cost per creative, rounded down, between 3 and 50; 0 when the campaign is paused or no SKU passes the stock rule.</div>
-        <div><b>Live now</b> = creatives with at least ₹100 spend in the last 7 days. <b>Gap</b> = needed − live now.</div>
+        <div><b>Live now</b> = creatives with at least ₹100 spend in the last 7 days. Ads with no creative id are not creatives here; they are counted beside it.</div>
+        <div><b>Judged</b> = 50,000 or more lifetime impressions across every ad that carried the creative. <b>Under test</b> = below that: <b>new</b> when its first ad is within the last 30 days, <b>old</b> otherwise.</div>
+        <div><b>Gap</b> = needed − under test. A judged creative no longer needs judging, so it does not count against the campaign’s number.</div>
         <div><b>New each week</b> = 25% of needed, plus half of a positive gap in W1 and W2. Every scheduled SKU gets at least 1, heroes at least 2, the rest by 30-day turnover share.</div>
         <div><b>SKU eligibility</b> = in-stock rate above 65%; heroes are kept even below it.</div>
       </div>

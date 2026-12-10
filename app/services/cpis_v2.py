@@ -7,8 +7,13 @@ The rules are the team's "Creative Testing" method:
   cost per creative  = 50,000 impressions at the campaign's own CPM
   creatives needed   = floor(weekly budget / cost per creative), 3..50;
                        0 when the campaign is paused or no SKU is eligible
-  live now           = creatives with >= Rs 100 spend in the last 7 days
-  gap                = needed - live now
+  live now           = creatives with >= Rs 100 spend in the last 7 days, split:
+                         judged      50,000+ lifetime impressions, across every
+                                     ad that ever carried the creative
+                         under test  below that; "new" when its first ad is
+                                     within the last 30 days, otherwise "old"
+  gap                = needed - under test. A judged creative no longer
+                       needs judging, so it does not use up the campaign's number.
   new each week      = 25% of needed, plus half of a positive gap in W1 and W2;
                        every scheduled SKU >= 1, heroes >= 2, rest by turnover share
   SKU eligibility    = in-stock rate > 65% (heroes are kept regardless)
@@ -26,6 +31,7 @@ IMPRESSIONS_TO_JUDGE = 50_000
 MIN_CREATIVES, MAX_CREATIVES = 3, 50
 STOCK_RULE_PCT = 65.0
 LIVE_SPEND_FLOOR = 100
+NEW_WITHIN_DAYS = 30
 #: Monday of W1. Move it forward to plan the next four weeks.
 PLAN_START = date(2026, 12, 7)
 

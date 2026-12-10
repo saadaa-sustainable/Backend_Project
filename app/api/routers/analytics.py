@@ -17142,6 +17142,13 @@ class CpisV2Campaign(BaseModel):
     cost_per_creative: float | None
     needed: int
     live_now: int
+    #: live_now = under_test_new + under_test_old + judged.
+    under_test_new: int
+    under_test_old: int
+    judged: int
+    #: Ads over the spend floor that carry no creative id, so they are in
+    #: none of the counts above.
+    unmatched_ads: int
     gap: int
     status: str
     note: str
@@ -17204,8 +17211,27 @@ async def get_cpis_v2(session: SessionDep) -> CpisV2Response:
         "       WHERE i.day BETWEEN :f AND :t AND s.campaign_id = ANY(:ids) "
         "       GROUP BY 1, 2 HAVING SUM(i.spend) >= :floor) x ")
     lp = dict(ids=ids, f=live_from, t=yesterday, floor=v2.LIVE_SPEND_FLOOR)
-    live = {r["campaign_id"]: r["n"] for r in await rows(
-        "SELECT campaign_id, COUNT(*) AS n " + live_sql + "GROUP BY 1", **lp)}
+    # Lifetime impressions and first ad are the creative's, not the
+    # campaign's: the same 50,000 floor Creative Testing splits on.
+    live = {r["campaign_id"]: r for r in await rows(
+        "SELECT x.campaign_id, COUNT(*) AS n, "
+        "COUNT(*) FILTER (WHERE l.imp >= :judge) AS judged, "
+        "COUNT(*) FILTER (WHERE l.imp < :judge AND l.first_ad >= :new_from) AS test_new "
+        + live_sql +
+        "JOIN (SELECT m.asset_id, COALESCE(SUM(i.impressions), 0) AS imp, "
+        "             MIN(m.ad_created_date) AS first_ad "
+        "        FROM public.ad_asset_map m "
+        "        LEFT JOIN public.insights_daily_by_ad i ON i.ad_id = m.ad_id "
+        "       GROUP BY 1) l ON l.asset_id = x.asset_id "
+        "GROUP BY 1", judge=v2.IMPRESSIONS_TO_JUDGE,
+        new_from=yesterday - timedelta(days=v2.NEW_WITHIN_DAYS - 1), **lp)}
+    unmatched = {r["campaign_id"]: r["n"] for r in await rows(
+        "SELECT campaign_id, COUNT(*) AS n FROM ("
+        "SELECT s.campaign_id, i.ad_id FROM public.insights_daily_by_ad i "
+        "  JOIN public.ad_performance_summary s ON s.ad_id = i.ad_id "
+        " WHERE i.day BETWEEN :f AND :t AND s.campaign_id = ANY(:ids) "
+        "   AND NOT EXISTS (SELECT 1 FROM public.ad_asset_map m WHERE m.ad_id = i.ad_id) "
+        " GROUP BY 1, 2 HAVING SUM(i.spend) >= :floor) u GROUP BY 1", **lp)}
     live_sku = {(r["campaign_id"], r["master_sku"]): r["n"] for r in await rows(
         "SELECT campaign_id, master_sku, COUNT(*) AS n " + live_sql + "GROUP BY 1, 2", **lp)}
     sku = {r["master_sku"]: r for r in await rows(
@@ -17230,13 +17256,17 @@ async def get_cpis_v2(session: SessionDep) -> CpisV2Response:
         cpm = float(c["cpm"]) if c.get("cpm") else None
         needed, status = v2.creatives_needed(
             daily * 7, cpm, paused=c.get("status") != "ACTIVE", has_eligible_sku=bool(ok))
-        live_now = int(live.get(cid, 0))
-        gap = needed - live_now if needed else 0
+        lv = live.get(cid) or {}
+        live_now, judged, test_new = int(lv.get("n") or 0), int(lv.get("judged") or 0), int(lv.get("test_new") or 0)
+        under_test = live_now - judged
+        gap = needed - under_test if needed else 0
         campaigns.append(CpisV2Campaign(
             label=label, campaign_id=cid, campaign_name=c.get("campaign_name"),
             account_name=c.get("account_name"), daily_budget=daily, weekly_budget=daily * 7,
             cpm=cpm, cost_per_creative=v2.IMPRESSIONS_TO_JUDGE / 1000 * cpm if cpm else None,
-            needed=needed, live_now=live_now, gap=gap, status=status, note=note))
+            needed=needed, live_now=live_now, under_test_new=test_new,
+            under_test_old=under_test - test_new, judged=judged,
+            unmatched_ads=int(unmatched.get(cid, 0)), gap=gap, status=status, note=note))
         plan = v2.weekly_plan(needed, gap, ok)
         for s, slot in plan_skus:
             info = sku.get(s) or {}
