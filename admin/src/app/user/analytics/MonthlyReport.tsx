@@ -5,13 +5,13 @@ import { fetchMonthlyReport, type MonthlyKpi, type MonthlyReportResponse } from 
 import { theme } from "@/lib/theme";
 import { FieldLabel, Segmented, SectionHeader } from "./SectionChrome";
 
-/** Lakh and crore for the big figures, as the team's own report writes them. */
+/** Full figures, never shortened to lakh or crore. */
 function fmt(v: number | null, unit: MonthlyKpi["unit"]): string {
   if (v === null) return "—";
-  if (unit === "pct") return `${v.toFixed(v < 10 ? 1 : 0)}%`;
+  if (unit === "pct") return `${v.toFixed(2)}%`;
   if (unit === "x") return v.toFixed(2);
-  const big = Math.abs(v) >= 1e7 ? `${(v / 1e7).toFixed(2)}Cr` : Math.abs(v) >= 1e5 ? `${(v / 1e5).toFixed(1)}L` : Math.round(v).toLocaleString("en-IN");
-  return unit === "inr" ? `₹${big}` : big;
+  const full = Math.round(v).toLocaleString("en-IN");
+  return unit === "inr" ? `₹${full}` : full;
 }
 
 /** How much of the target was met: actual ÷ target, turned over when lower is better. */
