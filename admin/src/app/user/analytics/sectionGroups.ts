@@ -26,6 +26,7 @@ export type Tab =
   | "customer-journey"
   | "landing-page"
   | "cpis"
+  | "cpis-v2"
   | "meta-hypothesis"
   | "untested-assets"
   | "campaign-tracker"
@@ -53,7 +54,7 @@ export const GROUPS: Group[] = [
     tabs: ["hourly-tracker", "hourly-landing", "landing-by-ads", "dashboard", "live-pnl", "comparative", "blended-mer"] },
   { key: "creative", label: "Creative", tabs: ["creative-testing", "asset-analysis", "untested-assets", "campaign-tracker", "instagram"] },
   { key: "attribution", label: "Attribution", tabs: ["last-click-utm", "first-click", "customer-journey", "landing-page"] },
-  { key: "product", label: "Product", tabs: ["ads-analyse", "cpis", "meta-hypothesis"] },
+  { key: "product", label: "Product", tabs: ["ads-analyse", "cpis", "cpis-v2", "meta-hypothesis"] },
   { key: "explore", label: "Explore", tabs: ["shopify-analytics", "shopify-explorer", "meta-explorer"] },
 ];
 

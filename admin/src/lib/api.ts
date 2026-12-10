@@ -4150,3 +4150,22 @@ export async function uploadKwikchatSpend(
   clearAnalyticsCache();
   return payload as KwikchatUploadResult;
 }
+
+// ── CPIS v2: creatives each testing campaign needs (app/services/cpis_v2.py) ──
+export interface CpisV2Campaign {
+  label: string; campaign_id: string; campaign_name: string | null; account_name: string | null;
+  daily_budget: number; weekly_budget: number; cpm: number | null; cost_per_creative: number | null;
+  needed: number; live_now: number; under_test_new: number; under_test_old: number; judged: number;
+  gap: number; status: string; note: string; meta_status: string | null; spend_7d: number; weeks: number[];
+}
+export interface CpisV2Sku {
+  label: string; campaign_id: string; master_sku: string; product_name: string | null;
+  slot: "hero" | "A" | "B"; stock_rate: number | null; stock_units: number; eligible: boolean;
+  live_creatives: number; weeks: number[]; total: number;
+}
+export interface CpisV2Response {
+  campaigns: CpisV2Campaign[]; skus: CpisV2Sku[]; week_starts: string[]; plan_month: string; plan_months: string[];
+  cpm_from: string; cpm_to: string; live_from: string; live_to: string; stock_as_of: string | null;
+}
+export const fetchCpisV2 = (month?: string) =>
+  request<CpisV2Response>(`/admin/analytics/cpis-v2${month ? `?month=${month}` : ""}`);
