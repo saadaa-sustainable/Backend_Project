@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { fetchCpisV2, type CpisV2Campaign, type CpisV2Response } from "@/lib/api";
-import { FieldLabel } from "./SectionChrome";
+import { FieldLabel, Segmented } from "./SectionChrome";
 
 const inr = (n: number | null) => (n === null ? "—" : "₹" + Math.round(n).toLocaleString("en-IN"));
 const num = (n: number) => n.toLocaleString("en-IN");
@@ -28,6 +28,7 @@ export function CpisV2() {
   const [data, setData] = useState<CpisV2Response | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [show, setShow] = useState("all");
   useEffect(() => {
     fetchCpisV2().then(setData).catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
@@ -35,22 +36,32 @@ export function CpisV2() {
   if (error) return <div className="p-4 text-[13px] text-error-text">Could not load CPIS v2: {error}</div>;
   if (!data) return <div className="p-4 text-[13px] text-text-tertiary">Loading…</div>;
 
-  const { campaigns, skus } = data;
+  const { skus } = data;
+  const isActive = (c: CpisV2Campaign) => c.meta_status === "ACTIVE";
+  const campaigns = data.campaigns.filter((c) =>
+    show === "all" ? true : show === "plan" ? c.in_plan : show === "active" ? isActive(c) : !isActive(c));
+  const count = (f: (c: CpisV2Campaign) => boolean) => data.campaigns.filter(f).length;
   const sum = (f: (c: CpisV2Campaign) => number) => campaigns.reduce((a, c) => a + f(c), 0);
   const byWeek = [0, 1, 2, 3].map((i) => skus.reduce((a, s) => a + s.weeks[i], 0));
   const weekLabel = (i: number) => {
     const d = new Date(data.week_starts[i] + "T00:00:00");
     return `W${i + 1} · ${d.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`;
   };
+  // Creative tiles cover the plan's campaigns; the budget tile covers every active campaign.
+  // The totals row follows the Show filter; the tiles do not.
+  const shownIds = new Set(campaigns.map((c) => c.campaign_id));
+  const shownWeek = [0, 1, 2, 3].map((i) => skus.reduce((a, s) => a + (shownIds.has(s.campaign_id) ? s.weeks[i] : 0), 0));
+  const planSum = (f: (c: CpisV2Campaign) => number) => data.campaigns.filter((c) => c.in_plan).reduce((a, c) => a + f(c), 0);
   const tiles: [string, string, string][] = [
-    ["Creatives needed", num(sum((c) => c.needed)), "across all campaigns"],
-    ["Live now", num(sum((c) => c.live_now)), `≥ ₹100 spend, ${data.live_from} to ${data.live_to}`],
-    ["Under test", num(sum((c) => c.under_test_new + c.under_test_old)),
-      `${num(sum((c) => c.under_test_new))} new · ${num(sum((c) => c.under_test_old))} old · ${num(sum((c) => c.judged))} judged`],
-    ["To make", num(sum((c) => Math.max(c.gap, 0))), "campaigns short of creatives"],
-    ["To pause", num(sum((c) => Math.max(-c.gap, 0))), "campaigns over their number"],
+    ["Creatives needed", num(planSum((c) => c.needed)), "across the creative plan’s campaigns"],
+    ["Live now", num(planSum((c) => c.live_now)), `≥ ₹100 spend, ${data.live_from} to ${data.live_to}`],
+    ["Under test", num(planSum((c) => c.under_test_new + c.under_test_old)),
+      `${num(planSum((c) => c.under_test_new))} new · ${num(planSum((c) => c.under_test_old))} old · ${num(planSum((c) => c.judged))} judged`],
+    ["To make", num(planSum((c) => Math.max(c.gap, 0))), "campaigns short of creatives"],
+    ["To pause", num(planSum((c) => Math.max(-c.gap, 0))), "campaigns over their number"],
     ["New creatives, 4 weeks", num(byWeek.reduce((a, b) => a + b, 0)), byWeek.join(" / ")],
-    ["Daily budget", inr(sum((c) => c.daily_budget)), `${inr(sum((c) => c.weekly_budget))} a week`],
+    ["Daily budget · active", inr(data.campaigns.reduce((a, c) => a + (isActive(c) ? c.daily_budget : 0), 0)),
+      `${count(isActive)} active · ${count((c) => !isActive(c))} paused campaigns`],
   ];
 
   return (
@@ -101,9 +112,24 @@ export function CpisV2() {
       </div>
 
       <div>
-        <FieldLabel className="mb-2">
-          Campaigns and the new creatives to make · CPM from {data.cpm_from} to {data.cpm_to} · stock as of {data.stock_as_of ?? "—"}
-        </FieldLabel>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <FieldLabel>
+            Campaigns and the new creatives to make · CPM from {data.cpm_from} to {data.cpm_to} · stock as of {data.stock_as_of ?? "—"}
+          </FieldLabel>
+          <div className="flex items-center gap-2">
+            <FieldLabel className="!inline">Show</FieldLabel>
+            <Segmented
+              options={[
+                { value: "all", label: `All ${data.campaigns.length}` },
+                { value: "active", label: `Active ${count(isActive)}` },
+                { value: "paused", label: `Paused ${count((c) => !isActive(c))}` },
+                { value: "plan", label: `In creative plan ${count((c) => c.in_plan)}` },
+              ]}
+              value={show}
+              onChange={setShow}
+            />
+          </div>
+        </div>
         {/* One box that scrolls both ways, so the page itself never moves sideways. */}
         <div className="max-h-[72vh] overflow-auto overscroll-contain border-l border-t border-border-primary">
           <table className="w-full border-separate border-spacing-0 bg-bg-white text-[12.5px]">
@@ -112,7 +138,8 @@ export function CpisV2() {
                 <th className={`${th} left-0 z-20 text-left`}>Campaign</th>
                 <th className={`${th} text-left`}>Campaign name</th>
                 <th className={`${th} text-left`}>Account</th>
-                {["Daily budget", "Weekly budget", "CPM", "Cost / creative", "Needed", "Live now", "Under test · new",
+                <th className={`${th} text-left`}>Status</th>
+                {["Daily budget", "Weekly budget", "Spend · 7 days", "CPM", "Cost / creative", "Needed", "Live now", "Under test · new",
                   "Under test · old", "Judged (50K+)", "Gap"].map((h) => (
                   <th key={h} className={`${th} text-right`}>{h}</th>
                 ))}
@@ -135,16 +162,22 @@ export function CpisV2() {
                 const head = (
                   <>
                     <td rowSpan={span} className={`${td} ${pin} text-left align-top`} title={c.campaign_name ?? c.campaign_id}><div className="sticky top-10">
-                      <div className="font-medium text-text-primary">{c.label}</div>
+                      <div className="max-w-[230px] truncate font-medium text-text-primary">{c.label}</div>
                       {c.note && <div className="text-[11px] text-text-tertiary">{c.note}</div>}
                     </div></td>
                     <td rowSpan={span} className={`${td} text-left align-top text-text-secondary`} title={c.campaign_id}><div className="sticky top-10">{c.campaign_name ?? "—"}</div></td>
                     <td rowSpan={span} className={`${td} text-left align-top text-text-secondary`}><div className="sticky top-10">{c.account_name ?? "—"}</div></td>
+                    <td rowSpan={span} className={`${td} text-left align-top`}>
+                      <div className={`sticky top-10 ${isActive(c) ? "font-medium text-success-text" : "text-text-tertiary"}`}>
+                        {isActive(c) ? "● Active" : "○ " + (c.meta_status ? c.meta_status[0] + c.meta_status.slice(1).toLowerCase() : "Unknown")}
+                      </div>
+                    </td>
                     <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{inr(c.daily_budget)}</div></td>
                     <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{inr(c.weekly_budget)}</div></td>
+                    <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{inr(c.spend_7d)}</div></td>
                     <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{c.cpm === null ? "—" : "₹" + c.cpm.toFixed(2)}</div></td>
                     <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{inr(c.cost_per_creative)}</div></td>
-                    <td rowSpan={span} className={`${td} text-right align-top font-semibold`}><div className="sticky top-10">{c.needed}</div></td>
+                    <td rowSpan={span} className={`${td} text-right align-top font-semibold`}><div className="sticky top-10">{c.in_plan ? c.needed : "—"}</div></td>
                     <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{c.live_now}</div></td>
                     <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{c.under_test_new}</div></td>
                     <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{c.under_test_old}</div></td>
@@ -160,7 +193,7 @@ export function CpisV2() {
                   return [
                     <tr key={c.campaign_id}>
                       {head}
-                      <td className={`${td} text-left text-text-tertiary`} colSpan={10}>No SKU scheduled</td>
+                      <td className={`${td} text-left text-text-tertiary`} colSpan={10}>{c.in_plan ? "No SKU scheduled" : "—"}</td>
                     </tr>,
                   ];
                 }
@@ -186,10 +219,11 @@ export function CpisV2() {
                 ));
               })}
               <tr className="bg-bg-surface font-semibold">
-                <td className={`${td} sticky bottom-0 left-0 z-20 border-t bg-bg-surface text-left`}>Total</td>
-                <td className={`${td} ${foot}`} colSpan={2} />
-                <td className={`${td} ${foot} text-right`}>{inr(sum((c) => c.daily_budget))}</td>
-                <td className={`${td} ${foot} text-right`}>{inr(sum((c) => c.weekly_budget))}</td>
+                <td className={`${td} sticky bottom-0 left-0 z-20 border-t bg-bg-surface text-left`}>Total · active campaigns</td>
+                <td className={`${td} ${foot}`} colSpan={3} />
+                <td className={`${td} ${foot} text-right`}>{inr(sum((c) => (isActive(c) ? c.daily_budget : 0)))}</td>
+                <td className={`${td} ${foot} text-right`}>{inr(sum((c) => (isActive(c) ? c.weekly_budget : 0)))}</td>
+                <td className={`${td} ${foot} text-right`}>{inr(sum((c) => (isActive(c) ? c.spend_7d : 0)))}</td>
                 <td className={`${td} ${foot}`} colSpan={2} />
                 <td className={`${td} ${foot} text-right`}>{sum((c) => c.needed)}</td>
                 <td className={`${td} ${foot} text-right`}>{sum((c) => c.live_now)}</td>
@@ -197,8 +231,8 @@ export function CpisV2() {
                 <td className={`${td} ${foot} text-right`}>{sum((c) => c.under_test_old)}</td>
                 <td className={`${td} ${foot} text-right`}>{sum((c) => c.judged)}</td>
                 <td className={`${td} ${foot}`} colSpan={7} />
-                {byWeek.map((w, i) => <td key={i} className={`${td} ${foot} text-right`}>{w}</td>)}
-                <td className={`${td} ${foot} text-right`}>{byWeek.reduce((a, b) => a + b, 0)}</td>
+                {shownWeek.map((w, i) => <td key={i} className={`${td} ${foot} text-right`}>{w}</td>)}
+                <td className={`${td} ${foot} text-right`}>{shownWeek.reduce((a, b) => a + b, 0)}</td>
               </tr>
             </tbody>
           </table>

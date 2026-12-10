@@ -17149,6 +17149,12 @@ class CpisV2Campaign(BaseModel):
     gap: int
     status: str
     note: str
+    #: Meta's own status for the campaign (ACTIVE / PAUSED / ...).
+    meta_status: str | None
+    #: False for a campaign Meta has but the creative plan does not: its
+    #: budget and live creatives are shown, with no number to make.
+    in_plan: bool
+    spend_7d: float
 
 
 class CpisV2Sku(BaseModel):
@@ -17192,12 +17198,23 @@ async def get_cpis_v2(session: SessionDep) -> CpisV2Response:
     camp = {r["campaign_id"]: r for r in await rows(
         "SELECT c.campaign_id, c.campaign_name, c.account_name, c.campaign_effective_status AS status, "
         # Meta stores budgets in paise.
-        "COALESCE(c.daily_budget, 0) / 100.0 AS daily_budget, "
+        # A campaign budgeted at ad-set level has none of its own.
+        "COALESCE(c.daily_budget, (SELECT SUM(a.daily_budget) FROM public.meta_adsets a "
+        "  WHERE a.campaign_id = c.campaign_id AND a.adset_effective_status = 'ACTIVE'), 0) / 100.0 AS daily_budget, "
+        "(SELECT COALESCE(SUM(i.spend), 0) FROM public.insights_daily_by_campaign i "
+        "  WHERE i.campaign_id = c.campaign_id AND i.day BETWEEN :lf AND :t) AS spend_7d, "
         "(SELECT SUM(i.spend) / NULLIF(SUM(i.impressions), 0) * 1000 "
         "   FROM public.insights_daily_by_campaign i "
         "  WHERE i.campaign_id = c.campaign_id AND i.day BETWEEN :f AND :t) AS cpm "
-        "FROM public.meta_campaigns c WHERE c.campaign_id = ANY(:ids)",
-        ids=ids, f=cpm_from, t=yesterday)}
+        # The plan's campaigns, every active one, and any that spent in the
+        # CPM window -- so a campaign paused last week is still on the page.
+        "FROM public.meta_campaigns c WHERE c.campaign_id = ANY(:ids) "
+        "OR c.campaign_effective_status = 'ACTIVE' "
+        "OR EXISTS (SELECT 1 FROM public.insights_daily_by_campaign i "
+        "  WHERE i.campaign_id = c.campaign_id AND i.day BETWEEN :f AND :t AND i.spend > 0)",
+        ids=ids, f=cpm_from, lf=live_from, t=yesterday)}
+    planned = set(ids)
+    ids = list(planned | set(camp))
     # A creative is live when its ads in the campaign spent >= the floor in 7 days.
     live_sql = (
         "FROM (SELECT s.campaign_id, m.asset_id, MAX(p.master_sku) AS master_sku "
@@ -17238,8 +17255,13 @@ async def get_cpis_v2(session: SessionDep) -> CpisV2Response:
 
     campaigns: list[CpisV2Campaign] = []
     skus: list[CpisV2Sku] = []
-    for label, cid, plan_skus, note in v2.CAMPAIGNS:
+    # Plan order first, then the rest: active before paused, biggest spender first.
+    others = sorted((c for cid, c in camp.items() if cid not in planned),
+                    key=lambda c: (c["status"] != "ACTIVE", -float(c["spend_7d"] or 0)))
+    for label, cid, plan_skus, note in v2.CAMPAIGNS + [
+            (c["campaign_name"] or c["campaign_id"], c["campaign_id"], [], "") for c in others]:
         c = camp.get(cid) or {}
+        in_plan = cid in planned
         ok = [(s, slot, float((sku.get(s) or {}).get("turnover") or 0))
               for s, slot in plan_skus
               if v2.eligible(slot, float(sku[s]["stock_rate"]) if s in sku else None)]
@@ -17247,6 +17269,8 @@ async def get_cpis_v2(session: SessionDep) -> CpisV2Response:
         cpm = float(c["cpm"]) if c.get("cpm") else None
         needed, status = v2.creatives_needed(
             daily * 7, cpm, paused=c.get("status") != "ACTIVE", has_eligible_sku=bool(ok))
+        if not in_plan:
+            needed, status = 0, "Not in the creative plan"
         lv = live.get(cid) or {}
         live_now, judged, test_new = int(lv.get("n") or 0), int(lv.get("judged") or 0), int(lv.get("test_new") or 0)
         under_test = live_now - judged
@@ -17257,7 +17281,8 @@ async def get_cpis_v2(session: SessionDep) -> CpisV2Response:
             cpm=cpm, cost_per_creative=v2.IMPRESSIONS_TO_JUDGE / 1000 * cpm if cpm else None,
             needed=needed, live_now=live_now, under_test_new=test_new,
             under_test_old=under_test - test_new, judged=judged,
-            gap=gap, status=status, note=note))
+            gap=gap, status=status, note=note, meta_status=c.get("status"),
+            in_plan=in_plan, spend_7d=float(c.get("spend_7d") or 0)))
         plan = v2.weekly_plan(needed, gap, ok)
         for s, slot in plan_skus:
             info = sku.get(s) or {}
