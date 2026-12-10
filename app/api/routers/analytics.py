@@ -17282,9 +17282,9 @@ async def get_cpis_v2(
             daily * 7, cpm, paused=c.get("status") != "ACTIVE",
             # No SKU list means no stock rule to fail: judge on budget alone.
             has_eligible_sku=bool(ok) or not plan_skus)
-        if needed and not float(c.get("spend_7d") or 0):
-            # Switched on in Meta but delivering nothing: no budget is
-            # being spent, so there is nothing to judge creatives with.
+        if needed and cpm and float(c.get("spend_7d") or 0) < v2.IMPRESSIONS_TO_JUDGE / 1000 * cpm:
+            # Switched on in Meta but barely delivering: a week's spend
+            # that cannot judge even one creative is not a budget to plan on.
             needed, status = 0, "Not spending"
         lv = live.get(cid) or {}
         live_now, judged, test_new = int(lv.get("n") or 0), int(lv.get("judged") or 0), int(lv.get("test_new") or 0)

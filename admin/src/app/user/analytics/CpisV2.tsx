@@ -89,7 +89,7 @@ export function CpisV2() {
                    className="absolute left-0 top-7 z-40 w-[min(46rem,80vw)] border border-border-primary bg-bg-white px-4 py-3 text-[12px] font-normal leading-relaxed text-text-secondary shadow-lg">
                 <FieldLabel className="mb-1.5">How the numbers are made</FieldLabel>
 <div><b>Weekly budget</b> = daily budget × 7. <b>Cost to judge one creative</b> = 50,000 impressions at the campaign’s own CPM.</div>
-                <div><b>Needed</b> = weekly budget ÷ cost per creative, rounded down, between 3 and 50; 0 when the campaign is paused, spent nothing in the last 7 days, or no SKU passes the stock rule. Every campaign is judged; one with no SKU list is judged on its budget alone.</div>
+                <div><b>Needed</b> = weekly budget ÷ cost per creative, rounded down, between 3 and 50; 0 when the campaign is paused, spent less in the last 7 days than it costs to judge one creative, or no SKU passes the stock rule. Every campaign is judged; one with no SKU list is judged on its budget alone.</div>
                 <div><b>Live now</b> = creatives with at least ₹100 spend in the last 7 days.</div>
                 <div><b>Judged</b> = 50,000 or more lifetime impressions across every ad that carried the creative. <b>Under test</b> = below that: <b>new</b> when its first ad is within the last 30 days, <b>old</b> otherwise.</div>
                 <div><b>Gap</b> = needed − under test. A judged creative no longer needs judging, so it does not count against the campaign’s number.</div>
