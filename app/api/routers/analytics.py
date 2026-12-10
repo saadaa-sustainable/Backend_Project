@@ -17316,3 +17316,132 @@ async def get_cpis_v2(
         plan_months=[f"{cur_y}-{cur_m:02d}", f"{nxt_y}-{nxt_m:02d}"],
         cpm_from=cpm_from, cpm_to=yesterday, live_from=live_from, live_to=yesterday,
         stock_as_of=max((r["as_of"] for r in sku.values()), default=None))
+
+
+# ── Monthly Report: the team's monthly KPIs against their targets ──
+
+#: (key, name, group, Input | Output, unit, target, higher_is_better, how it is made)
+_MONTHLY_KPIS: list[tuple[str, str, str, str, str, float, bool, str]] = [
+    ("frequency", "Ad Account Frequency", "Performance", "Output", "x", 4.5, True,
+     "Meta impressions ÷ Meta reach for the month, each ad account de-duplicated by Meta and the accounts added together."),
+    ("cac", "CAC", "Performance", "Output", "inr", 525, False,
+     "All ad spend (Meta + Google + Kwikchat) ÷ new customers in the month."),
+    ("hypotheses", "Count of Hypothesis", "Performance", "Input", "n", 5, True,
+     "Hypotheses logged in Meta Hypothesis with a test date in the month."),
+    ("cpp", "CPP", "Performance", "Output", "inr", 450, False,
+     "All ad spend ÷ all Shopify orders in the month."),
+    ("testing_met", "Creative Testing Met %", "Performance", "Input", "pct", 100, True,
+     "Of the creatives first launched in the month, the share that reached 50,000 lifetime impressions."),
+    ("incremental_reach", "Incremental Reach", "Performance", "Output", "n", 500000, True,
+     "People reached by the end of the month who had not been reached before it, since 1 Jan 2026, per ad account."),
+    ("mer", "MER", "Performance", "Output", "x", 4.5, True,
+     "Total Shopify sales ÷ all ad spend."),
+    ("new_creatives", "NNC Count", "Performance", "Input", "n", 100, True,
+     "Creatives whose first ad was launched in the month."),
+    ("winning_formats", "Winning Formats", "Performance", "Output", "pct", 49, True,
+     "Of the creatives first launched in the month, the share with an ad judged Winner or Incremental Winner."),
+    ("returning_revenue", "Absolute Revenue", "Retention", "Output", "inr", 2500000, True,
+     "Shopify sales from returning customers in the month."),
+    ("clv", "Customer Lifetime Value", "Retention", "Output", "inr", 1500, True,
+     "All revenue to the end of the month ÷ all customers to the end of the month."),
+    ("repeat_rate", "Repeat Purchase Rate", "Retention", "Output", "pct", 40, True,
+     "Returning customers ÷ all customers who ordered in the month."),
+]
+
+_MONTHLY_SQL = """
+WITH m AS (
+  SELECT generate_series(date_trunc('month', CAST(:last AS date)) - make_interval(months => :n - 1),
+                         date_trunc('month', CAST(:last AS date)), interval '1 month')::date AS month
+),
+sales AS (
+  SELECT date_trunc('month', day)::date AS month, SUM(total_sales) AS sales, SUM(orders) AS orders,
+         SUM(new_customers) AS new_c, SUM(returning_customers) AS ret_c,
+         SUM(total_sales_returning) AS ret_sales
+    FROM public.shopify_sales_daily GROUP BY 1
+),
+spend AS (
+  SELECT month, SUM(s) AS spend FROM (
+    SELECT date_trunc('month', day)::date AS month, SUM(spend) AS s FROM public.insights_daily_by_campaign GROUP BY 1
+    UNION ALL SELECT date_trunc('month', day)::date, SUM(spend) FROM public.google_ads_spend_daily GROUP BY 1
+    UNION ALL SELECT date_trunc('month', day)::date, SUM(spend) FROM public.kwikchat_spend_daily GROUP BY 1) x
+   GROUP BY 1
+),
+reach AS (
+  SELECT month, SUM(impressions)::numeric / NULLIF(SUM(reach), 0) AS frequency,
+         SUM(incremental_reach) AS incremental_reach
+    FROM public.meta_account_reach_monthly GROUP BY 1
+),
+hyp AS (
+  SELECT date_trunc('month', test_date_parsed)::date AS month, COUNT(*) AS n
+    FROM public.meta_hypothesis_tests WHERE test_date_parsed IS NOT NULL GROUP BY 1
+),
+asset AS (
+  SELECT am.asset_id, date_trunc('month', MIN(am.ad_created_date))::date AS month,
+         COALESCE(SUM(i.imp), 0) AS imp,
+         BOOL_OR(s.category IN ('Winner', 'Incremental Winner')) AS won
+    FROM public.ad_asset_map am
+    LEFT JOIN (SELECT ad_id, SUM(impressions) AS imp FROM public.insights_daily_by_ad GROUP BY 1) i ON i.ad_id = am.ad_id
+    LEFT JOIN public.ad_performance_summary s ON s.ad_id = am.ad_id
+   GROUP BY 1
+),
+creative AS (
+  SELECT month, COUNT(*) AS n,
+         100.0 * COUNT(*) FILTER (WHERE imp >= 50000) / COUNT(*) AS testing_met,
+         100.0 * COUNT(*) FILTER (WHERE won) / COUNT(*) AS winning
+    FROM asset GROUP BY 1
+)
+SELECT m.month,
+       r.frequency, r.incremental_reach,
+       sp.spend / NULLIF(s.new_c, 0) AS cac,
+       sp.spend / NULLIF(s.orders, 0) AS cpp,
+       s.sales / NULLIF(sp.spend, 0) AS mer,
+       COALESCE(h.n, 0) AS hypotheses,
+       c.n AS new_creatives, c.testing_met, c.winning AS winning_formats,
+       s.ret_sales AS returning_revenue,
+       100.0 * s.ret_c / NULLIF(s.new_c + s.ret_c, 0) AS repeat_rate,
+       (SELECT SUM(o.total_price) / NULLIF(COUNT(DISTINCT o.customer_id), 0)
+          FROM public.order_customer_type o
+         WHERE o.order_day < m.month + interval '1 month') AS clv
+  FROM m
+  LEFT JOIN sales s USING (month) LEFT JOIN spend sp USING (month) LEFT JOIN reach r USING (month)
+  LEFT JOIN hyp h USING (month) LEFT JOIN creative c USING (month)
+ ORDER BY m.month
+"""
+
+
+class MonthlyKpi(BaseModel):
+    key: str
+    name: str
+    group: str
+    kind: str
+    unit: str
+    target: float
+    higher_is_better: bool
+    formula: str
+    #: One value per entry of `months`, oldest first; None where the
+    #: month has no data for this KPI.
+    values: list[float | None]
+
+
+class MonthlyReportResponse(BaseModel):
+    months: list[date]
+    #: The month still running -- its figures are to date, not final.
+    open_month: date
+    kpis: list[MonthlyKpi]
+
+
+@router.get("/monthly-report", response_model=MonthlyReportResponse)
+@cached_analytics(until_nightly=True)
+async def get_monthly_report(
+    session: SessionDep,
+    months: int = Query(default=6, ge=2, le=12, description="How many months back, the current one included."),
+) -> MonthlyReportResponse:
+    today = date.today()
+    rows = (await session.execute(text(_MONTHLY_SQL), {"last": today, "n": months})).mappings().all()
+    return MonthlyReportResponse(
+        months=[r["month"] for r in rows], open_month=today.replace(day=1),
+        kpis=[MonthlyKpi(
+            key=k, name=name, group=group, kind=kind, unit=unit, target=target,
+            higher_is_better=hib, formula=formula,
+            values=[float(r[k]) if r[k] is not None else None for r in rows],
+        ) for k, name, group, kind, unit, target, hib, formula in _MONTHLY_KPIS])

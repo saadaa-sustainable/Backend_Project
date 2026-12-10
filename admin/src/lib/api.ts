@@ -4169,3 +4169,11 @@ export interface CpisV2Response {
 }
 export const fetchCpisV2 = (month?: string) =>
   request<CpisV2Response>(`/admin/analytics/cpis-v2${month ? `?month=${month}` : ""}`);
+
+// ── Monthly Report: monthly KPIs against their targets ──
+export interface MonthlyKpi {
+  key: string; name: string; group: string; kind: "Input" | "Output"; unit: "x" | "inr" | "n" | "pct";
+  target: number; higher_is_better: boolean; formula: string; values: (number | null)[];
+}
+export interface MonthlyReportResponse { months: string[]; open_month: string; kpis: MonthlyKpi[] }
+export const fetchMonthlyReport = () => request<MonthlyReportResponse>("/admin/analytics/monthly-report");

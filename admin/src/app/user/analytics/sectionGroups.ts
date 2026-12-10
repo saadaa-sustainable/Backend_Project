@@ -27,6 +27,7 @@ export type Tab =
   | "landing-page"
   | "cpis"
   | "cpis-v2"
+  | "monthly-report"
   | "meta-hypothesis"
   | "untested-assets"
   | "campaign-tracker"
@@ -51,7 +52,7 @@ export interface Group {
 export const GROUPS: Group[] = [
   { key: "overview", label: "Overview",
     // Hourly Tracker leads because it is the section the page opens on.
-    tabs: ["hourly-tracker", "hourly-landing", "landing-by-ads", "dashboard", "live-pnl", "comparative", "blended-mer"] },
+    tabs: ["hourly-tracker", "hourly-landing", "landing-by-ads", "dashboard", "monthly-report", "live-pnl", "comparative", "blended-mer"] },
   { key: "creative", label: "Creative", tabs: ["creative-testing", "asset-analysis", "untested-assets", "campaign-tracker", "instagram"] },
   { key: "attribution", label: "Attribution", tabs: ["last-click-utm", "first-click", "customer-journey", "landing-page"] },
   { key: "product", label: "Product", tabs: ["ads-analyse", "cpis", "cpis-v2", "meta-hypothesis"] },
