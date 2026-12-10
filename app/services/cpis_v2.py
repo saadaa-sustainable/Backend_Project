@@ -17,7 +17,8 @@ The rules are the team's "Creative Testing" method:
   new each week      = 25% of needed, plus half of a positive gap in W1 and W2;
                        every scheduled SKU >= 1, heroes >= 2, rest by turnover share
   SKU eligibility    = in-stock rate > 65% (heroes are kept regardless)
-  weeks              = heroes every week; rotation A in W1 + W3; B in W2 + W4
+  weeks              = heroes every week; rotation A in W1 + W3; B in W2 + W4;
+                       W1..W4 are the first four Mondays of the plan month
 
 Which SKUs sit in which campaign, and their hero / rotation slot, is a
 planning decision the data cannot derive, so it lives here.
@@ -25,15 +26,33 @@ planning decision the data cannot derive, so it lives here.
 from __future__ import annotations
 
 import math
-from datetime import date
+from datetime import date, timedelta
 
 IMPRESSIONS_TO_JUDGE = 50_000
 MIN_CREATIVES, MAX_CREATIVES = 3, 50
 STOCK_RULE_PCT = 65.0
 LIVE_SPEND_FLOOR = 100
 NEW_WITHIN_DAYS = 30
-#: Monday of W1. Move it forward to plan the next four weeks.
-PLAN_START = date(2026, 12, 7)
+
+
+def week_starts(year: int, month: int) -> list[date]:
+    """W1..W4 of a plan month: its first four Mondays (Dec 2026 -> 7, 14, 21, 28).
+
+    shortcut: a month with five Mondays has its last week left inside W4;
+    give it a W5 if the team starts planning a fifth week.
+    """
+    first = date(year, month, 1)
+    monday = first + timedelta(days=(7 - first.weekday()) % 7)
+    return [monday + timedelta(days=7 * i) for i in range(4)]
+
+
+def plan_month(today: date) -> tuple[int, int]:
+    """The plan month `today` falls in. Days before a month's first Monday
+    still belong to the previous month's W4."""
+    y, m = today.year, today.month
+    if today < week_starts(y, m)[0]:
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    return y, m
 
 #: (label, Meta campaign id, [(master SKU, "hero" | "A" | "B")], note)
 CAMPAIGNS: list[tuple[str, str, list[tuple[str, str]], str]] = [

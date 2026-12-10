@@ -17175,6 +17175,10 @@ class CpisV2Response(BaseModel):
     campaigns: list[CpisV2Campaign]
     skus: list[CpisV2Sku]
     week_starts: list[date]
+    #: The plan month shown ("2026-12") and the ones on offer: the current
+    #: one and the next. The same rules run for both, on today's figures.
+    plan_month: str
+    plan_months: list[str]
     cpm_from: date
     cpm_to: date
     live_from: date
@@ -17184,8 +17188,16 @@ class CpisV2Response(BaseModel):
 
 @router.get("/cpis-v2", response_model=CpisV2Response)
 @cached_analytics(until_nightly=True)
-async def get_cpis_v2(session: SessionDep) -> CpisV2Response:
+async def get_cpis_v2(
+    session: SessionDep,
+    month: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$",
+                              description="Plan month, YYYY-MM. Default: the current one."),
+) -> CpisV2Response:
     from app.services import cpis_v2 as v2
+
+    cur_y, cur_m = v2.plan_month(date.today())
+    nxt_y, nxt_m = (cur_y + 1, 1) if cur_m == 12 else (cur_y, cur_m + 1)
+    plan_y, plan_m = (int(month[:4]), int(month[5:])) if month else (cur_y, cur_m)
 
     yesterday = date.today() - timedelta(days=1)
     cpm_from, live_from = yesterday - timedelta(days=29), yesterday - timedelta(days=6)
@@ -17294,6 +17306,8 @@ async def get_cpis_v2(session: SessionDep) -> CpisV2Response:
                 live_creatives=int(live_sku.get((cid, s), 0)), weeks=weeks, total=sum(weeks)))
     return CpisV2Response(
         campaigns=campaigns, skus=skus,
-        week_starts=[v2.PLAN_START + timedelta(days=7 * i) for i in range(4)],
+        week_starts=v2.week_starts(plan_y, plan_m),
+        plan_month=f"{plan_y}-{plan_m:02d}",
+        plan_months=[f"{cur_y}-{cur_m:02d}", f"{nxt_y}-{nxt_m:02d}"],
         cpm_from=cpm_from, cpm_to=yesterday, live_from=live_from, live_to=yesterday,
         stock_as_of=max((r["as_of"] for r in sku.values()), default=None))

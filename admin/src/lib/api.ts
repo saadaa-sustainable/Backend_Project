@@ -4164,7 +4164,8 @@ export interface CpisV2Sku {
   live_creatives: number; weeks: number[]; total: number;
 }
 export interface CpisV2Response {
-  campaigns: CpisV2Campaign[]; skus: CpisV2Sku[]; week_starts: string[];
+  campaigns: CpisV2Campaign[]; skus: CpisV2Sku[]; week_starts: string[]; plan_month: string; plan_months: string[];
   cpm_from: string; cpm_to: string; live_from: string; live_to: string; stock_as_of: string | null;
 }
-export const fetchCpisV2 = () => request<CpisV2Response>("/admin/analytics/cpis-v2");
+export const fetchCpisV2 = (month?: string) =>
+  request<CpisV2Response>(`/admin/analytics/cpis-v2${month ? `?month=${month}` : ""}`);

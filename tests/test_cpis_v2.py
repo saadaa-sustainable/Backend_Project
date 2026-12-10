@@ -1,5 +1,17 @@
 """The CPIS v2 rules, checked against rows of the team's December sheet."""
-from app.services.cpis_v2 import creatives_needed, eligible, weekly_plan
+from datetime import date
+
+from app.services.cpis_v2 import creatives_needed, eligible, plan_month, week_starts, weekly_plan
+
+
+def test_weeks_are_the_first_four_mondays():
+    assert week_starts(2026, 12) == [date(2026, 12, d) for d in (7, 14, 21, 28)]
+    assert week_starts(2027, 1) == [date(2027, 1, d) for d in (4, 11, 18, 25)]
+    assert week_starts(2027, 2)[0] == date(2027, 2, 1)   # a month that starts on a Monday
+    # 1-3 Jan sit in December's W4; the plan turns over on the first Monday.
+    assert plan_month(date(2026, 12, 10)) == (2026, 12)
+    assert plan_month(date(2027, 1, 3)) == (2026, 12)
+    assert plan_month(date(2027, 1, 4)) == (2027, 1)
 
 
 def test_needed_follows_budget_over_cost_to_judge():

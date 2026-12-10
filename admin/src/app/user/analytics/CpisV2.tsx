@@ -29,9 +29,10 @@ export function CpisV2() {
   const [error, setError] = useState<string | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [show, setShow] = useState("all");
+  const [month, setMonth] = useState<string | undefined>(undefined);
   useEffect(() => {
-    fetchCpisV2().then(setData).catch((e) => setError(e instanceof Error ? e.message : String(e)));
-  }, []);
+    fetchCpisV2(month).then(setData).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [month]);
 
   if (error) return <div className="p-4 text-[13px] text-error-text">Could not load CPIS v2: {error}</div>;
   if (!data) return <div className="p-4 text-[13px] text-text-tertiary">Loading…</div>;
@@ -94,7 +95,8 @@ export function CpisV2() {
                 <div><b>Judged</b> = 50,000 or more lifetime impressions across every ad that carried the creative. <b>Under test</b> = below that: <b>new</b> when its first ad is within the last 30 days, <b>old</b> otherwise.</div>
                 <div><b>Gap</b> = needed − under test. A judged creative no longer needs judging, so it does not count against the campaign’s number.</div>
                 <div><b>New each week</b> = 25% of needed, plus half of a positive gap in W1 and W2. Every scheduled SKU gets at least 1, heroes at least 2, the rest by 30-day turnover share.</div>
-                <div><b>SKU eligibility</b> = in-stock rate above 65%; heroes are kept even below it.</div>
+                <div><b>Weeks</b> = W1 to W4 are the first four Mondays of the plan month. The plan moves to the next month by itself on that month’s first Monday; “next” shows it early, worked out on today’s figures.</div>
+        <div><b>SKU eligibility</b> = in-stock rate above 65%; heroes are kept even below it.</div>
               </div>
             </>
           )}
@@ -116,8 +118,18 @@ export function CpisV2() {
           <FieldLabel>
             Campaigns and the new creatives to make · CPM from {data.cpm_from} to {data.cpm_to} · stock as of {data.stock_as_of ?? "—"}
           </FieldLabel>
-          <div className="flex items-center gap-2">
-            <FieldLabel className="!inline">Show</FieldLabel>
+          <div className="flex flex-wrap items-center gap-2">
+            <FieldLabel className="!inline">Plan month</FieldLabel>
+            <Segmented
+              options={data.plan_months.map((m, i) => ({
+                value: m,
+                label: new Date(m + "-01T00:00:00").toLocaleDateString("en-IN", { month: "short", year: "numeric" })
+                  + (i === 0 ? " · current" : " · next"),
+              }))}
+              value={data.plan_month}
+              onChange={setMonth}
+            />
+            <FieldLabel className="!inline ml-2">Show</FieldLabel>
             <Segmented
               options={[
                 { value: "all", label: `All ${data.campaigns.length}` },
