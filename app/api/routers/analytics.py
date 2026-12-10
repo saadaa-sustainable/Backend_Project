@@ -17146,9 +17146,6 @@ class CpisV2Campaign(BaseModel):
     under_test_new: int
     under_test_old: int
     judged: int
-    #: Ads over the spend floor that carry no creative id, so they are in
-    #: none of the counts above.
-    unmatched_ads: int
     gap: int
     status: str
     note: str
@@ -17225,25 +17222,6 @@ async def get_cpis_v2(session: SessionDep) -> CpisV2Response:
         "       GROUP BY 1) l ON l.asset_id = x.asset_id "
         "GROUP BY 1", judge=v2.IMPRESSIONS_TO_JUDGE,
         new_from=yesterday - timedelta(days=v2.NEW_WITHIN_DAYS - 1), **lp)}
-    unmatched = {r["campaign_id"]: r["n"] for r in await rows(
-        "SELECT campaign_id, COUNT(*) AS n FROM ("
-        "SELECT s.campaign_id, i.ad_id FROM public.insights_daily_by_ad i "
-        "  JOIN public.ad_performance_summary s ON s.ad_id = i.ad_id "
-        " WHERE i.day BETWEEN :f AND :t AND s.campaign_id = ANY(:ids) "
-        "   AND NOT EXISTS (SELECT 1 FROM public.ad_asset_map m WHERE m.ad_id = i.ad_id) "
-        " GROUP BY 1, 2 HAVING SUM(i.spend) >= :floor) u GROUP BY 1", **lp)}
-    live_sku = {(r["campaign_id"], r["master_sku"]): r["n"] for r in await rows(
-        "SELECT campaign_id, master_sku, COUNT(*) AS n " + live_sql + "GROUP BY 1, 2", **lp)}
-    sku = {r["master_sku"]: r for r in await rows(
-        "SELECT v.master_sku, MAX(v.as_of_date) AS as_of, "
-        "ROUND(100.0 * COUNT(*) FILTER (WHERE v.in_stock) / COUNT(*), 1) AS stock_rate, "
-        "SUM(GREATEST(v.units, 0)) AS units, "
-        "(SELECT x.product_name FROM public.cpis_sku_context x WHERE x.master_sku = v.master_sku) AS product_name, "
-        "(SELECT COALESCE(SUM(d.revenue), 0) FROM public.sku_sales_daily d "
-        "  WHERE d.master_sku = v.master_sku AND d.day BETWEEN :f AND :t) AS turnover "
-        "FROM public.inventory_variant_current v "
-        "WHERE v.master_sku = ANY(:skus) AND v.product_status = 'ACTIVE' GROUP BY 1",
-        skus=all_skus, f=cpm_from, t=yesterday)}
 
     campaigns: list[CpisV2Campaign] = []
     skus: list[CpisV2Sku] = []
@@ -17266,7 +17244,7 @@ async def get_cpis_v2(session: SessionDep) -> CpisV2Response:
             cpm=cpm, cost_per_creative=v2.IMPRESSIONS_TO_JUDGE / 1000 * cpm if cpm else None,
             needed=needed, live_now=live_now, under_test_new=test_new,
             under_test_old=under_test - test_new, judged=judged,
-            unmatched_ads=int(unmatched.get(cid, 0)), gap=gap, status=status, note=note))
+            gap=gap, status=status, note=note))
         plan = v2.weekly_plan(needed, gap, ok)
         for s, slot in plan_skus:
             info = sku.get(s) or {}

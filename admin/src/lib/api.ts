@@ -4156,7 +4156,7 @@ export interface CpisV2Campaign {
   label: string; campaign_id: string; campaign_name: string | null; account_name: string | null;
   daily_budget: number; weekly_budget: number; cpm: number | null; cost_per_creative: number | null;
   needed: number; live_now: number; under_test_new: number; under_test_old: number; judged: number;
-  unmatched_ads: number; gap: number; status: string; note: string;
+  gap: number; status: string; note: string;
 }
 export interface CpisV2Sku {
   label: string; campaign_id: string; master_sku: string; product_name: string | null;
