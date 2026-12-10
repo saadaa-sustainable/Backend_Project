@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { fetchCpisV2, type CpisV2Campaign, type CpisV2Response } from "@/lib/api";
-import { FieldLabel, SectionHeader, TableFrame } from "./SectionChrome";
+import { FieldLabel, SectionHeader } from "./SectionChrome";
 
 const inr = (n: number | null) => (n === null ? "—" : "₹" + Math.round(n).toLocaleString("en-IN"));
 const num = (n: number) => n.toLocaleString("en-IN");
@@ -16,8 +16,13 @@ function action(c: CpisV2Campaign): string {
   return "On target";
 }
 
-const th = "whitespace-nowrap border-b border-border-primary px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.07em] text-text-tertiary";
-const td = "whitespace-nowrap border-b border-border-primary px-3 py-2 tabular-nums";
+// border-separate, not collapse: collapsed borders do not travel with a sticky cell.
+const th = "sticky top-0 z-10 whitespace-nowrap border-b border-r border-border-primary bg-bg-surface px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.07em] text-text-tertiary";
+const td = "whitespace-nowrap border-b border-r border-border-primary px-3 py-2 tabular-nums";
+/** The Campaign column stays put while the rest scrolls sideways. */
+const pin = "sticky left-0 z-[5] bg-bg-white";
+/** The totals row stays at the bottom of the scroll box. */
+const foot = "sticky bottom-0 z-[6] border-t bg-bg-surface";
 
 export function CpisV2() {
   const [data, setData] = useState<CpisV2Response | null>(null);
@@ -65,11 +70,12 @@ export function CpisV2() {
         <FieldLabel className="mb-2">
           Campaigns and the new creatives to make · CPM from {data.cpm_from} to {data.cpm_to} · stock as of {data.stock_as_of ?? "—"}
         </FieldLabel>
-        <TableFrame>
-          <table className="w-full border-collapse border border-border-primary bg-bg-white text-[12.5px]">
+        {/* One box that scrolls both ways, so the page itself never moves sideways. */}
+        <div className="max-h-[72vh] overflow-auto overscroll-contain border-l border-t border-border-primary">
+          <table className="w-full border-separate border-spacing-0 bg-bg-white text-[12.5px]">
             <thead>
               <tr>
-                <th className={`${th} text-left`}>Campaign</th>
+                <th className={`${th} left-0 z-20 text-left`}>Campaign</th>
                 <th className={`${th} text-left`}>Campaign name</th>
                 <th className={`${th} text-left`}>Account</th>
                 {["Daily budget", "Weekly budget", "CPM", "Cost / creative", "Needed", "Live now", "Under test · new",
@@ -77,7 +83,7 @@ export function CpisV2() {
                   <th key={h} className={`${th} text-right`}>{h}</th>
                 ))}
                 <th className={`${th} text-left`}>Recommendation</th>
-                <th className={`${th} border-l text-left`}>SKU</th>
+                <th className={`${th} text-left`}>SKU</th>
                 <th className={`${th} text-left`}>Schedule</th>
                 <th className={`${th} text-right`}>In-stock rate</th>
                 <th className={`${th} text-right`}>Stock (pcs)</th>
@@ -90,44 +96,45 @@ export function CpisV2() {
               {campaigns.flatMap((c) => {
                 const own = skus.filter((s) => s.campaign_id === c.campaign_id);
                 const span = Math.max(own.length, 1);
-                // Campaign cells once, spanning the campaign's SKU rows.
+                // Campaign cells once, spanning the campaign's SKU rows; their text
+                // sticks under the header so a tall campaign never shows blank cells.
                 const head = (
                   <>
-                    <td rowSpan={span} className={`${td} text-left align-top`} title={c.campaign_name ?? c.campaign_id}>
+                    <td rowSpan={span} className={`${td} ${pin} text-left align-top`} title={c.campaign_name ?? c.campaign_id}><div className="sticky top-10">
                       <div className="font-medium text-text-primary">{c.label}</div>
                       {c.note && <div className="text-[11px] text-text-tertiary">{c.note}</div>}
-                    </td>
-                    <td rowSpan={span} className={`${td} text-left align-top text-text-secondary`} title={c.campaign_id}>{c.campaign_name ?? "—"}</td>
-                    <td rowSpan={span} className={`${td} text-left align-top text-text-secondary`}>{c.account_name ?? "—"}</td>
-                    <td rowSpan={span} className={`${td} text-right align-top`}>{inr(c.daily_budget)}</td>
-                    <td rowSpan={span} className={`${td} text-right align-top`}>{inr(c.weekly_budget)}</td>
-                    <td rowSpan={span} className={`${td} text-right align-top`}>{c.cpm === null ? "—" : "₹" + c.cpm.toFixed(2)}</td>
-                    <td rowSpan={span} className={`${td} text-right align-top`}>{inr(c.cost_per_creative)}</td>
-                    <td rowSpan={span} className={`${td} text-right align-top font-semibold`}>{c.needed}</td>
-                    <td rowSpan={span} className={`${td} text-right align-top`}>{c.live_now}</td>
-                    <td rowSpan={span} className={`${td} text-right align-top`}>{c.under_test_new}</td>
-                    <td rowSpan={span} className={`${td} text-right align-top`}>{c.under_test_old}</td>
-                    <td rowSpan={span} className={`${td} text-right align-top text-text-tertiary`}>{c.judged}</td>
-                    <td rowSpan={span} className={`${td} text-right align-top text-text-tertiary`}>{c.unmatched_ads || "·"}</td>
-                    <td rowSpan={span} className={`${td} text-right align-top font-semibold`}>{c.needed ? (c.gap > 0 ? `+${c.gap}` : c.gap) : "—"}</td>
-                    <td rowSpan={span} className={`${td} text-left align-top`}>
+                    </div></td>
+                    <td rowSpan={span} className={`${td} text-left align-top text-text-secondary`} title={c.campaign_id}><div className="sticky top-10">{c.campaign_name ?? "—"}</div></td>
+                    <td rowSpan={span} className={`${td} text-left align-top text-text-secondary`}><div className="sticky top-10">{c.account_name ?? "—"}</div></td>
+                    <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{inr(c.daily_budget)}</div></td>
+                    <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{inr(c.weekly_budget)}</div></td>
+                    <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{c.cpm === null ? "—" : "₹" + c.cpm.toFixed(2)}</div></td>
+                    <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{inr(c.cost_per_creative)}</div></td>
+                    <td rowSpan={span} className={`${td} text-right align-top font-semibold`}><div className="sticky top-10">{c.needed}</div></td>
+                    <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{c.live_now}</div></td>
+                    <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{c.under_test_new}</div></td>
+                    <td rowSpan={span} className={`${td} text-right align-top`}><div className="sticky top-10">{c.under_test_old}</div></td>
+                    <td rowSpan={span} className={`${td} text-right align-top text-text-tertiary`}><div className="sticky top-10">{c.judged}</div></td>
+                    <td rowSpan={span} className={`${td} text-right align-top text-text-tertiary`}><div className="sticky top-10">{c.unmatched_ads || "·"}</div></td>
+                    <td rowSpan={span} className={`${td} text-right align-top font-semibold`}><div className="sticky top-10">{c.needed ? (c.gap > 0 ? `+${c.gap}` : c.gap) : "—"}</div></td>
+                    <td rowSpan={span} className={`${td} text-left align-top`}><div className="sticky top-10">
                       <span className={c.needed && c.gap > 0 ? "font-semibold text-text-primary" : "text-text-secondary"}>{action(c)}</span>
                       {c.needed > 0 && c.status !== "Active" && <span className="text-text-tertiary"> · {c.status}</span>}
-                    </td>
+                    </div></td>
                   </>
                 );
                 if (!own.length) {
                   return [
                     <tr key={c.campaign_id}>
                       {head}
-                      <td className={`${td} border-l text-left text-text-tertiary`} colSpan={10}>No SKU scheduled</td>
+                      <td className={`${td} text-left text-text-tertiary`} colSpan={10}>No SKU scheduled</td>
                     </tr>,
                   ];
                 }
                 return own.map((s, n) => (
                   <tr key={c.campaign_id + s.master_sku}>
                     {n === 0 && head}
-                    <td className={`${td} border-l text-left ${s.eligible ? "" : "text-text-tertiary"}`}>
+                    <td className={`${td} text-left ${s.eligible ? "" : "text-text-tertiary"}`}>
                       <div className="font-medium">{s.master_sku}</div>
                       {s.product_name && <div className="text-[11px] text-text-tertiary">{s.product_name}</div>}
                     </td>
@@ -146,23 +153,24 @@ export function CpisV2() {
                 ));
               })}
               <tr className="bg-bg-surface font-semibold">
-                <td className={`${td} text-left`} colSpan={3}>Total</td>
-                <td className={`${td} text-right`}>{inr(sum((c) => c.daily_budget))}</td>
-                <td className={`${td} text-right`}>{inr(sum((c) => c.weekly_budget))}</td>
-                <td className={td} colSpan={2} />
-                <td className={`${td} text-right`}>{sum((c) => c.needed)}</td>
-                <td className={`${td} text-right`}>{sum((c) => c.live_now)}</td>
-                <td className={`${td} text-right`}>{sum((c) => c.under_test_new)}</td>
-                <td className={`${td} text-right`}>{sum((c) => c.under_test_old)}</td>
-                <td className={`${td} text-right`}>{sum((c) => c.judged)}</td>
-                <td className={`${td} text-right`}>{sum((c) => c.unmatched_ads)}</td>
-                <td className={td} colSpan={7} />
-                {byWeek.map((w, i) => <td key={i} className={`${td} text-right`}>{w}</td>)}
-                <td className={`${td} text-right`}>{byWeek.reduce((a, b) => a + b, 0)}</td>
+                <td className={`${td} sticky bottom-0 left-0 z-20 border-t bg-bg-surface text-left`}>Total</td>
+                <td className={`${td} ${foot}`} colSpan={2} />
+                <td className={`${td} ${foot} text-right`}>{inr(sum((c) => c.daily_budget))}</td>
+                <td className={`${td} ${foot} text-right`}>{inr(sum((c) => c.weekly_budget))}</td>
+                <td className={`${td} ${foot}`} colSpan={2} />
+                <td className={`${td} ${foot} text-right`}>{sum((c) => c.needed)}</td>
+                <td className={`${td} ${foot} text-right`}>{sum((c) => c.live_now)}</td>
+                <td className={`${td} ${foot} text-right`}>{sum((c) => c.under_test_new)}</td>
+                <td className={`${td} ${foot} text-right`}>{sum((c) => c.under_test_old)}</td>
+                <td className={`${td} ${foot} text-right`}>{sum((c) => c.judged)}</td>
+                <td className={`${td} ${foot} text-right`}>{sum((c) => c.unmatched_ads)}</td>
+                <td className={`${td} ${foot}`} colSpan={7} />
+                {byWeek.map((w, i) => <td key={i} className={`${td} ${foot} text-right`}>{w}</td>)}
+                <td className={`${td} ${foot} text-right`}>{byWeek.reduce((a, b) => a + b, 0)}</td>
               </tr>
             </tbody>
           </table>
-        </TableFrame>
+        </div>
       </div>
 
       <div className="border border-border-primary bg-bg-white px-4 py-3 text-[12px] leading-relaxed text-text-secondary">
