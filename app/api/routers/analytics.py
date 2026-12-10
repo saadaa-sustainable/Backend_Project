@@ -17223,6 +17223,19 @@ async def get_cpis_v2(session: SessionDep) -> CpisV2Response:
         "GROUP BY 1", judge=v2.IMPRESSIONS_TO_JUDGE,
         new_from=yesterday - timedelta(days=v2.NEW_WITHIN_DAYS - 1), **lp)}
 
+    live_sku = {(r["campaign_id"], r["master_sku"]): r["n"] for r in await rows(
+        "SELECT campaign_id, master_sku, COUNT(*) AS n " + live_sql + "GROUP BY 1, 2", **lp)}
+    sku = {r["master_sku"]: r for r in await rows(
+        "SELECT v.master_sku, MAX(v.as_of_date) AS as_of, "
+        "ROUND(100.0 * COUNT(*) FILTER (WHERE v.in_stock) / COUNT(*), 1) AS stock_rate, "
+        "SUM(GREATEST(v.units, 0)) AS units, "
+        "(SELECT x.product_name FROM public.cpis_sku_context x WHERE x.master_sku = v.master_sku) AS product_name, "
+        "(SELECT COALESCE(SUM(d.revenue), 0) FROM public.sku_sales_daily d "
+        "  WHERE d.master_sku = v.master_sku AND d.day BETWEEN :f AND :t) AS turnover "
+        "FROM public.inventory_variant_current v "
+        "WHERE v.master_sku = ANY(:skus) AND v.product_status = 'ACTIVE' GROUP BY 1",
+        skus=all_skus, f=cpm_from, t=yesterday)}
+
     campaigns: list[CpisV2Campaign] = []
     skus: list[CpisV2Sku] = []
     for label, cid, plan_skus, note in v2.CAMPAIGNS:
