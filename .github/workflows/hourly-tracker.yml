@@ -336,3 +336,28 @@ jobs:
           if behind > 2:
               sys.exit(f"::error::Tracker is {behind}h behind.")
           PY
+
+  # GitHub delivers the `schedule` above only two or three times a day
+  # on this repo, so the workflow keeps itself hourly: every run waits
+  # for minute 5 of the next hour and starts the next run. The schedule
+  # is what restarts the chain if a run is cancelled or this job fails.
+  # One chain only: the concurrency group above keeps a single pending
+  # run, so a late scheduled run cannot start a second chain.
+  chain:
+    # Not after a backfill: that would carry on from a one-off run.
+    if: github.event_name == 'schedule' || (inputs.date == '' && inputs.days == '1')
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      actions: write
+    steps:
+      - name: Start the next hour's run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Minute 5 of the next clock hour, however late this run started.
+          now=$(date -u +%s)
+          next=$(( (now / 3600 + 1) * 3600 + 300 ))
+          echo "Sleeping $(( next - now ))s until $(date -u -d "@$next" +%H:%M) UTC"
+          sleep $(( next - now ))
+          gh workflow run hourly-tracker.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
