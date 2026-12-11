@@ -3007,6 +3007,14 @@ class UtmOrderResponse(BaseModel):
     attribution_counts: dict[str, ChannelSummary] = {}
 
 
+class GoogleCampaignRoas(BaseModel):
+    orders: int
+    sales: float
+    spend: float
+    #: sales / spend; None when the campaign spent nothing in the window.
+    roas: float | None
+
+
 def _parse_text_filter(raw: str | None, key_prefix: str) -> tuple[list[str], dict[str, str]]:
     """CTD's IN/EX + OR/AND pill mechanic for utm_campaign/content/term.
     Input format: comma-separated terms; a leading '!' means exclude.
@@ -3401,6 +3409,34 @@ async def get_first_click_daily(
         closed_total=sum(r.closed_revenue for r in out),
         spend_total=(sum(r.spend or 0 for r in out) if grain != "source" else None),
     )
+
+
+# Its own endpoint, asked for only when Google is selected, so the
+# order list keeps its four queries for every other channel.
+@router.get("/last-click-utm/google-campaign-roas", response_model=dict[str, GoogleCampaignRoas])
+@cached_analytics(until_nightly=True)
+async def get_google_campaign_roas(
+    session: SessionDep,
+    from_date: date | None = Query(default=None),
+    to_date: date | None = Query(default=None),
+) -> dict[str, GoogleCampaignRoas]:
+    """Last-click sales of each Google campaign over its spend, for one date window."""
+    rows = (await session.execute(text(
+        "SELECT o.cid, o.n, o.sales, COALESCE(s.spend, 0) AS spend FROM ("
+        "  SELECT matched_campaign_id AS cid, COUNT(*) AS n, COALESCE(SUM(total_price), 0) AS sales"
+        "    FROM shopify_order_attribution"
+        "   WHERE utm_source ILIKE '%google%' AND matched_campaign_id IS NOT NULL"
+        "     AND (CAST(:from_date AS date) IS NULL OR created_at >= CAST(:from_date AS date))"
+        "     AND (CAST(:to_date AS date) IS NULL OR created_at < (CAST(:to_date AS date) + 1))"
+        "   GROUP BY 1) o "
+        "LEFT JOIN ("
+        "  SELECT campaign_id::text AS cid, SUM(spend) AS spend FROM google_ads_spend_daily"
+        "   WHERE (CAST(:from_date AS date) IS NULL OR day >= CAST(:from_date AS date))"
+        "     AND (CAST(:to_date AS date) IS NULL OR day <= CAST(:to_date AS date))"
+        "   GROUP BY 1) s USING (cid)"), {"from_date": from_date, "to_date": to_date})).all()
+    return {cid: GoogleCampaignRoas(
+        orders=int(n), sales=float(sales), spend=float(spend),
+        roas=(float(sales) / float(spend) if spend else None)) for cid, n, sales, spend in rows}
 
 
 @cached_analytics(until_nightly=True)

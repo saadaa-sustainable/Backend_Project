@@ -997,6 +997,15 @@ export interface UtmOrderResponse {
   channel_sources: Record<UtmChannel, SourceBreakdown[]>;
 }
 
+/** Google campaign id -> last-click sales over spend, for the date window. */
+export type GoogleCampaignRoas = Record<string, { orders: number; sales: number; spend: number; roas: number | null }>;
+export function fetchGoogleCampaignRoas(from_date?: string, to_date?: string): Promise<GoogleCampaignRoas> {
+  const qs = new URLSearchParams();
+  if (from_date) qs.set("from_date", from_date);
+  if (to_date) qs.set("to_date", to_date);
+  return request<GoogleCampaignRoas>(`/admin/analytics/last-click-utm/google-campaign-roas?${qs}`);
+}
+
 /** One distinct (utm_content, adset) naming mismatch -- the grain
  *  someone fixing ad names actually works at, not one row per order. */
 export interface NameMissRow {
