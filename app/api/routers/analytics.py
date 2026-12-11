@@ -3005,9 +3005,6 @@ class UtmOrderResponse(BaseModel):
     #: recorded; today that is every account but Fourth, so it is the
     #: largest bucket and has to be shown rather than hidden.
     attribution_counts: dict[str, ChannelSummary] = {}
-    #: Google campaign id -> its last-click orders and sales against its
-    #: spend, for the date window only (no other filter applies).
-    google_campaign_roas: dict[str, "GoogleCampaignRoas"] = {}
 
 
 class GoogleCampaignRoas(BaseModel):
@@ -3414,8 +3411,15 @@ async def get_first_click_daily(
     )
 
 
+# Its own endpoint, asked for only when Google is selected, so the
+# order list keeps its four queries for every other channel.
+@router.get("/last-click-utm/google-campaign-roas", response_model=dict[str, GoogleCampaignRoas])
 @cached_analytics(until_nightly=True)
-async def _google_campaign_roas(session: AsyncSession, from_date: date | None, to_date: date | None):
+async def get_google_campaign_roas(
+    session: SessionDep,
+    from_date: date | None = Query(default=None),
+    to_date: date | None = Query(default=None),
+) -> dict[str, GoogleCampaignRoas]:
     """Last-click sales of each Google campaign over its spend, for one date window."""
     rows = (await session.execute(text(
         "SELECT o.cid, o.n, o.sales, COALESCE(s.spend, 0) AS spend FROM ("
@@ -3737,8 +3741,6 @@ async def get_last_click_utm(
         tier_by_channel=tier_by_channel,
         channel_sources=channel_sources,
         attribution_counts=attribution_counts,
-        google_campaign_roas=await _google_campaign_roas(
-            session=session, from_date=from_date, to_date=to_date),
     )
 
 

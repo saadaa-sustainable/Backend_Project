@@ -38,7 +38,9 @@ import {
   SourceBreakdown,
   UtmChannel,
   UtmOrderRow,
+  fetchGoogleCampaignRoas,
   fetchLastClickUtm,
+  type GoogleCampaignRoas,
 } from "@/lib/api";
 import { TableSkeleton } from "./TableSkeleton";
 import { NameMissPanel } from "./NameMissPanel";
@@ -479,7 +481,7 @@ export function LastClickUtm() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [googleRoas, setGoogleRoas] = useState<Record<string, { orders: number; sales: number; spend: number; roas: number | null }>>({});
+  const [googleRoas, setGoogleRoas] = useState<GoogleCampaignRoas>({});
 
   // Filters
   const initial = DATE_PRESETS.find((p) => p.key === "30d")!.range();
@@ -554,7 +556,6 @@ export function LastClickUtm() {
         setTierSummary(res.tier_summary ?? {});
         setTierByChannel(res.tier_by_channel ?? {});
         setChannelSources(res.channel_sources);
-        setGoogleRoas(res.google_campaign_roas ?? {});
         setPage(0);
         // Discover filter options from the response
         setMediumOptions((prev) => {
@@ -623,6 +624,14 @@ export function LastClickUtm() {
   }
 
   // Client-side sort on already-fetched batch
+  useEffect(() => {
+    if (channel !== "Google") return;
+    let live = true;
+    // A failure leaves the column as dashes; the order table still loads.
+    fetchGoogleCampaignRoas(fromDate, toDate).then((r) => live && setGoogleRoas(r)).catch(() => live && setGoogleRoas({}));
+    return () => { live = false; };
+  }, [channel, fromDate, toDate, reloadKey]);
+
   // Google only: every order of a campaign carries that campaign's
   // last-click ROAS for the date range, beside the campaign's name.
   const cols = useMemo(() => {
