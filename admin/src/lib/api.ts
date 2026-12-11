@@ -995,6 +995,8 @@ export interface UtmOrderResponse {
    *  never a candidate for an ad match. */
   tier_by_channel: Record<UtmChannel, Record<string, ChannelSummary>>;
   channel_sources: Record<UtmChannel, SourceBreakdown[]>;
+  /** Google campaign id -> last-click sales over spend, for the date window. */
+  google_campaign_roas?: Record<string, { orders: number; sales: number; spend: number; roas: number | null }>;
 }
 
 /** One distinct (utm_content, adset) naming mismatch -- the grain

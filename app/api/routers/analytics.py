@@ -3005,6 +3005,17 @@ class UtmOrderResponse(BaseModel):
     #: recorded; today that is every account but Fourth, so it is the
     #: largest bucket and has to be shown rather than hidden.
     attribution_counts: dict[str, ChannelSummary] = {}
+    #: Google campaign id -> its last-click orders and sales against its
+    #: spend, for the date window only (no other filter applies).
+    google_campaign_roas: dict[str, "GoogleCampaignRoas"] = {}
+
+
+class GoogleCampaignRoas(BaseModel):
+    orders: int
+    sales: float
+    spend: float
+    #: sales / spend; None when the campaign spent nothing in the window.
+    roas: float | None
 
 
 def _parse_text_filter(raw: str | None, key_prefix: str) -> tuple[list[str], dict[str, str]]:
@@ -3404,6 +3415,27 @@ async def get_first_click_daily(
 
 
 @cached_analytics(until_nightly=True)
+async def _google_campaign_roas(session: AsyncSession, from_date: date | None, to_date: date | None):
+    """Last-click sales of each Google campaign over its spend, for one date window."""
+    rows = (await session.execute(text(
+        "SELECT o.cid, o.n, o.sales, COALESCE(s.spend, 0) AS spend FROM ("
+        "  SELECT matched_campaign_id AS cid, COUNT(*) AS n, COALESCE(SUM(total_price), 0) AS sales"
+        "    FROM shopify_order_attribution"
+        "   WHERE utm_source ILIKE '%google%' AND matched_campaign_id IS NOT NULL"
+        "     AND (CAST(:from_date AS date) IS NULL OR created_at >= CAST(:from_date AS date))"
+        "     AND (CAST(:to_date AS date) IS NULL OR created_at < (CAST(:to_date AS date) + 1))"
+        "   GROUP BY 1) o "
+        "LEFT JOIN ("
+        "  SELECT campaign_id::text AS cid, SUM(spend) AS spend FROM google_ads_spend_daily"
+        "   WHERE (CAST(:from_date AS date) IS NULL OR day >= CAST(:from_date AS date))"
+        "     AND (CAST(:to_date AS date) IS NULL OR day <= CAST(:to_date AS date))"
+        "   GROUP BY 1) s USING (cid)"), {"from_date": from_date, "to_date": to_date})).all()
+    return {cid: GoogleCampaignRoas(
+        orders=int(n), sales=float(sales), spend=float(spend),
+        roas=(float(sales) / float(spend) if spend else None)) for cid, n, sales, spend in rows}
+
+
+@cached_analytics(until_nightly=True)
 async def _last_click_tiles(session: AsyncSession, from_date: date | None, to_date: date | None):
     """The tiles and per-source drill-down for one date window.
 
@@ -3705,6 +3737,8 @@ async def get_last_click_utm(
         tier_by_channel=tier_by_channel,
         channel_sources=channel_sources,
         attribution_counts=attribution_counts,
+        google_campaign_roas=await _google_campaign_roas(
+            session=session, from_date=from_date, to_date=to_date),
     )
 
 

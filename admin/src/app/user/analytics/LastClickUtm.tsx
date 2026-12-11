@@ -479,6 +479,7 @@ export function LastClickUtm() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [googleRoas, setGoogleRoas] = useState<Record<string, { orders: number; sales: number; spend: number; roas: number | null }>>({});
 
   // Filters
   const initial = DATE_PRESETS.find((p) => p.key === "30d")!.range();
@@ -553,6 +554,7 @@ export function LastClickUtm() {
         setTierSummary(res.tier_summary ?? {});
         setTierByChannel(res.tier_by_channel ?? {});
         setChannelSources(res.channel_sources);
+        setGoogleRoas(res.google_campaign_roas ?? {});
         setPage(0);
         // Discover filter options from the response
         setMediumOptions((prev) => {
@@ -621,8 +623,34 @@ export function LastClickUtm() {
   }
 
   // Client-side sort on already-fetched batch
+  // Google only: every order of a campaign carries that campaign's
+  // last-click ROAS for the date range, beside the campaign's name.
+  const cols = useMemo(() => {
+    if (channel !== "Google") return COLS;
+    const of = (r: UtmOrderRow) => (r.matched_campaign_id ? googleRoas[r.matched_campaign_id] : undefined);
+    const roasCol: ColDef = {
+      key: "google_campaign_roas",
+      header: "Campaign ROAS (last click)",
+      kind: "num",
+      extract: (r) => of(r)?.roas ?? null,
+      render: (r) => {
+        const g = of(r);
+        if (!g) return <span className="block text-right text-text-tertiary">—</span>;
+        const inr = (v: number) => `₹${Math.round(v).toLocaleString("en-IN")}`;
+        return (
+          <span className="block text-right tabular-nums"
+                title={`${g.orders} last-click orders · ${inr(g.sales)} sales ÷ ${inr(g.spend)} spend, in the date range`}>
+            {g.roas === null ? "no spend" : `${g.roas.toFixed(2)}x`}
+          </span>
+        );
+      },
+    };
+    const at = COLS.findIndex((c) => c.key === "matched_campaign_name") + 1;
+    return [...COLS.slice(0, at), roasCol, ...COLS.slice(at)];
+  }, [channel, googleRoas]);
+
   const sorted = useMemo(() => {
-    const col = COLS.find((c) => c.key === sortKey);
+    const col = cols.find((c) => c.key === sortKey);
     if (!col) return rows;
     const dir = sortDir === "asc" ? 1 : -1;
     return [...rows].sort((a, b) => {
@@ -636,7 +664,7 @@ export function LastClickUtm() {
       if (typeof av === "number" && typeof bv === "number") return (av - bv) * dir;
       return String(av).localeCompare(String(bv)) * dir;
     });
-  }, [rows, sortKey, sortDir]);
+  }, [rows, sortKey, sortDir, cols]);
 
   const pageRows = sorted.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
@@ -1131,7 +1159,7 @@ export function LastClickUtm() {
           <table className="ae-table w-full text-left text-xs">
             <thead>
               <tr className="border-b border-border-primary text-[11px] text-text-secondary">
-                {COLS.map((c) => (
+                {cols.map((c) => (
                   <th
                     key={c.key}
                     onClick={() => toggleSort(c.key)}
@@ -1150,7 +1178,7 @@ export function LastClickUtm() {
             <tbody>
               {pageRows.map((r) => (
                 <tr key={r.order_id} className="border-b border-border-soft hover:bg-bg-surface">
-                  {COLS.map((c) => (
+                  {cols.map((c) => (
                     <td key={c.key} className="px-2 py-1">
                       {c.render(r)}
                     </td>
@@ -1159,7 +1187,7 @@ export function LastClickUtm() {
               ))}
               {pageRows.length === 0 && (
                 <tr>
-                  <td colSpan={COLS.length} className="px-4 py-6 text-center text-text-secondary">
+                  <td colSpan={cols.length} className="px-4 py-6 text-center text-text-secondary">
                     No orders match these filters in the selected date range.
                   </td>
                 </tr>
