@@ -50,6 +50,9 @@ const UTM_SORT_OPTIONS: { value: CpisUtmSort; label: string }[] = [
   { value: "ad_spend", label: "Spend on this SKU\u2019s ads (highest first)" },
 ];
 
+/** Shade for columns whose source no longer refreshes on its own. */
+const STALE_COL = "bg-bg-muted";
+
 export function Cpis() {
   // Single-view CPIS (2026-08-31 simplification per user direction):
   // SKU code as the base, matched against ad_name via word-boundary
@@ -1056,9 +1059,9 @@ function CpisView() {
                 <th className="border-l border-border-soft px-3 py-3 text-right" title="Live Shopify inventory summed across every variant SKU of this master SKU, one quantity per SKU. Where a SKU sits on several listings (price tests, A/B duplicates) the ACTIVE listing's quantity is used — each listing carries its own inventory items, and an unpublished duplicate never sells, so its count is frozen at the day it was created. SKUs that exist only on a draft or archived listing keep that figure, as it is the only one there is. Excludes combo/set bundles, whose counts are bundle counts rather than this SKU's units. Oversold variants (negative quantity) count as 0.">Units in Stock</th>
                 <th className="px-3 py-3 text-right" title="% of this SKU's variants holding stock right now — Shopify variants with inventoryQuantity > 0 / all variant SKUs, on the same one-quantity-per-SKU rule as Units in Stock (ACTIVE listing preferred).">Var In-Stock %</th>
                 <th className="px-3 py-3 text-right" title="% of distinct sizes still available for this SKU in any color, from the _<size> suffix on the Shopify variant SKU. Catches size-run gaps that variant-level rate can hide.">Size In-Stock %</th>
-                <th className="px-3 py-3 text-right"
-                    title="In-Process Days of Cover: stock already on purchase orders (MapleMonk total_inprogress — Shopify has no equivalent) divided by the trailing 30-day average daily units sold from Shopify. How long the incoming pipeline lasts at the current rate.">
-                  IP DOQ
+                <th className={`px-3 py-3 text-right ${STALE_COL}`}
+                    title="NOT REFRESHED AUTOMATICALLY — the MapleMonk pull that fed this was removed on 16 Oct 2026; the shaded figures need a manual update. In-Process Days of Cover: stock already on purchase orders (MapleMonk total_inprogress — Shopify has no equivalent) divided by the trailing 30-day average daily units sold from Shopify. How long the incoming pipeline lasts at the current rate.">
+                  IP DOQ <span className="font-normal">· manual</span>
                 </th>
                 <th className="px-3 py-3 text-right"
                     title="Total Days on Hand = Units in Stock ÷ DoQ. Days of cover from what is on the shelf right now, at the trailing 30-day Shopify sales rate. Blank when the SKU sold nothing in 30 days (no rate to divide by).">
@@ -1068,9 +1071,9 @@ function CpisView() {
                     title="Out-of-stock rate over the trailing 30 days: the share of variant-days that closed with no sellable stock. 50% means half of this SKU's variant-days were out of stock — e.g. half the sizes out all month, or every size out half the month.">
                   OOS %
                 </th>
-                <th className="px-3 py-3 text-right"
-                    title="Tentative replenish date = today + lead_time. Naive projection assuming the PO fires now.">
-                  Replenish
+                <th className={`px-3 py-3 text-right ${STALE_COL}`}
+                    title="NOT REFRESHED AUTOMATICALLY — the lead time comes from the MapleMonk pull removed on 16 Oct 2026; the shaded figures need a manual update. Tentative replenish date = today + lead_time. Naive projection assuming the PO fires now.">
+                  Replenish <span className="font-normal">· manual</span>
                 </th>
                 {/* Sell-through planning. Both columns are Shopify-sourced now:
                     DoQ always was, and OOS 30d moved off MapleMonk/BigQuery on
@@ -1381,7 +1384,8 @@ function CpisView() {
                     {row.size_in_stock_rate !== null ? `${row.size_in_stock_rate.toFixed(0)}%` : "—"}
                   </td>
                   {/* IP DOQ / Total DOH / OOS % / Tentative Replenish */}
-                  <td className="px-3 py-2.5 text-right font-mono text-[12px] text-text-primary">
+                  <td className={`px-3 py-2.5 text-right font-mono text-[12px] text-text-primary ${STALE_COL}`}
+                      title={row.mm_as_of_date ? `Source last updated ${row.mm_as_of_date}` : undefined}>
                     {row.ip_doq !== null ? `${row.ip_doq.toFixed(0)}d` : "—"}
                   </td>
                   <td className="px-3 py-2.5 text-right font-mono text-[12px] text-text-primary">
@@ -1398,7 +1402,8 @@ function CpisView() {
                   }`}>
                     {row.oos_pct !== null ? `${row.oos_pct.toFixed(0)}%` : "—"}
                   </td>
-                  <td className="px-3 py-2.5 text-right font-mono text-[12px] text-text-secondary">
+                  <td className={`px-3 py-2.5 text-right font-mono text-[12px] text-text-secondary ${STALE_COL}`}
+                      title={row.mm_as_of_date ? `Lead time last updated ${row.mm_as_of_date}` : undefined}>
                     {row.tentative_replenish_date ?? "—"}
                   </td>
                   {/* Sell-through planning (DoQ + OOS, both from Shopify) */}
