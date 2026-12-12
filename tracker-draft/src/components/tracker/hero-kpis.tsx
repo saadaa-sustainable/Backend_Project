@@ -73,19 +73,19 @@ export function HeroKpis({ heroes, period, compareLabel }: { heroes: Hero[]; per
 
       {open && (
         <section role="region" aria-label={`${open.label} over the day`}
-                 className="absolute inset-x-0 top-full z-20 mx-auto mt-2 flex max-w-[1100px] flex-col gap-4 rounded-3xl border border-border-table bg-background-full p-6 shadow-xl">
+                 className="absolute inset-x-0 top-full z-20 mx-auto mt-2 flex max-w-[640px] flex-col gap-2 rounded-2xl border border-border-table bg-background-full p-4 shadow-xl">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <p className="text-display-2-medium text-text-primary tabular-nums">{open.value}</p>
-              <p className="text-body-regular text-text-secondary">{period}</p>
+              <p className="text-title-1-medium text-text-primary tabular-nums">{open.value}</p>
+              <p className="text-body-2-medium text-text-secondary">{period}</p>
             </div>
             <Button variant="ghost" size="small" iconOnly leadingIcon={RiCloseLine} aria-label="Close" onClick={() => { setPinned(null); setHover(null); }} />
           </div>
           <div>
-            <h3 className="text-headline-medium text-text-primary">{open.label} by hour</h3>
-            <p className="text-body-regular text-text-secondary">{open.about}</p>
+            <h3 className="text-body-medium text-text-primary">{open.label} by hour</h3>
+            <p className="text-body-2-medium text-text-secondary">{open.about}</p>
           </div>
-          <div className="h-72 w-full">
+          <div className="h-44 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={open.points} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
                 <CartesianGrid vertical={false} stroke="var(--color-chart-track)" />
@@ -94,11 +94,11 @@ export function HeroKpis({ heroes, period, compareLabel }: { heroes: Hero[]; per
                 <Tooltip content={<Tip hero={open} compareLabel={compareLabel} />} cursor={{ stroke: "var(--color-chart-cursor)", strokeDasharray: "3 3" }} />
                 {compareLabel && <Line dataKey="then" stroke="var(--color-chart-neutral)" strokeWidth={2} strokeDasharray="5 5" dot={false} isAnimationActive={false} />}
                 <Line dataKey="now" stroke={BLUE} strokeWidth={2} isAnimationActive={false}
-                      dot={{ r: 4, fill: "var(--color-background-full)", stroke: BLUE, strokeWidth: 2 }} activeDot={{ r: 5 }} />
+                      dot={{ r: 3, fill: "var(--color-background-full)", stroke: BLUE, strokeWidth: 2 }} activeDot={{ r: 5 }} />
               </LineChart>
             </ResponsiveContainer>
           </div>
-          <p className="flex flex-wrap items-center justify-center gap-x-6 gap-y-1 text-body-regular text-text-secondary">
+          <p className="flex flex-wrap items-center justify-center gap-x-6 gap-y-1 text-body-2-medium text-text-secondary">
             <span className="flex items-center gap-2"><span className="size-2.5 rounded-full" style={{ background: BLUE }} />{open.label}</span>
             {compareLabel && <span className="flex items-center gap-2"><span className="h-0.5 w-4" style={{ background: "var(--color-chart-neutral)" }} />{compareLabel}</span>}
           </p>
