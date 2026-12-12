@@ -4,7 +4,7 @@ import { useState } from "react";
 import { parseDate } from "@internationalized/date";
 import {
   RiArchiveLine, RiBookOpenLine, RiCoinLine, RiFileLine, RiFlagLine, RiGroupLine, RiLineChartLine, RiMegaphoneLine,
-  RiPriceTag3Line, RiRefreshLine, RiStackLine, RiTimeLine, RiWalletLine, type RemixiconComponentType,
+  RiPriceTag3Line, RiRefreshLine, RiSideBarFill, RiSideBarLine, RiStackLine, RiTimeLine, RiWalletLine, type RemixiconComponentType,
 } from "@remixicon/react";
 
 import { Chip } from "@/components/base/badges/chip";
@@ -52,32 +52,45 @@ export default function TrackerDraft() {
   const [day, setDay] = useState<string | null>(null); // null = today, as the API decides
   const [tick, setTick] = useState(0);
   const [tab, setTab] = useState("tracker");
+  const [slim, setSlim] = useState(false); // the sidebar, collapsed to icons
   // Only for the calendar's limits and the day "today" resolves to.
   const meta = useApi("hourly-tracker?compare=false", 0).data;
   const current = ITEMS.find((s) => s.id === tab) ?? ITEMS[0];
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      {/* A grey rail of grouped links; the open page is the one white row. */}
+      {/* A black rail of grouped links; the open page is the lit row. Collapses to icons. */}
       <nav aria-label="Tracker sections"
-           className="flex shrink-0 gap-1 overflow-x-auto bg-background-secondary-default p-3 md:sticky md:top-0 md:h-screen md:w-60 md:flex-col md:gap-4 md:overflow-y-auto md:border-e md:border-border-table">
-        <div className="hidden items-center gap-2 px-2 pt-1 md:flex">
-          <p className="text-body-medium text-text-primary">Live Tracker</p>
-          <Chip variant="subtle" color="blue">Draft</Chip>
+           className={cx("flex shrink-0 gap-1 overflow-x-auto bg-neutral-950 p-3 transition-[width] duration-200 md:sticky md:top-0 md:h-screen md:flex-col md:gap-4 md:overflow-x-hidden md:overflow-y-auto",
+                         slim ? "md:w-14" : "md:w-60")}>
+        <div className={cx("hidden items-center gap-2 md:flex", slim ? "justify-center" : "justify-between ps-2")}>
+          {!slim && (
+            <span className="flex items-center gap-2">
+              <span className="text-body-medium text-white">Live Tracker</span>
+              <Chip variant="subtle" color="blue">Draft</Chip>
+            </span>
+          )}
+          <button type="button" aria-expanded={!slim} aria-label={slim ? "Expand the sidebar" : "Collapse the sidebar"} title={slim ? "Expand" : "Collapse"}
+                  onClick={() => setSlim((v) => !v)}
+                  className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-400 outline-none hover:bg-neutral-800 hover:text-white focus-visible:ring-2 focus-visible:ring-white">
+            {slim ? <RiSideBarLine className="size-4" aria-hidden /> : <RiSideBarFill className="size-4" aria-hidden />}
+          </button>
         </div>
-        {NAV.map((g) => (
-          <div key={g.group} className="flex gap-1 md:flex-col md:gap-0.5">
-            <p className="hidden px-2 pb-1 text-caption-1-medium text-text-tertiary md:block">{g.group}</p>
+        {NAV.map((g, gi) => (
+          <div key={g.group} className={cx("flex gap-1 md:flex-col md:gap-0.5", slim && gi > 0 && "md:border-t md:border-neutral-800 md:pt-3")}>
+            {!slim && <p className="hidden px-2 pb-1 text-caption-1-medium text-neutral-500 md:block">{g.group}</p>}
             {g.items.map((s) => {
               const on = s.id === tab;
               return (
                 <button key={s.id} type="button" aria-current={on ? "page" : undefined} onClick={() => setTab(s.id)}
+                        aria-label={s.label} title={slim ? s.label : undefined}
                         className={cx(
-                          "flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-2 text-start text-body-2-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-border-focus",
-                          on ? "bg-background-full text-text-primary shadow-xs" : "text-text-secondary hover:bg-background-secondary-hover",
+                          "flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-2 text-start text-body-2-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-white",
+                          slim && "md:justify-center",
+                          on ? "bg-neutral-800 text-white" : "text-neutral-400 hover:bg-neutral-900 hover:text-white",
                         )}>
-                  <s.icon className={cx("size-4 shrink-0", on ? "text-text-primary" : "text-text-tertiary")} aria-hidden />
-                  {s.label}
+                  <s.icon className={cx("size-4 shrink-0", on ? "text-white" : "text-neutral-500")} aria-hidden />
+                  <span className={cx(slim && "md:hidden")}>{s.label}</span>
                 </button>
               );
             })}
