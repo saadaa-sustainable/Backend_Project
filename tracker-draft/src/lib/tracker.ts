@@ -20,7 +20,9 @@ export type Delta = { text: string; color: "lime" | "rose" | "neutral" };
 export function delta(now: number | null | undefined, then: number | null | undefined, goodWhen: "up" | "down" | "none" = "up"): Delta | undefined {
   if (now == null || !then) return undefined;
   const change = ((now - then) / then) * 100;
-  const good = goodWhen === "none" || Math.abs(change) < 0.05 ? null : (change > 0) === (goodWhen === "up");
+  // Colour follows the sign: a rise is green and a fall is red, whatever the metric.
+  void goodWhen;
+  const good = Math.abs(change) < 0.05 ? null : change > 0;
   return { text: `${change > 0 ? "+" : ""}${change.toFixed(1)}%`, color: good === null ? "neutral" : good ? "lime" : "rose" };
 }
 

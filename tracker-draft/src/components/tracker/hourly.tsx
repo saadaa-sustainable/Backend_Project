@@ -86,7 +86,9 @@ const LEGEND: [string, string][] = [["Shopify", "bg-green-700"], ["Meta", "bg-bl
 function change(now: number | null | undefined, then: number | null | undefined, good: Kind[3], points?: boolean) {
   if (now == null || then == null || (!points && !then)) return undefined;
   const v = points ? (now - then) * 100 : ((now - then) / then) * 100;
-  const tone = good === "none" || Math.abs(v) < 0.05 ? null : (v > 0) === (good === "up");
+  // Colour follows the sign: a rise is green and a fall is red, whatever the metric.
+  void good;
+  const tone = Math.abs(v) < 0.005 ? null : v > 0;
   return { text: `${v > 0 ? "+" : ""}${v.toFixed(points ? 2 : 1)}${points ? " pp" : "%"}`, color: tone === null ? "neutral" as const : tone ? "lime" as const : "rose" as const };
 }
 
@@ -102,7 +104,8 @@ type MetricKey = keyof typeof METRICS;
 function delta(now: number | null, then: number | null | undefined, goodWhen: "up" | "down" | "none" = "up"): { delta: string; deltaColor: "lime" | "rose" | "neutral" } {
   if (now === null || !then) return { delta: "no comparison", deltaColor: "neutral" };
   const change = ((now - then) / then) * 100;
-  const good = goodWhen === "none" || Math.abs(change) < 0.05 ? null : (change > 0) === (goodWhen === "up");
+  void goodWhen;
+  const good = Math.abs(change) < 0.05 ? null : change > 0;
   return { delta: `${change > 0 ? "+" : ""}${change.toFixed(1)}%`, deltaColor: good === null ? "neutral" : good ? "lime" : "rose" };
 }
 
