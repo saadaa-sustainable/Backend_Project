@@ -2,14 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { parseDate } from "@internationalized/date";
-import { RiAddLine, RiCloseLine } from "@remixicon/react";
+import { RiCloseLine, RiSearchLine } from "@remixicon/react";
+import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { DateRangePicker } from "@/components/base/date-picker/date-range-picker";
 import { InputBase } from "@/components/base/input/input";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { Block, DataTable, type Col } from "@/components/tracker/kit";
 import { useAssumptions } from "@/components/tracker/pnl";
-import { MetaCampaignSearch } from "@/components/tracker/meta-campaign";
+import { MetaCampaignResult, findMeta } from "@/components/tracker/meta-campaign";
 import { computePnl, type Pnl } from "@/lib/pnl";
 import { hh, inr, nice, num, pct, ratio, x2, type Rec, type Win } from "@/lib/tracker";
 import { cx } from "@/utils/cx";
@@ -17,6 +18,8 @@ import { cx } from "@/utils/cx";
 type Camp = [name: string, first: string, last: string];
 // The key and defaults of the live tracker, so both pages keep one list.
 const KEY = "tracker_campaigns";
+// Meta campaigns sit under their own key: the live page drops anything that is not a sale period.
+const META_KEY = "tracker_meta_campaigns";
 const DEFAULTS: Camp[] = [["Dhanteras", "2026-10-30", "2026-11-06"], ["Black Friday", "2026-11-27", "2026-11-29"]];
 const MAX_DAYS = 45;
 const next = (iso: string) => parseDate(iso).add({ days: 1 }).toString();
@@ -52,25 +55,38 @@ const LINES: (string | [string, Kind, (t: Rec, p: Pnl) => number | null | undefi
 const chip = (on: boolean) => cx("flex h-8 cursor-pointer items-center gap-2 rounded-lg border px-3 text-body-2-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-border-focus",
   on ? "border-text-primary bg-text-primary text-background-full" : "border-border-table bg-background-full text-text-secondary hover:bg-background-secondary-default");
 
-/** Named sale periods: pick one, add one, and read its report by day and by hour. */
+/**
+ * Campaigns, in one bar: type a name and pick the dates. A name that is exactly
+ * a Meta campaign's shows that campaign's spend and sales; any other name can be
+ * kept as a sale period, which reports the whole store for those days.
+ */
 export function CampaignsSection({ tick, open }: Win & { open: (tab: "tracker" | "pnl", first: string, last: string) => void }) {
-  const [list, setList] = useState<Camp[]>(DEFAULTS);
+  const [list, setList] = useState<Camp[]>(DEFAULTS);   // sale periods
+  const [metas, setMetas] = useState<Camp[]>([]);       // Meta campaigns
+  const [kind, setKind] = useState<"period" | "meta">("period");
   const [sel, setSel] = useState(0);
-  const [armed, setArmed] = useState<number | null>(null); // the campaign whose × was pressed once
+  const [armed, setArmed] = useState<string | null>(null); // the chip whose × was pressed once
   const [name, setName] = useState("");
   const [span, setSpan] = useState<{ start: string; end: string } | null>(null);
   const [msg, setMsg] = useState("");
+  const [offer, setOffer] = useState(false); // the name is not a Meta campaign: offer a sale period
+  const [busy, setBusy] = useState(false);
   const [day, setDay] = useState(""); // "" = the whole campaign in the hourly table
   const [got, setGot] = useState<{ key: string; total: Rec; days: { day: string; d: Rec }[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [a] = useAssumptions();
 
+  const read = (k: string) => { try { const v = JSON.parse(localStorage.getItem(k) ?? "null"); return Array.isArray(v) ? (v.filter((c) => Array.isArray(c) && c.length === 3) as Camp[]) : null; } catch { return null; } };
   // Read after mount: the server render has no localStorage to read.
   // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { try { const v = JSON.parse(localStorage.getItem(KEY) ?? "null"); if (Array.isArray(v)) setList(v.filter((c) => Array.isArray(c) && c.length === 3)); } catch {} }, []);
-  const save = (next: Camp[]) => { setList(next); try { localStorage.setItem(KEY, JSON.stringify(next)); } catch {} };
+  useEffect(() => { const p = read(KEY), m = read(META_KEY); if (p) setList(p); if (m) setMetas(m); }, []);
+  const save = (k: "period" | "meta", next: Camp[]) => {
+    (k === "period" ? setList : setMetas)(next);
+    try { localStorage.setItem(k === "period" ? KEY : META_KEY, JSON.stringify(next)); } catch {}
+  };
+  const pick = (k: "period" | "meta", i: number) => { setKind(k); setSel(i); setDay(""); setArmed(null); };
 
-  const c = list[sel], today = istToday();
+  const c = kind === "period" ? list[sel] : undefined, mc = kind === "meta" ? metas[sel] : undefined, today = istToday();
   const lo = c?.[1], hi = c ? (c[2] < today ? c[2] : today) : undefined;
   const started = !!c && lo! <= today;
   const key = started ? `${lo}|${hi}|${tick}` : "";
@@ -93,19 +109,31 @@ export function CampaignsSection({ tick, open }: Win & { open: (tab: "tracker" |
     return () => { live = false; };
   }, [key, lo, hi]);
 
-  const add = () => {
+  const tooLong = () => (span ? parseDate(span.end).compare(parseDate(span.start)) + 1 > MAX_DAYS : false);
+  const search = async () => {
     const n = name.trim();
-    const days = span ? parseDate(span.end).compare(parseDate(span.start)) + 1 : 0;
-    const bad = !n || !span ? "Give it a name and both dates." : days > MAX_DAYS ? `A campaign can cover at most ${MAX_DAYS} days.` : "";
-    setMsg(bad);
-    if (bad || !span) return;
-    save([...list, [n, span.start, span.end]]);
-    setSel(list.length); setDay(""); setName(""); setSpan(null);
+    setOffer(false);
+    if (!n || !span) return setMsg("Type a name and pick the first and last day.");
+    setBusy(true); setMsg("");
+    try {
+      const hit = (await findMeta(n))[0];
+      if (!hit) { setMsg(`No Meta campaign is named exactly “${n}”. The whole name has to match; upper and lower case do not matter.`); setOffer(true); return; }
+      // Kept under Meta's own spelling, whatever case was typed.
+      save("meta", [...metas, [hit.name, span.start, span.end]]);
+      pick("meta", metas.length); setName(""); setSpan(null);
+    } catch (e) { setMsg(`Could not search: ${(e as Error).message}.`); } finally { setBusy(false); }
   };
-  const remove = (i: number) => {
-    if (armed !== i) return setArmed(i); // the first press only asks
-    save(list.filter((_, j) => j !== i));
-    setArmed(null); setDay(""); if (sel >= i && sel > 0) setSel(sel - 1);
+  const keepAsPeriod = () => {
+    if (!span) return;
+    if (tooLong()) return setMsg(`A sale period can cover at most ${MAX_DAYS} days.`);
+    save("period", [...list, [name.trim(), span.start, span.end]]);
+    pick("period", list.length); setName(""); setSpan(null); setMsg(""); setOffer(false);
+  };
+  const remove = (k: "period" | "meta", i: number) => {
+    if (armed !== `${k}${i}`) return setArmed(`${k}${i}`); // the first press only asks
+    save(k, (k === "period" ? list : metas).filter((_, j) => j !== i));
+    setArmed(null); setDay("");
+    if (kind === k && sel >= i && sel > 0) setSel(sel - 1);
   };
 
   const ready = got?.key === key ? got : null;
@@ -116,36 +144,47 @@ export function CampaignsSection({ tick, open }: Win & { open: (tab: "tracker" |
   ];
   const src = ready ? (day ? ready.days.find((x) => x.day === day)?.d : ready.total) : null;
 
+  const chips: ["period" | "meta", Camp, number][] = [...list.map((x, i) => ["period", x, i] as ["period", Camp, number]), ...metas.map((x, i) => ["meta", x, i] as ["meta", Camp, number])];
+
   return (
     <div className="flex flex-col gap-6">
-      <MetaCampaignSearch />
-      <div className="flex flex-col gap-0.5 border-t border-separator-border pt-6">
-        <h2 className="text-headline-medium text-text-primary">Sale periods</h2>
-        <p className="text-body-regular text-text-secondary">Store-wide totals for a named run of days.</p>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {list.length === 0 && <p className="text-body-regular text-text-tertiary">No campaigns yet. Add one below.</p>}
-        {list.map((x, i) => (
-          <span key={`${x[0]}${x[1]}${x[2]}`} className={cx(chip(i === sel), "pe-1")}>
-            <button type="button" aria-pressed={i === sel} className="flex cursor-pointer items-center gap-2 outline-none" onClick={() => { setSel(i); setDay(""); setArmed(null); }}>
-              {x[0]}<span className="opacity-60">{nice(x[1])} – {nice(x[2])}</span>
-            </button>
-            <button type="button" aria-label={`Remove ${x[0]}`} onClick={() => remove(i)}
-                    className="flex h-6 cursor-pointer items-center rounded-md px-1 opacity-70 outline-none hover:opacity-100 focus-visible:ring-2 focus-visible:ring-border-focus">
-              {armed === i ? "remove?" : <RiCloseLine className="size-4" aria-hidden />}
-            </button>
-          </span>
-        ))}
-      </div>
-
-      <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); add(); }}>
-        <InputBase size="small" aria-label="Sale period name" placeholder="Sale period name" maxLength={40} fieldClassName="w-56" value={name} onChange={(e) => setName(e.target.value)} />
-        <DateRangePicker aria-label="Campaign dates" placeholder="First and last day" value={span ? { start: parseDate(span.start), end: parseDate(span.end) } : null}
-                         onChange={(v) => v && setSpan({ start: v.start.toString(), end: v.end.toString() })} />
-        <Button type="submit" variant="secondary" size="small" leadingIcon={RiAddLine}>Add sale period</Button>
-        {msg && <p role="alert" className="text-body-2-medium text-text-error-primary">{msg}</p>}
+      <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); search(); }}>
+        <div className="flex flex-wrap items-center gap-2">
+          <InputBase size="small" type="search" aria-label="Campaign name" placeholder="Meta campaign name, or a name for a sale period" leadingIcon={RiSearchLine}
+                     fieldClassName="w-full max-w-[460px]" value={name} onChange={(e) => { setName(e.target.value); setOffer(false); }} />
+          <DateRangePicker aria-label="Campaign dates" placeholder="First and last day" value={span ? { start: parseDate(span.start), end: parseDate(span.end) } : null}
+                           onChange={(v) => v && setSpan({ start: v.start.toString(), end: v.end.toString() })} />
+          <Button type="submit" variant="primary" size="small" disabled={busy}>{busy ? "Searching…" : "Search"}</Button>
+        </div>
+        {msg && (
+          <p role="alert" className="flex flex-wrap items-center gap-2 text-body-regular text-text-secondary">
+            {msg}
+            {offer && <Button variant="secondary" size="small" onClick={keepAsPeriod}>Keep “{name.trim()}” as a sale period instead</Button>}
+          </p>
+        )}
+        {!msg && <p className="text-body-2-medium text-text-tertiary">A name that is exactly a Meta campaign&rsquo;s shows that campaign&rsquo;s spend and sales for the dates. Any other name can be kept as a sale period, which reports the whole store.</p>}
       </form>
 
+      <div className="flex flex-wrap items-center gap-2">
+        {chips.length === 0 && <p className="text-body-regular text-text-tertiary">Nothing saved yet. Search above.</p>}
+        {chips.map(([k, x, i]) => {
+          const on = kind === k && sel === i;
+          return (
+            <span key={`${k}${x[0]}${x[1]}${x[2]}`} className={cx(chip(on), "pe-1")}>
+              <button type="button" aria-pressed={on} className="flex cursor-pointer items-center gap-2 outline-none" onClick={() => pick(k, i)}>
+                <Chip variant="subtle" color={k === "meta" ? "blue" : "neutral"}>{k === "meta" ? "Meta" : "Sale period"}</Chip>
+                <span className="max-w-[280px] truncate">{x[0]}</span><span className="opacity-60">{nice(x[1])} – {nice(x[2])}</span>
+              </button>
+              <button type="button" aria-label={`Remove ${x[0]}`} onClick={() => remove(k, i)}
+                      className="flex h-6 cursor-pointer items-center rounded-md px-1 opacity-70 outline-none hover:opacity-100 focus-visible:ring-2 focus-visible:ring-border-focus">
+                {armed === `${k}${i}` ? "remove?" : <RiCloseLine className="size-4" aria-hidden />}
+              </button>
+            </span>
+          );
+        })}
+      </div>
+
+      {mc && <MetaCampaignResult name={mc[0]} from={mc[1]} to={mc[2]} tick={tick} />}
       {c && !started && <p className="text-body-regular text-text-tertiary">This campaign has not started yet.</p>}
       {error && !ready && <p className="text-body-regular text-text-error-primary">Could not load the campaign: {error}.</p>}
       {started && !ready && !error && <Skeleton className="h-64 w-full rounded-2xl" />}
