@@ -1175,7 +1175,7 @@
       <div class="dp-months" id="dp-months"></div>
       <div class="dp-foot">
         <span class="dp-sum" id="dp-sum"></span>
-        <span class="dp-hint">Pick two dates &mdash; or the same date twice for one day</span>
+        <span class="dp-hint" id="dp-hint">Pick two dates &mdash; or the same date twice for one day</span>
         <span class="dp-acts">
           <button type="button" id="dp-cancel">Cancel</button>
           <button type="button" class="go" id="dp-apply">Apply</button>
@@ -5588,6 +5588,7 @@ function dpOpen(which, btn) {
   // The compare control opens as a MENU of relations; it only becomes
   // a calendar once Custom is chosen.
   dp.classList.toggle("menu", which === "cmp");
+  $("dp-hint").textContent = "Pick two dates \u2014 or the same date twice for one day";
   $("dp-main").hidden = which === "cmp";
   dp.hidden = false;
   btn.setAttribute("aria-expanded", "true");
@@ -5700,6 +5701,16 @@ function dpPick(iso) {
   // First click starts a range, second closes it. A third starts over
   // -- extending whichever end is nearer guesses at an intent the
   // click does not carry.
+  // A comparison is always as long as the period, so ONE click says it
+  // all: the day clicked starts a window of the period's length (pulled
+  // back if it would run past today). Waiting for a second click left
+  // the calendar open on a finished choice.
+  if (DP.which === "cmp") {
+    const n = dDays(winFrom(), winTo()), t = istToday();
+    const hi = dAdd(iso, n - 1) > t ? t : dAdd(iso, n - 1);
+    DP.from = dAdd(hi, 1 - n); DP.to = hi; DP.anchor = null;
+    return dpApply();
+  }
   if (!DP.anchor) { DP.anchor = iso; DP.from = iso; DP.to = iso; dpDraw(); return; }
   DP.from = DP.anchor; DP.to = iso; DP.anchor = null;
   // THE SECOND CLICK APPLIES AND CLOSES.
@@ -6210,6 +6221,7 @@ $("dp").addEventListener("click", e => {
       // dpDraw would bounce straight back to the menu on which="cmp",
       // so the calendar is drawn by the period branch directly.
       const keep = DP.which; DP.which = "day"; dpDraw(); DP.which = keep;
+      $("dp-hint").textContent = "Pick the day the comparison starts";
       $("dp-apply").disabled = false;
       return;
     }
