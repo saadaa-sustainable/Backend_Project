@@ -70,7 +70,7 @@ const COLUMNS: Kind[] = [
 /**
  * Where each figure comes from. A figure read straight from a platform wears
  * that platform's colour; anything worked out from two or more figures is
- * orange. Kwikchat has no colour of its own and is treated as calculated.
+ * black. Kwikchat has no colour of its own and is treated as calculated.
  */
 type Source = "shopify" | "meta" | "google";
 const SOURCE: Record<string, Source> = {
@@ -79,8 +79,8 @@ const SOURCE: Record<string, Source> = {
   google_spend: "google", ga4_arpu: "google", // GA4 is Google's own figure
 };
 const TONE: Record<Source, string> = { shopify: "text-green-700", meta: "text-blue-600", google: "text-yellow-600" };
-const tone = (key: string) => (SOURCE[key] ? TONE[SOURCE[key]] : "text-orange-600");
-const LEGEND: [string, string][] = [["Shopify", "bg-green-700"], ["Meta", "bg-blue-600"], ["Google", "bg-yellow-600"], ["Calculated", "bg-orange-600"]];
+const tone = (key: string) => (SOURCE[key] ? TONE[SOURCE[key]] : "text-text-primary");
+const LEGEND: [string, string][] = [["Shopify", "bg-green-700"], ["Meta", "bg-blue-600"], ["Google", "bg-yellow-600"], ["Calculated", "bg-text-primary"]];
 
 /** Rates change in percentage points, everything else in per cent. */
 function change(now: number | null | undefined, then: number | null | undefined, good: Kind[3], points?: boolean) {
