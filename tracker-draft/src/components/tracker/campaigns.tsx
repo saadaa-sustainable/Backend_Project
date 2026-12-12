@@ -9,6 +9,7 @@ import { InputBase } from "@/components/base/input/input";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { Block, DataTable, type Col } from "@/components/tracker/kit";
 import { useAssumptions } from "@/components/tracker/pnl";
+import { MetaCampaignSearch } from "@/components/tracker/meta-campaign";
 import { computePnl, type Pnl } from "@/lib/pnl";
 import { hh, inr, nice, num, pct, ratio, x2, type Rec, type Win } from "@/lib/tracker";
 import { cx } from "@/utils/cx";
@@ -117,6 +118,11 @@ export function CampaignsSection({ tick, open }: Win & { open: (tab: "tracker" |
 
   return (
     <div className="flex flex-col gap-6">
+      <MetaCampaignSearch />
+      <div className="flex flex-col gap-0.5 border-t border-separator-border pt-6">
+        <h2 className="text-headline-medium text-text-primary">Sale periods</h2>
+        <p className="text-body-regular text-text-secondary">Store-wide totals for a named run of days.</p>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         {list.length === 0 && <p className="text-body-regular text-text-tertiary">No campaigns yet. Add one below.</p>}
         {list.map((x, i) => (
@@ -133,10 +139,10 @@ export function CampaignsSection({ tick, open }: Win & { open: (tab: "tracker" |
       </div>
 
       <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); add(); }}>
-        <InputBase size="small" aria-label="Campaign name" placeholder="Campaign name" maxLength={40} fieldClassName="w-56" value={name} onChange={(e) => setName(e.target.value)} />
+        <InputBase size="small" aria-label="Sale period name" placeholder="Sale period name" maxLength={40} fieldClassName="w-56" value={name} onChange={(e) => setName(e.target.value)} />
         <DateRangePicker aria-label="Campaign dates" placeholder="First and last day" value={span ? { start: parseDate(span.start), end: parseDate(span.end) } : null}
                          onChange={(v) => v && setSpan({ start: v.start.toString(), end: v.end.toString() })} />
-        <Button type="submit" variant="secondary" size="small" leadingIcon={RiAddLine}>Add campaign</Button>
+        <Button type="submit" variant="secondary" size="small" leadingIcon={RiAddLine}>Add sale period</Button>
         {msg && <p role="alert" className="text-body-2-medium text-text-error-primary">{msg}</p>}
       </form>
 
