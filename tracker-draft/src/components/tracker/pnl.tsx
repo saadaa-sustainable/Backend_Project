@@ -6,7 +6,7 @@ import { Button } from "@/components/base/buttons/button";
 import { InputBase } from "@/components/base/input/input";
 import { Block, DataTable, Loaded, chipFor } from "@/components/tracker/kit";
 import { PNL_DEFAULTS, PNL_FIELDS, PNL_KEY, computePnl, type Assumptions, type Pnl } from "@/lib/pnl";
-import { delta, hh, inr, nice, num, pct, useApi, type Rec } from "@/lib/tracker";
+import { delta, hh, inr, nice, num, pct, useApi, winQs, type Rec, type Win } from "@/lib/tracker";
 import { cx } from "@/utils/cx";
 
 /** The assumptions, kept in this browser under the live tracker's own key. */
@@ -217,8 +217,8 @@ export function PnlLedger({ t, c, cmpDay, a, set }: { t: Rec; c: Rec | null; cmp
   );
 }
 
-export function PnlSection({ day, tick }: { day: string | null; tick: number }) {
-  const s = useApi(`hourly-tracker${day ? `?day=${day}` : ""}`, tick);
+export function PnlSection(w: Win) {
+  const s = useApi(`hourly-tracker${winQs(w, { range: true, cmp: true })}`, w.tick);
   const [a, set] = useAssumptions();
   const t = s.data?.today as Rec | undefined, c = (s.data?.compare ?? null) as Rec | null;
   const cmpDay = c?.day ? nice(c.day) : null;

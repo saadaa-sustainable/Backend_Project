@@ -5,10 +5,9 @@ import { Chip } from "@/components/base/badges/chip";
 import { Meter } from "@/components/base/meter/meter";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { Block, DataTable, Kpis, Loaded, chipFor } from "@/components/tracker/kit";
-import { delta, hh, inr, nice, num, pct, ratio, useApi, x2, type Rec } from "@/lib/tracker";
+import { delta, hh, inr, nice, num, pct, ratio, useApi, winQs, x2, type Rec, type Win } from "@/lib/tracker";
 
-type P = { day: string | null; tick: number };
-const q = (day: string | null, more = "") => (day ? `?day=${day}${more}` : more ? `?${more.slice(1)}` : "");
+type P = Win;
 
 function Pick<T extends string>({ label, value, onChange, options }: { label: string; value: T; onChange: (v: T) => void; options: [T, string][] }) {
   return (
@@ -42,8 +41,8 @@ function pnlLines(t: Rec): [string, number | null, "up" | "down" | "none"][] {
 
 /* -------------------------------------------------------------- Quantity */
 
-export function QuantitySection({ day, tick }: P) {
-  const s = useApi(`quantity${q(day)}`, tick);
+export function QuantitySection(w: P) {
+  const s = useApi(`quantity${winQs(w, { range: true, cmp: true })}`, w.tick);
   const d = s.data, c = (d?.compare ?? {}) as Rec;
   const mix = Object.entries((d?.mix ?? {}) as Record<string, number>);
   return (
@@ -205,8 +204,8 @@ export function CoinsSection({ tick }: P) {
 
 /* ----------------------------------------------------- Landing · by page */
 
-export function LandingPagesSection({ day, tick }: P) {
-  const s = useApi(`landing-hourly${q(day)}`, tick);
+export function LandingPagesSection(w: P) {
+  const s = useApi(`landing-hourly${winQs(w)}`, w.tick);
   const d = s.data, t = (d?.totals ?? {}) as Rec;
   return (
     <Loaded state={s}>
@@ -253,8 +252,8 @@ export function LandingPagesSection({ day, tick }: P) {
 
 const PAGE_STATUS: Record<string, "lime" | "yellow" | "rose" | "neutral"> = { match: "lime", ok: "lime", mismatch: "rose", unmapped: "yellow" };
 
-export function LandingAdsSection({ day, tick }: P) {
-  const s = useApi(`landing-ads${q(day)}`, tick);
+export function LandingAdsSection(w: P) {
+  const s = useApi(`landing-ads${winQs(w)}`, w.tick);
   const d = s.data, t = (d?.totals ?? {}) as Rec, f = (d?.funnel ?? {}) as Rec;
   return (
     <Loaded state={s}>
@@ -340,8 +339,8 @@ export function OffersSection({ tick }: P) {
 
 /* -------------------------------------------------------------- Audience */
 
-export function AudienceSection({ day, tick }: P) {
-  const s = useApi(`tracker/audience${q(day)}`, tick);
+export function AudienceSection(w: P) {
+  const s = useApi(`tracker/audience${winQs(w, {})}`, w.tick);
   const [win, setWin] = useState<"today" | "d7">("today");
   const d = s.data, seg = (d?.[win] ?? {}) as Record<string, Rec>;
   const rows: Rec[] = Object.entries(seg).map(([name, v]) => ({ name, ...v }));
@@ -384,8 +383,8 @@ export function AudienceSection({ day, tick }: P) {
 
 /* ---------------------------------------------------------- Budget Board */
 
-export function BudgetSection({ day, tick }: P) {
-  const s = useApi(`tracker/budget${q(day)}`, tick);
+export function BudgetSection(w: P) {
+  const s = useApi(`tracker/budget${winQs(w, {})}`, w.tick);
   const rows = (s.data?.rows ?? []) as Rec[];
   const daily = rows.filter((r) => !r.life);
   const sum = (list: Rec[], k: string) => list.reduce((a, r) => a + (Number(r[k]) || 0), 0);

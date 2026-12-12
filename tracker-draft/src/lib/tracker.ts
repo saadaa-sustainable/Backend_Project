@@ -24,6 +24,23 @@ export function delta(now: number | null | undefined, then: number | null | unde
   return { text: `${change > 0 ? "+" : ""}${change.toFixed(1)}%`, color: good === null ? "neutral" : good ? "lime" : "rose" };
 }
 
+/** What every section is asked to show: the window, the comparison, and a refresh counter. */
+export type Win = {
+  /** Last day of the window; null = today, as the API decides. */
+  day: string | null;
+  /** First day when the window is wider than one day. */
+  from: string | null;
+  /** The comparison as query text ("", "&compare=false", "&compare_to=…"). */
+  cmp: string;
+  tick: number;
+};
+/** The window as a query string. Sections that cannot take a range or a comparison leave them off. */
+export const winQs = (w: Win, opts: { range?: boolean; cmp?: boolean } = { range: true }) => {
+  const s = [w.day && `day=${w.day}`, opts.range && w.day && w.from && `from_day=${w.from}`, opts.cmp && w.cmp.slice(1)].filter(Boolean).join("&");
+  return s ? `?${s}` : "";
+};
+console.assert(winQs({ day: "2026-12-10", from: "2026-12-04", cmp: "&compare=false", tick: 0 }, { range: true, cmp: true }) === "?day=2026-12-10&from_day=2026-12-04&compare=false", "winQs");
+
 /** GET one tracker endpoint through the page's own proxy. `null` waits. */
 export function useApi<T = Rec>(path: string | null, tick = 0) {
   const [state, setState] = useState<{ data: T | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: !!path });

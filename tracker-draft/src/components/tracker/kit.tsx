@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { RiDownloadLine } from "@remixicon/react";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
@@ -36,9 +38,21 @@ export type Col = { h: string; cell: (r: Rec, i: number) => ReactNode; text?: bo
 export function DataTable({ label, rows, cols, limit = 25 }: { label: string; rows: Rec[]; cols: Col[]; limit?: number }) {
   const [all, setAll] = useState(false);
   const shown = all ? rows : rows.slice(0, limit);
+  const box = useRef<HTMLDivElement>(null);
+  // The file is the table as drawn, so it can never disagree with the screen; every row is drawn first.
+  const exportCsv = () => {
+    flushSync(() => setAll(true));
+    const lines = [...(box.current?.querySelectorAll("tr") ?? [])].map((tr) =>
+      [...tr.querySelectorAll("th,td")].map((c) => `"${(c as HTMLElement).innerText.replace(/\s*\n\s*/g, " | ").replace(/"/g, '""')}"`).join(","));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv" }));
+    a.download = `${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
   if (!rows.length) return <p className="text-body-regular text-text-tertiary">Nothing to show for this selection.</p>;
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3" ref={box}>
       <Table aria-label={label} size="sm">
         <TableHeader>
           {cols.map((c, i) => (
@@ -57,13 +71,14 @@ export function DataTable({ label, rows, cols, limit = 25 }: { label: string; ro
           ))}
         </TableBody>
       </Table>
-      {rows.length > limit && (
-        <div>
+      <div className="flex flex-wrap items-center gap-2">
+        {rows.length > limit && (
           <Button variant="secondary" size="small" onClick={() => setAll((v) => !v)}>
             {all ? `Show the first ${limit}` : `Show all ${rows.length.toLocaleString("en-IN")} rows`}
           </Button>
-        </div>
-      )}
+        )}
+        <Button variant="ghost" size="small" leadingIcon={RiDownloadLine} onClick={exportCsv}>Export CSV</Button>
+      </div>
     </div>
   );
 }

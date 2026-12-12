@@ -9,17 +9,22 @@ import {
 
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
-import { DatePicker } from "@/components/base/date-picker/date-picker";
+import { DateRangePicker } from "@/components/base/date-picker/date-range-picker";
+// shortcut: BoardUI's Select swallows the first click after a choice, so the comparison is a segmented control; switch back when that is fixed.
+import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { HourlySection } from "@/components/tracker/hourly";
 import {
   AudienceSection, BudgetSection, CampaignsSection, CoinsSection, InventorySection, LandingAdsSection,
   LandingPagesSection, OffersSection, QuantitySection, SourcesSection,
 } from "@/components/tracker/sections";
 import { PnlSection } from "@/components/tracker/pnl";
-import { useApi } from "@/lib/tracker";
+import { useApi, type Win } from "@/lib/tracker";
 import { cx } from "@/utils/cx";
 
-type Section = (p: { day: string | null; tick: number }) => React.ReactNode;
+type Section = (p: Win) => React.ReactNode;
+type Range = { start: string; end: string };
+const shift = (iso: string, days: number) => parseDate(iso).add({ days }).toString();
+const asValue = (r: Range) => ({ start: parseDate(r.start), end: parseDate(r.end) });
 type Item = { id: string; label: string; icon: RemixiconComponentType; dated: boolean; render: Section };
 // The live tracker's sections, grouped for the side navigation. `dated` = the day picker applies.
 const NAV: { group: string; items: Item[] }[] = [
@@ -49,13 +54,25 @@ const NAV: { group: string; items: Item[] }[] = [
 const ITEMS = NAV.flatMap((g) => g.items);
 
 export default function TrackerDraft() {
-  const [day, setDay] = useState<string | null>(null); // null = today, as the API decides
+  const [period, setPeriod] = useState<Range | null>(null); // null = today, as the API decides, and it rolls over at midnight
+  const [cmpMode, setCmpMode] = useState<"prev" | "week" | "custom" | "none">("prev");
+  const [cmpRange, setCmpRange] = useState<Range | null>(null);
   const [tick, setTick] = useState(0);
   const [tab, setTab] = useState("tracker");
   const [slim, setSlim] = useState(false); // the sidebar, collapsed to icons
   // Only for the calendar's limits and the day "today" resolves to.
   const meta = useApi("hourly-tracker?compare=false", 0).data;
   const current = ITEMS.find((s) => s.id === tab) ?? ITEMS[0];
+
+  const today = (meta?.today?.day as string | undefined) ?? new Date().toISOString().slice(0, 10);
+  const shown: Range = period ?? { start: today, end: today };
+  const wide = shown.start !== shown.end;
+  // "Previous" is the API's own default, so nothing is sent for it.
+  const cmp = cmpMode === "none" ? "&compare=false"
+    : cmpMode === "week" ? `&compare_to=${shift(shown.end, -7)}${wide ? `&compare_from=${shift(shown.start, -7)}` : ""}`
+    : cmpMode === "custom" && cmpRange ? `&compare_to=${cmpRange.end}${cmpRange.start !== cmpRange.end ? `&compare_from=${cmpRange.start}` : ""}`
+    : "";
+  const win: Win = { day: period ? period.end : null, from: period && wide ? period.start : null, cmp, tick };
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
@@ -103,18 +120,25 @@ export default function TrackerDraft() {
           <h1 className="text-title-2-medium text-text-primary">{current.label}</h1>
           <div className="flex flex-wrap items-center gap-2">
             {!current.dated && <p className="text-body-2-medium text-text-tertiary">This section has its own dates</p>}
-            <DatePicker
-              aria-label="Day"
-              isDisabled={!current.dated}
-              value={parseDate(day ?? meta?.today?.day ?? new Date().toISOString().slice(0, 10))}
-              minValue={meta?.first_day ? parseDate(meta.first_day) : undefined}
-              maxValue={meta?.last_day ? parseDate(meta.last_day) : undefined}
-              onChange={(v) => v && setDay(v.toString())}
-            />
+            {period && <Button variant="ghost" size="small" disabled={!current.dated} onClick={() => setPeriod(null)}>Back to today</Button>}
+            <DateRangePicker aria-label="Period" isDisabled={!current.dated} value={asValue(shown)}
+                             onChange={(v) => v && setPeriod({ start: v.start.toString(), end: v.end.toString() })} />
+            <SegmentedControl aria-label="Compare with" isDisabled={!current.dated} selectedKeys={new Set([cmpMode])}
+                              onSelectionChange={(keys) => { const k = [...keys][0]; if (k) setCmpMode(k as typeof cmpMode); }}>
+              <SegmentedControlItem id="prev">vs previous</SegmentedControlItem>
+              <SegmentedControlItem id="week">vs week earlier</SegmentedControlItem>
+              <SegmentedControlItem id="custom">vs custom</SegmentedControlItem>
+              <SegmentedControlItem id="none">No comparison</SegmentedControlItem>
+            </SegmentedControl>
+            {cmpMode === "custom" && (
+              <DateRangePicker aria-label="Comparison dates" placeholder="Comparison dates" isDisabled={!current.dated}
+                               value={cmpRange ? asValue(cmpRange) : null}
+                               onChange={(v) => v && setCmpRange({ start: v.start.toString(), end: v.end.toString() })} />
+            )}
             <Button variant="secondary" size="small" leadingIcon={RiRefreshLine} onClick={() => setTick((n) => n + 1)}>Refresh</Button>
           </div>
         </header>
-        {current.render({ day, tick })}
+        {current.render(win)}
       </main>
     </div>
   );

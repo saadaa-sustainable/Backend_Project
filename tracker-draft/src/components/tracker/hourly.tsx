@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { parseDate } from "@internationalized/date";
 import { RiCoinsLine, RiFundsLine, RiShoppingBasketLine, RiGroupLine } from "@remixicon/react";
 
 import { HeroKpis, type Hero } from "@/components/tracker/hero-kpis";
@@ -10,10 +9,9 @@ import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { StatusDot } from "@/components/base/badges/status-dot";
 import { Meter } from "@/components/base/meter/meter";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
-import { Select, SelectItem } from "@/components/base/select/select";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { Block, DataTable, Kpis, type Col } from "@/components/tracker/kit";
-import { useApi, type Rec } from "@/lib/tracker";
+import { useApi, winQs, type Rec, type Win } from "@/lib/tracker";
 import { HourlyChartCard } from "@/components/tracker/hourly-chart-card";
 
 /** The fields of the tracker API this page reads; the API returns many more. */
@@ -33,7 +31,6 @@ const pct = (v: number) => `${(v * 100).toFixed(2)}%`;
 const x2 = (v: number) => `${v.toFixed(2)}x`;
 const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
 const nice = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-const shift = (iso: string, days: number) => parseDate(iso).add({ days }).toString();
 
 const money = (v: number) => `₹${v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const share = (v: number) => `${(v * 100).toFixed(1)}%`;
@@ -109,26 +106,21 @@ function delta(now: number | null, then: number | null | undefined, goodWhen: "u
   return { delta: `${change > 0 ? "+" : ""}${change.toFixed(1)}%`, deltaColor: good === null ? "neutral" : good ? "lime" : "rose" };
 }
 
-export function HourlySection({ day, tick }: { day: string | null; tick: number }) {
+export function HourlySection(w: Win) {
+  const { day, tick } = w;
+  const query = winQs(w, { range: true, cmp: true });
   const [data, setData] = useState<Tracker | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [cmp, setCmp] = useState<"prev" | "week" | "none">("prev");
   const [metric, setMetric] = useState<MetricKey>("revenue");
   const [showChange, setShowChange] = useState(true);
   const aud = useApi(day ?? data?.today.day ? `tracker/audience?day=${day ?? data?.today.day}` : null, tick).data;
 
   const load = useCallback(() => {
-    const qs = new URLSearchParams();
-    if (day) qs.set("day", day);
-    if (cmp === "none") qs.set("compare", "false");
-    if (cmp === "week" && (day ?? data?.today.day)) qs.set("compare_to", shift((day ?? data?.today.day) as string, -7));
-    fetch(`/api/tracker/hourly-tracker?${qs}`)
+    fetch(`/api/tracker/hourly-tracker${query}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`The tracker API answered ${r.status}`))))
       .then((d: Tracker) => { setData(d); setError(null); })
       .catch((e: Error) => setError(e.message));
-    // `data` is read only for the day it resolved to; refetching on it would loop.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day, cmp, tick]);
+  }, [query, tick]);
   useEffect(load, [load]);
 
   if (error && !data) return <p className="text-body-regular text-text-error-primary">Could not load the tracker: {error}.</p>;
@@ -189,11 +181,6 @@ export function HourlySection({ day, tick }: { day: string | null; tick: number 
         <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-body-2-medium text-text-secondary" aria-label="Figure colours by source">
           {LEGEND.map(([name, dot]) => <span key={name} className="flex items-center gap-1.5"><span className={`size-2 rounded-full ${dot}`} />{name}</span>)}
         </p>
-        <Select aria-label="Compare with" size="sm" selectedKey={cmp} onSelectionChange={(k) => setCmp(k as typeof cmp)}>
-          <SelectItem id="prev">vs previous day</SelectItem>
-          <SelectItem id="week">vs same day last week</SelectItem>
-          <SelectItem id="none">No comparison</SelectItem>
-        </Select>
       </div>
 
       <Skeleton isLoaded={!!t} className="min-h-[150px] rounded-2xl">
