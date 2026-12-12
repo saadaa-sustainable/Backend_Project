@@ -761,7 +761,10 @@
                  color: var(--surface); }
   .dp-acts .go[disabled] { opacity: .35; cursor: default; }
   /* A menu, not a calendar: the Compare control picks a RELATION. */
-  .dp.menu { display: block; min-width: 258px; }
+  /* :not([hidden]) -- this rule comes after .dp[hidden] at the same
+     weight, so without it a closed menu stayed on screen. */
+  .dp.menu:not([hidden]) { display: block; }
+  .dp.menu { min-width: 258px; }
   .dp.menu .dp-presets { border-right: 0; min-width: 0; padding: 8px; }
 
   /* Two months do not fit a phone; one does, and the range still works
