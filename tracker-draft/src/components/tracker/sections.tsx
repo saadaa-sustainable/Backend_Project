@@ -18,27 +18,6 @@ function Pick<T extends string>({ label, value, onChange, options }: { label: st
   );
 }
 
-/* ------------------------------------------------------------- Live P&L */
-
-/** The lines of the day's P&L, each beside the comparison day's same hours. */
-function pnlLines(t: Rec): [string, number | null, "up" | "down" | "none"][] {
-  return [
-    ["Gross sales", t.shopify_gross_sales, "up"],
-    ["Discounts", t.shopify_discounts, "none"],
-    ["Returns", t.shopify_returns, "none"],
-    ["Shipping", t.shopify_shipping, "none"],
-    ["Taxes", t.shopify_taxes, "none"],
-    ["Total sales", t.shopify_total_sales, "up"],
-    ["Cancelled sales", t.pnl_cancelled_sales, "down"],
-    ["Refunds", t.pnl_refunds, "down"],
-    ["Meta spend", t.meta_spend, "none"],
-    ["Google spend", t.google_spend, "none"],
-    ["Kwikchat spend", t.kwikchat_spend, "none"],
-    ["Total ad spend", t.spend, "none"],
-    ["Sales after ad spend", t.shopify_total_sales != null && t.spend != null ? t.shopify_total_sales - t.spend : null, "up"],
-  ];
-}
-
 /* -------------------------------------------------------------- Quantity */
 
 export function QuantitySection(w: P) {
@@ -78,44 +57,6 @@ export function QuantitySection(w: P) {
         </Block>
       </>}
     </Loaded>
-  );
-}
-
-/* ------------------------------------------------------------- Campaigns */
-
-const CAMPAIGNS: [string, string, string][] = [["Dhanteras", "2026-10-30", "2026-11-06"], ["Black Friday", "2026-11-27", "2026-11-29"]];
-
-export function CampaignsSection({ tick }: P) {
-  const [name, setName] = useState(CAMPAIGNS[1][0]);
-  const [, lo, hi] = CAMPAIGNS.find((c) => c[0] === name) ?? CAMPAIGNS[0];
-  const s = useApi(`hourly-tracker?compare=false&from_day=${lo}&day=${hi}`, tick);
-  const t = s.data?.today as Rec | undefined;
-  return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-body-regular text-text-secondary">{nice(lo)} to {nice(hi)} · the whole period as one total</p>
-        <Pick label="Campaign" value={name} onChange={setName} options={CAMPAIGNS.map((c) => [c[0], c[0]])} />
-      </div>
-      <Loaded state={s}>
-        {t && <>
-          <Kpis items={[
-            { label: "Total sales", value: inr(t.revenue) },
-            { label: "Orders", value: num(t.orders) },
-            { label: "Ad spend", value: inr(t.spend) },
-            { label: "MER", value: x2(t.mer) },
-            { label: "AOV", value: inr(t.aov) },
-            { label: "New customers", value: num(t.new_customers) },
-          ]} />
-          <Block title="The period's P&L">
-            <DataTable label="Campaign profit and loss" limit={20} rows={pnlLines(t).map(([line, v]) => ({ line, v }))} cols={[
-              { h: "Line", cell: (r) => r.line },
-              { h: "Period total", cell: (r) => inr(r.v) },
-              { h: "Share of gross sales", cell: (r) => pct(ratio(r.v, t.shopify_gross_sales)) },
-            ]} />
-          </Block>
-        </>}
-      </Loaded>
-    </div>
   );
 }
 

@@ -14,14 +14,16 @@ import { DateRangePicker } from "@/components/base/date-picker/date-range-picker
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { HourlySection } from "@/components/tracker/hourly";
 import {
-  AudienceSection, BudgetSection, CampaignsSection, CoinsSection, InventorySection, LandingAdsSection,
+  AudienceSection, BudgetSection, CoinsSection, InventorySection, LandingAdsSection,
   LandingPagesSection, OffersSection, QuantitySection, SourcesSection,
 } from "@/components/tracker/sections";
 import { PnlSection } from "@/components/tracker/pnl";
+import { CampaignsSection } from "@/components/tracker/campaigns";
 import { useApi, type Win } from "@/lib/tracker";
 import { cx } from "@/utils/cx";
 
-type Section = (p: Win) => React.ReactNode;
+type Open = (tab: "tracker" | "pnl", first: string, last: string) => void;
+type Section = (p: Win, open: Open) => React.ReactNode;
 type Range = { start: string; end: string };
 const shift = (iso: string, days: number) => parseDate(iso).add({ days }).toString();
 const asValue = (r: Range) => ({ start: parseDate(r.start), end: parseDate(r.end) });
@@ -32,7 +34,7 @@ const NAV: { group: string; items: Item[] }[] = [
     { id: "tracker", label: "Hourly Tracker", icon: RiTimeLine, dated: true, render: (p) => <HourlySection {...p} /> },
     { id: "pnl", label: "Live P&L", icon: RiLineChartLine, dated: true, render: (p) => <PnlSection {...p} /> },
     { id: "quantity", label: "Quantity", icon: RiStackLine, dated: true, render: (p) => <QuantitySection {...p} /> },
-    { id: "campaigns", label: "Campaigns", icon: RiFlagLine, dated: false, render: (p) => <CampaignsSection {...p} /> },
+    { id: "campaigns", label: "Campaigns", icon: RiFlagLine, dated: false, render: (p, open) => <CampaignsSection {...p} open={open} /> },
   ] },
   { group: "Marketing", items: [
     { id: "offers", label: "Offers", icon: RiPriceTag3Line, dated: false, render: (p) => <OffersSection {...p} /> },
@@ -138,7 +140,7 @@ export default function TrackerDraft() {
             <Button variant="secondary" size="small" leadingIcon={RiRefreshLine} onClick={() => setTick((n) => n + 1)}>Refresh</Button>
           </div>
         </header>
-        {current.render(win)}
+        {current.render(win, (to, first, last) => { setPeriod({ start: first, end: last }); setTab(to); })}
       </main>
     </div>
   );
