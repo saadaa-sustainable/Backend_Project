@@ -2,23 +2,24 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { parseDate } from "@internationalized/date";
-import { RiCoinsLine, RiFundsLine, RiPercentLine, RiShoppingBasketLine, RiUserAddLine, RiGroupLine, RiLineChartLine, RiPriceTag3Line } from "@remixicon/react";
+import { RiCoinsLine, RiFundsLine, RiPercentLine, RiShoppingBasketLine, RiGroupLine } from "@remixicon/react";
 
 import { StatCards, type Stat } from "@/components/application/dashboard/stat-cards";
 import { Chip } from "@/components/base/badges/chip";
+import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { StatusDot } from "@/components/base/badges/status-dot";
 import { Meter } from "@/components/base/meter/meter";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { Select, SelectItem } from "@/components/base/select/select";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
-import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "@/components/base/table/table";
+import { Block, DataTable, Kpis, type Col } from "@/components/tracker/kit";
+import { useApi, type Rec } from "@/lib/tracker";
 import { HourlyChartCard } from "@/components/tracker/hourly-chart-card";
 
 /** The fields of the tracker API this page reads; the API returns many more. */
-type Bucket = {
+type Bucket = Rec & {
   hour_of_day?: number; sessions: number; orders: number; revenue: number; spend: number | null;
   meta_spend: number | null; google_spend: number | null; kwikchat_spend: number | null;
-  mer: number | null; aov: number | null; conversion_rate: number | null; new_customers: number | null; cac: number | null;
 };
 type Tracker = {
   rows: Bucket[]; compare_rows: Bucket[]; today: Bucket & { day: string; hours: number };
@@ -33,6 +34,49 @@ const x2 = (v: number) => `${v.toFixed(2)}x`;
 const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
 const nice = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 const shift = (iso: string, days: number) => parseDate(iso).add({ days }).toString();
+
+const money = (v: number) => `₹${v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const share = (v: number) => `${(v * 100).toFixed(1)}%`;
+const qty = (v: number) => v.toFixed(2);
+type Kind = [key: string, label: string, format: (v: number) => string, good: "up" | "down" | "none", points?: boolean];
+/** The live tracker's "Efficiency and traffic mix" tiles, in its order. */
+const HEROES: Kind[] = [
+  ["cost_per_session", "Cost / session", money, "down"],
+  ["revenue_per_session", "Rev / session", money, "up"],
+  ["aov", "AOV", money, "up"],
+  ["cost_per_paid_session", "Cost / paid session", money, "down"],
+  ["revenue_per_paid_session", "Rev / paid session", money, "up"],
+  ["amer", "AMER", x2, "up"],
+  ["mer", "Blended ROAS (MER)", x2, "up"],
+  ["cac", "CAC", inr, "down"],
+  ["asp", "ASP", inr, "up"],
+  ["qty_per_order", "Avg qty per order", qty, "up"],
+  ["discount_rate", "Orders with a discount", share, "none", true],
+  ["conversion_rate", "Conversion rate", pct, "up", true],
+  ["conversion_rate_paid", "CR / paid", pct, "up", true],
+  ["conversion_rate_direct", "CR / direct", pct, "up", true],
+  ["pct_paid", "% paid sessions", share, "none", true],
+  ["pct_direct", "% direct sessions", share, "none", true],
+  ["ga4_arpu", "ARPU (GA4)", money, "up"],
+];
+/** The live tracker's hour-by-hour columns, in its order. */
+const COLUMNS: Kind[] = [
+  ["sessions", "Sessions", num, "up"], ["pct_paid", "% paid", share, "none", true], ["pct_direct", "% direct", share, "none", true],
+  ["conversion_rate", "CR", pct, "up", true], ["conversion_rate_paid", "CR / paid", pct, "up", true], ["conversion_rate_direct", "CR / direct", pct, "up", true],
+  ["meta_impressions", "Impressions", num, "up"], ["spend", "Spend", inr, "none"],
+  ["cost_per_session", "Cost / session", money, "down"], ["cost_per_paid_session", "Cost / paid sess", money, "down"],
+  ["orders", "Orders", num, "up"], ["revenue", "Total sales", inr, "up"], ["aov", "AOV", money, "up"],
+  ["revenue_per_session", "Rev / session", money, "up"], ["revenue_per_paid_session", "Rev / paid sess", money, "up"],
+  ["amer", "AMER", x2, "up"], ["mer", "MER", x2, "up"], ["cac", "CAC", inr, "down"], ["asp", "ASP", inr, "up"],
+  ["qty_per_order", "Qty / order", qty, "up"], ["discount_rate", "% discount", share, "none", true], ["ga4_arpu", "ARPU (GA4)", money, "up"],
+];
+/** Rates change in percentage points, everything else in per cent. */
+function change(now: number | null | undefined, then: number | null | undefined, good: Kind[3], points?: boolean) {
+  if (now == null || then == null || (!points && !then)) return undefined;
+  const v = points ? (now - then) * 100 : ((now - then) / then) * 100;
+  const tone = good === "none" || Math.abs(v) < 0.05 ? null : (v > 0) === (good === "up");
+  return { text: `${v > 0 ? "+" : ""}${v.toFixed(points ? 2 : 1)}${points ? " pp" : "%"}`, color: tone === null ? "neutral" as const : tone ? "lime" as const : "rose" as const };
+}
 
 const METRICS = {
   revenue: { label: "Sales", format: inr, icon: RiCoinsLine },
@@ -55,6 +99,8 @@ export function HourlySection({ day, tick }: { day: string | null; tick: number 
   const [error, setError] = useState<string | null>(null);
   const [cmp, setCmp] = useState<"prev" | "week" | "none">("prev");
   const [metric, setMetric] = useState<MetricKey>("revenue");
+  const [showChange, setShowChange] = useState(true);
+  const aud = useApi(day ?? data?.today.day ? `tracker/audience?day=${day ?? data?.today.day}` : null, tick).data;
 
   const load = useCallback(() => {
     const qs = new URLSearchParams();
@@ -86,16 +132,26 @@ export function HourlySection({ day, tick }: { day: string | null; tick: number 
   });
   const top: Stat[] = t ? [
     stat("Total sales", RiCoinsLine, t.revenue, inr, c?.revenue, (r) => r.revenue),
-    stat("Orders", RiShoppingBasketLine, t.orders, num, c?.orders, (r) => r.orders),
+    stat("Sessions", RiGroupLine, t.sessions, num, c?.sessions, (r) => r.sessions),
     stat("Spend", RiFundsLine, t.spend, inr, c?.spend, (r) => r.spend, "none"),
     stat("Conversion rate", RiPercentLine, t.conversion_rate, pct, c?.conversion_rate, (r) => r.conversion_rate),
   ] : [];
-  const second: Stat[] = t ? [
-    stat("MER", RiLineChartLine, t.mer, x2, c?.mer, (r) => r.mer),
-    stat("AOV", RiPriceTag3Line, t.aov, inr, c?.aov, (r) => r.aov),
-    stat("Sessions", RiGroupLine, t.sessions, num, c?.sessions, (r) => r.sessions),
-    stat("New customers", RiUserAddLine, t.new_customers, num, c?.new_customers, (r) => r.new_customers),
-  ] : [];
+  const audSegs = Object.entries((aud?.today ?? {}) as Record<string, Rec>);
+  const audTotal = audSegs.reduce((n, [, o]) => n + (o.spend || 0), 0);
+  const columns: Col[] = [
+    { h: "Hour", cell: (r) => <>{hh(r.hour_of_day)}{r.hour_of_day === data?.latest_hour && <Chip variant="subtle" color="blue" className="ms-2">live</Chip>}</> },
+    ...COLUMNS.map(([k, label, format, good, points]): Col => ({ h: label, cell: (r) => {
+      const was = cmpByHour.get(r.hour_of_day)?.[k], d = change(r[k], was, good, points);
+      // Stacked as on the live page: the day, the comparison under it in grey, then the change.
+      return (
+        <span className="flex flex-col items-end whitespace-nowrap">
+          <span className="text-text-primary">{r[k] == null ? "—" : format(r[k])}</span>
+          {c && <span className="text-caption-1-medium text-text-tertiary">{was == null ? "—" : format(was)}</span>}
+          {c && showChange && d && <span className={d.color === "lime" ? "text-caption-1-medium text-state-success-text" : d.color === "rose" ? "text-caption-1-medium text-text-error-primary" : "text-caption-1-medium text-text-tertiary"}>{d.text}</span>}
+        </span>
+      );
+    } })),
+  ];
 
   // All 24 hours on the axis, so the comparison day's evening is visible ahead of now.
   const chart = Array.from({ length: 24 }, (_, h) => {
@@ -121,9 +177,40 @@ export function HourlySection({ day, tick }: { day: string | null; tick: number 
       <Skeleton isLoaded={!!t} className="min-h-[150px] rounded-2xl">
         <StatCards variant="sparkline" stats={top} />
       </Skeleton>
-      <Skeleton isLoaded={!!t} className="min-h-[150px] rounded-2xl">
-        <StatCards variant="sparkline" chart="bars" stats={second} />
-      </Skeleton>
+      {t && (
+        <Block title="Efficiency and traffic mix" note={cmpLabel ? `Under each figure: ${cmpLabel}, same hours` : undefined}>
+          <Kpis items={HEROES.map(([k, label, format, good, points]) => ({
+            label, value: t[k] == null ? "—" : format(t[k]), delta: change(t[k], c?.[k], good, points),
+            note: c ? (c[k] == null ? "—" : format(c[k])) : undefined,
+          }))} />
+        </Block>
+      )}
+      {audTotal > 0 && (
+        <Block title="Meta spend by audience type" note="Day to date · ROAS as Meta reports it · refreshed hourly">
+          <div className="grid gap-px overflow-hidden rounded-2xl border border-border-table bg-separator-border md:grid-cols-3">
+            {audSegs.map(([name, o]) => {
+              const w = (aud?.d7?.[name] ?? {}) as Rec, roas = o.spend ? o.value / o.spend : null, r7 = w.spend ? w.value / w.spend : null;
+              const d = change(roas, r7, "up");
+              return (
+                <section key={name} className="flex flex-col gap-1 bg-background-full p-4">
+                  <p className="text-body-medium text-text-secondary">{name}</p>
+                  <p className="flex flex-wrap items-center gap-2">
+                    <span className="text-title-2-medium text-text-primary tabular-nums">{inr(o.spend)}</span>
+                    <Chip variant="subtle" color="neutral">{Math.round((o.spend / audTotal) * 100)}% of Meta</Chip>
+                  </p>
+                  {([["ROAS (Meta-reported)", <>{roas == null ? "—" : x2(roas)} {d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}</>],
+                     ["7-day ROAS", r7 == null ? "—" : x2(r7)],
+                     ["Frequency", o.reach ? (o.impr / o.reach).toFixed(2) : "—"]] as [string, React.ReactNode][]).map(([k, v]) => (
+                    <p key={k} className="flex items-center justify-between gap-3 text-body-2-medium text-text-tertiary tabular-nums">
+                      <span>{k}</span><span className="flex items-center gap-2 text-text-secondary">{v}</span>
+                    </p>
+                  ))}
+                </section>
+              );
+            })}
+          </div>
+        </Block>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <HourlyChartCard
@@ -159,40 +246,10 @@ export function HourlySection({ day, tick }: { day: string | null; tick: number 
         </section>
       </div>
 
-      <section className="flex flex-col gap-3">
-        <h2 className="text-headline-medium text-text-primary">Hour by hour</h2>
-        <Table aria-label="The day hour by hour, newest first" size="sm">
-          <TableHeader>
-            <TableColumn isRowHeader>Hour (IST)</TableColumn>
-            <TableColumn>Sessions</TableColumn>
-            <TableColumn>Orders</TableColumn>
-            <TableColumn>Sales</TableColumn>
-            <TableColumn>{cmpLabel ? `Sales vs ${cmpLabel}` : "Sales vs comparison"}</TableColumn>
-            <TableColumn>Spend</TableColumn>
-            <TableColumn>MER</TableColumn>
-            <TableColumn>Conversion</TableColumn>
-            <TableColumn>AOV</TableColumn>
-          </TableHeader>
-          <TableBody>
-            {[...rows].reverse().map((r) => {
-              const d = delta(r.revenue, cmpByHour.get(r.hour_of_day)?.revenue);
-              return (
-                <TableRow key={r.hour_of_day}>
-                  <TableCell className="tabular-nums">{hh(r.hour_of_day ?? 0)}{r.hour_of_day === data?.latest_hour ? " · latest" : ""}</TableCell>
-                  <TableCell className="tabular-nums">{num(r.sessions)}</TableCell>
-                  <TableCell className="tabular-nums">{num(r.orders)}</TableCell>
-                  <TableCell className="tabular-nums">{inr(r.revenue)}</TableCell>
-                  <TableCell><Chip variant="subtle" color={d.deltaColor}>{d.delta}</Chip></TableCell>
-                  <TableCell className="tabular-nums">{r.spend == null ? "—" : inr(r.spend)}</TableCell>
-                  <TableCell className="tabular-nums">{r.mer == null ? "—" : x2(r.mer)}</TableCell>
-                  <TableCell className="tabular-nums">{r.conversion_rate == null ? "—" : pct(r.conversion_rate)}</TableCell>
-                  <TableCell className="tabular-nums">{r.aov == null ? "—" : inr(r.aov)}</TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </section>
+      <Block title="Hour by hour" note={cmpLabel ? `Each cell: the day, then ${cmpLabel} in grey` : undefined}
+             aside={c ? <Checkbox isSelected={showChange} onChange={setShowChange}>% change</Checkbox> : undefined}>
+        <DataTable label="The day hour by hour, newest first" rows={[...rows].reverse()} cols={columns} />
+      </Block>
     </div>
   );
 }

@@ -13,8 +13,9 @@ import { DatePicker } from "@/components/base/date-picker/date-picker";
 import { HourlySection } from "@/components/tracker/hourly";
 import {
   AudienceSection, BudgetSection, CampaignsSection, CoinsSection, InventorySection, LandingAdsSection,
-  LandingPagesSection, OffersSection, PnlSection, QuantitySection, SourcesSection,
+  LandingPagesSection, OffersSection, QuantitySection, SourcesSection,
 } from "@/components/tracker/sections";
+import { PnlSection } from "@/components/tracker/pnl";
 import { useApi } from "@/lib/tracker";
 import { cx } from "@/utils/cx";
 

@@ -40,46 +40,6 @@ function pnlLines(t: Rec): [string, number | null, "up" | "down" | "none"][] {
   ];
 }
 
-export function PnlSection({ day, tick }: P) {
-  const s = useApi(`hourly-tracker${q(day)}`, tick);
-  const t = s.data?.today as Rec | undefined, c = (s.data?.compare ?? {}) as Rec;
-  const then = t ? Object.fromEntries(pnlLines(c).map(([k, v]) => [k, v])) : {};
-  return (
-    <Loaded state={s}>
-      {t && <>
-        <Kpis items={[
-          { label: "Total sales", value: inr(t.shopify_total_sales), delta: delta(t.shopify_total_sales, c.shopify_total_sales) },
-          { label: "Ad spend", value: inr(t.spend), delta: delta(t.spend, c.spend, "none") },
-          { label: "MER", value: x2(t.mer), delta: delta(t.mer, c.mer) },
-          { label: "Orders", value: num(t.pnl_orders), delta: delta(t.pnl_orders, c.pnl_orders) },
-          { label: "Units", value: num(t.pnl_qty), delta: delta(t.pnl_qty, c.pnl_qty) },
-          { label: "Cancelled orders", value: num(t.pnl_cancelled_orders), delta: delta(t.pnl_cancelled_orders, c.pnl_cancelled_orders, "down") },
-        ]} />
-        <Block title="The day's P&L" note={c.day ? `Against the same ${t.hours} hours of ${nice(c.day)}` : undefined}>
-          <DataTable label="Profit and loss lines" limit={20} rows={pnlLines(t).map(([line, v, good]) => ({ line, v, then: then[line], good }))} cols={[
-            { h: "Line", cell: (r) => r.line },
-            { h: "Selected day", cell: (r) => inr(r.v) },
-            { h: "Comparison", cell: (r) => inr(r.then) },
-            { h: "Change", cell: (r) => chipFor(delta(r.v, r.then, r.good)) },
-          ]} />
-        </Block>
-        <Block title="Hour by hour">
-          <DataTable label="P&L by hour" rows={[...(s.data?.rows ?? [])].reverse()} cols={[
-            { h: "Hour (IST)", cell: (r) => hh(r.hour_of_day) },
-            { h: "Orders", cell: (r) => num(r.pnl_orders) },
-            { h: "Units", cell: (r) => num(r.pnl_qty) },
-            { h: "Sales", cell: (r) => inr(r.pnl_sales) },
-            { h: "Cancelled", cell: (r) => inr(r.pnl_cancelled_sales) },
-            { h: "Refunds", cell: (r) => inr(r.pnl_refunds) },
-            { h: "Ad spend", cell: (r) => inr(r.spend) },
-            { h: "MER", cell: (r) => x2(r.mer) },
-          ]} />
-        </Block>
-      </>}
-    </Loaded>
-  );
-}
-
 /* -------------------------------------------------------------- Quantity */
 
 export function QuantitySection({ day, tick }: P) {
