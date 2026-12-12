@@ -70,6 +70,21 @@ const COLUMNS: Kind[] = [
   ["amer", "AMER", x2, "up"], ["mer", "MER", x2, "up"], ["cac", "CAC", inr, "down"], ["asp", "ASP", inr, "up"],
   ["qty_per_order", "Qty / order", qty, "up"], ["discount_rate", "% discount", share, "none", true], ["ga4_arpu", "ARPU (GA4)", money, "up"],
 ];
+/**
+ * Where each figure comes from. A figure read straight from a platform wears
+ * that platform's colour; anything worked out from two or more figures is
+ * black. Kwikchat has no colour of its own and stays black.
+ */
+type Source = "shopify" | "meta" | "google";
+const SOURCE: Record<string, Source> = {
+  sessions: "shopify", orders: "shopify", revenue: "shopify",
+  meta_impressions: "meta", meta_spend: "meta",
+  google_spend: "google", ga4_arpu: "google", // GA4 is Google's own figure
+};
+const TONE: Record<Source, string> = { shopify: "text-green-700", meta: "text-blue-600", google: "text-yellow-700" };
+const tone = (key: string) => (SOURCE[key] ? TONE[SOURCE[key]] : "text-text-primary");
+const LEGEND: [string, string][] = [["Shopify", "bg-green-700"], ["Meta", "bg-blue-600"], ["Google", "bg-yellow-700"], ["Calculated", "bg-text-primary"]];
+
 /** Rates change in percentage points, everything else in per cent. */
 function change(now: number | null | undefined, then: number | null | undefined, good: Kind[3], points?: boolean) {
   if (now == null || then == null || (!points && !then)) return undefined;
@@ -129,7 +144,7 @@ export function HourlySection({ day, tick }: { day: string | null; tick: number 
   const hero = (key: string, label: string, format: (v: number) => string, about: string, goodWhen: "up" | "down" | "none" = "up"): Hero => {
     const d = t ? delta(t[key] ?? null, c?.[key], goodWhen) : null;
     return {
-      key, label, format, about, value: t?.[key] == null ? "—" : format(t[key]),
+      key, label, format, about, tone: tone(key), value: t?.[key] == null ? "—" : format(t[key]),
       delta: d && c ? { text: d.delta as string, color: d.deltaColor as "lime" | "rose" | "neutral" } : undefined,
       points: Array.from({ length: 24 }, (_, h) => ({ label: hh(h), now: rows.find((r) => r.hour_of_day === h)?.[key] ?? null, then: cmpByHour.get(h)?.[key] ?? null })),
     };
@@ -149,7 +164,7 @@ export function HourlySection({ day, tick }: { day: string | null; tick: number 
       // Stacked as on the live page: the day, the comparison under it in grey, then the change.
       return (
         <span className="flex flex-col items-end whitespace-nowrap">
-          <span className="text-text-primary">{r[k] == null ? "—" : format(r[k])}</span>
+          <span className={tone(k)}>{r[k] == null ? "—" : format(r[k])}</span>
           {c && <span className="text-caption-1-medium text-text-tertiary">{was == null ? "—" : format(was)}</span>}
           {c && showChange && d && <span className={d.color === "lime" ? "text-caption-1-medium text-state-success-text" : d.color === "rose" ? "text-caption-1-medium text-text-error-primary" : "text-caption-1-medium text-text-tertiary"}>{d.text}</span>}
         </span>
@@ -171,6 +186,9 @@ export function HourlySection({ day, tick }: { day: string | null; tick: number 
           <StatusDot color="green" />
           {t ? `${nice(t.day)} · ${t.hours} hours in · latest hour ${hh(data?.latest_hour ?? 0)} IST` : "Loading the day…"}
         </p>
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-body-2-medium text-text-secondary" aria-label="Figure colours by source">
+          {LEGEND.map(([name, dot]) => <span key={name} className="flex items-center gap-1.5"><span className={`size-2 rounded-full ${dot}`} />{name}</span>)}
+        </p>
         <Select aria-label="Compare with" size="sm" selectedKey={cmp} onSelectionChange={(k) => setCmp(k as typeof cmp)}>
           <SelectItem id="prev">vs previous day</SelectItem>
           <SelectItem id="week">vs same day last week</SelectItem>
@@ -185,7 +203,7 @@ export function HourlySection({ day, tick }: { day: string | null; tick: number 
       {t && (
         <Block title="Efficiency and traffic mix" note={cmpLabel ? `Under each figure: ${cmpLabel}, same hours` : undefined}>
           <Kpis items={HEROES.map(([k, label, format, good, points]) => ({
-            label, value: t[k] == null ? "—" : format(t[k]), delta: change(t[k], c?.[k], good, points),
+            label, tone: tone(k), value: t[k] == null ? "—" : format(t[k]), delta: change(t[k], c?.[k], good, points),
             note: c ? (c[k] == null ? "—" : format(c[k])) : undefined,
           }))} />
         </Block>
@@ -200,7 +218,7 @@ export function HourlySection({ day, tick }: { day: string | null; tick: number 
                 <section key={name} className="flex flex-col gap-1 bg-background-full p-4">
                   <p className="text-body-medium text-text-secondary">{name}</p>
                   <p className="flex flex-wrap items-center gap-2">
-                    <span className="text-title-2-medium text-text-primary tabular-nums">{inr(o.spend)}</span>
+                    <span className={`text-title-2-medium tabular-nums ${TONE.meta}`}>{inr(o.spend)}</span>
                     <Chip variant="subtle" color="neutral">{Math.round((o.spend / audTotal) * 100)}% of Meta</Chip>
                   </p>
                   {([["ROAS (Meta-reported)", <>{roas == null ? "—" : x2(roas)} {d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}</>],
@@ -221,6 +239,7 @@ export function HourlySection({ day, tick }: { day: string | null; tick: number 
         <HourlyChartCard
           className="lg:col-span-2"
           title={METRICS[metric].label}
+          tone={tone(metric)}
           data={chart}
           format={METRICS[metric].format}
           compareLabel={cmpLabel}
@@ -238,14 +257,15 @@ export function HourlySection({ day, tick }: { day: string | null; tick: number 
             <p className="text-body-medium text-text-secondary">Where the spend went</p>
             {spendParts.map(([name, v]) => (
               <Meter key={name} label={name} size="sm" value={t?.spend ? ((v ?? 0) / t.spend) * 100 : 0}
-                     valueLabel={`${inr(v ?? 0)} · ${t?.spend ? (((v ?? 0) / t.spend) * 100).toFixed(0) : 0}%`} />
+                     tone={name === "Google" ? "warning" : "accent"}
+                     valueLabel={<><span className={tone(`${name.toLowerCase()}_spend`)}>{inr(v ?? 0)}</span> · {t?.spend ? (((v ?? 0) / t.spend) * 100).toFixed(0) : 0}%</>} />
             ))}
           </div>
           <div className="flex flex-col gap-3">
             <p className="text-body-medium text-text-secondary">Where the sessions came from</p>
             {(data?.sources ?? []).slice(0, 5).map((s) => (
-              <Meter key={s.source} label={s.source} size="sm" value={s.share * 100}
-                     valueLabel={`${num(s.sessions)} · ${(s.share * 100).toFixed(1)}%`} />
+              <Meter key={s.source} label={s.source} size="sm" value={s.share * 100} tone="success"
+                     valueLabel={<><span className={TONE.shopify}>{num(s.sessions)}</span> · {(s.share * 100).toFixed(1)}%</>} />
             ))}
           </div>
         </section>

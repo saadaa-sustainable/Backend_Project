@@ -20,6 +20,7 @@ export function HourlyChartCard({
   compareLabel,
   controls,
   className,
+  tone = "text-text-primary",
 }: {
   title: string;
   data: HourPoint[];
@@ -28,6 +29,8 @@ export function HourlyChartCard({
   compareLabel: string | null;
   controls?: React.ReactNode;
   className?: string;
+  /** Text colour of the headline figure, e.g. by data source. */
+  tone?: string;
 }) {
   const [active, setActive] = useState<number | null>(null);
   const gradientId = useId();
@@ -45,7 +48,7 @@ export function HourlyChartCard({
         <div className="flex min-w-0 flex-col gap-0.5">
           <p className="text-body-medium text-text-secondary">{point ? `${title} · ${point.label}` : `${title} · day so far`}</p>
           <div className="flex items-center gap-2">
-            <p className="text-title-1-medium whitespace-nowrap text-text-primary tabular-nums">
+            <p className={`text-title-1-medium whitespace-nowrap tabular-nums ${tone}`}>
               {current === null ? "—" : format(current)}
             </p>
             {compareLabel && change !== null && (

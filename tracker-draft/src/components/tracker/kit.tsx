@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from 
 import type { Delta, Rec } from "@/lib/tracker";
 import { cx } from "@/utils/cx";
 
-export type Kpi = { label: string; value: string; delta?: Delta; note?: string };
+export type Kpi = { label: string; value: string; delta?: Delta; note?: string; /** Text colour of the figure, e.g. by data source. */ tone?: string };
 
 /** One outlined strip ruled into a cell per figure: BoardUI's sparkline stat
  *  recipe without the chart, for sections that have no hourly series. */
@@ -19,7 +19,7 @@ export function Kpis({ items }: { items: Kpi[] }) {
         <section key={k.label} className="-mb-px -me-px flex min-w-0 flex-col gap-0.5 border-b border-e border-separator-border p-4">
           <p className="truncate text-body-medium text-text-secondary">{k.label}</p>
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-title-2-medium whitespace-nowrap text-text-primary tabular-nums">{k.value}</p>
+            <p className={cx("text-title-2-medium whitespace-nowrap tabular-nums", k.tone ?? "text-text-primary")}>{k.value}</p>
             {k.delta && <Chip variant="bold" color={k.delta.color}>{k.delta.text}</Chip>}
           </div>
           {k.note && <p className="truncate text-body-2-medium text-text-tertiary tabular-nums">{k.note}</p>}

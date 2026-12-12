@@ -10,6 +10,8 @@ import { cx } from "@/utils/cx";
 
 export type Hero = {
   key: string; label: string; value: string; delta?: Delta; format: (v: number) => string;
+  /** Text colour of the figure, e.g. by data source. */
+  tone?: string;
   /** One line under the chart title saying what the figure is. */
   about: string;
   /** One point per hour of the day; null where the hour has not happened. */
@@ -52,7 +54,7 @@ export function HeroKpis({ heroes, period, compareLabel }: { heroes: Hero[]; per
                                   on ? "bg-background-secondary-default shadow-[inset_0_-2px_0_var(--color-text-primary)]" : "bg-background-full")}>
               <span className="text-body-medium text-text-secondary underline decoration-dotted underline-offset-4">{h.label}</span>
               <span className="flex flex-wrap items-center gap-2">
-                <span className="text-title-1-medium whitespace-nowrap text-text-primary tabular-nums">{h.value}</span>
+                <span className={cx("text-title-1-medium whitespace-nowrap tabular-nums", h.tone ?? "text-text-primary")}>{h.value}</span>
                 {h.delta && <Chip variant="bold" color={h.delta.color}>{h.delta.text}</Chip>}
               </span>
               <span className="block h-12 w-full">
@@ -76,7 +78,7 @@ export function HeroKpis({ heroes, period, compareLabel }: { heroes: Hero[]; per
                  className="absolute inset-x-0 top-full z-20 mx-auto mt-2 flex max-w-[640px] flex-col gap-2 rounded-2xl border border-border-table bg-background-full p-4 shadow-xl">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <p className="text-title-1-medium text-text-primary tabular-nums">{open.value}</p>
+              <p className={cx("text-title-1-medium tabular-nums", open.tone ?? "text-text-primary")}>{open.value}</p>
               <p className="text-body-2-medium text-text-secondary">{period}</p>
             </div>
             <Button variant="ghost" size="small" iconOnly leadingIcon={RiCloseLine} aria-label="Close" onClick={() => { setPinned(null); setHover(null); }} />
