@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { parseDate } from "@internationalized/date";
-import { RiCoinsLine, RiFundsLine, RiPercentLine, RiShoppingBasketLine, RiGroupLine } from "@remixicon/react";
+import { RiCoinsLine, RiFundsLine, RiShoppingBasketLine, RiGroupLine } from "@remixicon/react";
 
-import { StatCards, type Stat } from "@/components/application/dashboard/stat-cards";
+import { HeroKpis, type Hero } from "@/components/tracker/hero-kpis";
 import { Chip } from "@/components/base/badges/chip";
 import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { StatusDot } from "@/components/base/badges/status-dot";
@@ -87,7 +87,7 @@ const METRICS = {
 type MetricKey = keyof typeof METRICS;
 
 /** The change against the comparison, and whether it is good news. */
-function delta(now: number | null, then: number | null | undefined, goodWhen: "up" | "down" | "none" = "up"): Pick<Stat, "delta" | "deltaColor"> {
+function delta(now: number | null, then: number | null | undefined, goodWhen: "up" | "down" | "none" = "up"): { delta: string; deltaColor: "lime" | "rose" | "neutral" } {
   if (now === null || !then) return { delta: "no comparison", deltaColor: "neutral" };
   const change = ((now - then) / then) * 100;
   const good = goodWhen === "none" || Math.abs(change) < 0.05 ? null : (change > 0) === (goodWhen === "up");
@@ -125,17 +125,21 @@ export function HourlySection({ day, tick }: { day: string | null; tick: number 
   const series = (pick: (r: Bucket) => number | null) => rows.map((r) => pick(r) ?? 0);
   const cmpLabel = c ? nice(c.day) : null;
 
-  const stat = (label: string, icon: Stat["icon"], value: number | null | undefined, format: (v: number) => string,
-                then: number | null | undefined, pick: (r: Bucket) => number | null, goodWhen: "up" | "down" | "none" = "up"): Stat => ({
-    icon, label, value: value == null ? "—" : format(value), ...delta(value ?? null, then, goodWhen),
-    series: series(pick), seriesLabels: labels, format,
-  });
-  const top: Stat[] = t ? [
-    stat("Total sales", RiCoinsLine, t.revenue, inr, c?.revenue, (r) => r.revenue),
-    stat("Sessions", RiGroupLine, t.sessions, num, c?.sessions, (r) => r.sessions),
-    stat("Spend", RiFundsLine, t.spend, inr, c?.spend, (r) => r.spend, "none"),
-    stat("Conversion rate", RiPercentLine, t.conversion_rate, pct, c?.conversion_rate, (r) => r.conversion_rate),
-  ] : [];
+  // The four a day is judged on. Each opens its own chart when pointed at.
+  const hero = (key: string, label: string, format: (v: number) => string, about: string, goodWhen: "up" | "down" | "none" = "up"): Hero => {
+    const d = t ? delta(t[key] ?? null, c?.[key], goodWhen) : null;
+    return {
+      key, label, format, about, value: t?.[key] == null ? "—" : format(t[key]),
+      delta: d && c ? { text: d.delta as string, color: d.deltaColor as "lime" | "rose" | "neutral" } : undefined,
+      points: Array.from({ length: 24 }, (_, h) => ({ label: hh(h), now: rows.find((r) => r.hour_of_day === h)?.[key] ?? null, then: cmpByHour.get(h)?.[key] ?? null })),
+    };
+  };
+  const heroes: Hero[] = [
+    hero("revenue", "Total sales", inr, "Shopify's Total sales for each hour: gross sales less discounts and reversals, plus shipping and taxes."),
+    hero("sessions", "Sessions", num, "Storefront sessions that started in each hour, from every source."),
+    hero("spend", "Spend", inr, "Meta, Google and Kwikchat ad spend in each hour. Google and Kwikchat are day totals shared across the hours.", "none"),
+    hero("conversion_rate", "Conversion rate", pct, "Orders divided by sessions, hour by hour."),
+  ];
   const audSegs = Object.entries((aud?.today ?? {}) as Record<string, Rec>);
   const audTotal = audSegs.reduce((n, [, o]) => n + (o.spend || 0), 0);
   const columns: Col[] = [
@@ -175,7 +179,8 @@ export function HourlySection({ day, tick }: { day: string | null; tick: number 
       </div>
 
       <Skeleton isLoaded={!!t} className="min-h-[150px] rounded-2xl">
-        <StatCards variant="sparkline" stats={top} />
+        <HeroKpis heroes={heroes} compareLabel={cmpLabel}
+                  period={t ? `${nice(t.day)} · ${t.hours} hours in${cmpLabel ? ` · against ${cmpLabel}` : ""}` : ""} />
       </Skeleton>
       {t && (
         <Block title="Efficiency and traffic mix" note={cmpLabel ? `Under each figure: ${cmpLabel}, same hours` : undefined}>
