@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ActivityIcon, ArrowRightIcon, BoxesIcon, CalculatorIcon, FileSearchIcon, FlagIcon, GaugeIcon, ListChecksIcon, type LucideIcon } from "lucide-react";
 
+import { SourceLogo } from "@/components/tracker/source-logo";
 import { LivePreview } from "@/components/tracker/live-preview";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,16 @@ const CONNECTORS: [name: string, kind: string, feeds: string, cadence: string][]
   ["Google Sheets", "Files", "The production sheet and the virtual stock file", "When loaded"],
 ];
 
+/** From nothing connected to a decision, in the order a new user meets it. */
+const STEPS: [title: string, text: string, to: string, cta: string][] = [
+  ["Connect your sources", "Link the store, the ad accounts and analytics once. Files such as WhatsApp spend are uploaded.", "sources", "See the sources"],
+  ["Let it sync every hour", "Each source is pulled on the hour. The sidebar shows when it last synced and which source is behind.", "sources", "Check sync status"],
+  ["Start at the Overview", "Sales, orders, spend, ROAS and margin for today, each against yesterday, on one screen.", "overview", "Open Overview"],
+  ["Read what needs a decision", "Five checks are marked Act, Watch or On track, with the numbers behind each.", "overview", "See the checks"],
+  ["Drill into the cause", "Follow a check into spend by the hour, the live P&L or the landing pages behind the traffic.", "tracker", "Open Hourly Tracker"],
+  ["Act, then watch it move", "Change the budget, fix the page or restock, and see the next hour's figures respond.", "budget", "Open Budget Board"],
+];
+
 const go = (to: string) => <Link href={`/app#${to}`} />;
 
 export default function Landing() {
@@ -41,6 +52,7 @@ export default function Landing() {
           <span className="text-sm font-semibold tracking-tight">SAADAA Command</span>
         </span>
         <nav className="flex items-center gap-2" aria-label="Page">
+          <Button variant="ghost" size="sm" className="max-sm:hidden" nativeButton={false} render={<a href="#how-it-works" />}>How it works</Button>
           <Button variant="ghost" size="sm" className="max-sm:hidden" nativeButton={false} render={<a href="#use-cases" />}>Use cases</Button>
           <Button variant="ghost" size="sm" className="max-sm:hidden" nativeButton={false} render={<a href="#connectors" />}>Connectors</Button>
           <Button size="sm" nativeButton={false} render={go("overview")}>Open the app</Button>
@@ -55,11 +67,47 @@ export default function Landing() {
             <p className="max-w-xl text-base text-muted-foreground">Connect the store, the ad accounts and analytics, then track spend by the hour, model profit live and see which landing pages convert.</p>
             <div className="flex flex-wrap items-center gap-2">
               <Button nativeButton={false} render={go("overview")}>Open the app<ArrowRightIcon aria-hidden="true" /></Button>
-              <Button variant="outline" nativeButton={false} render={<a href="#use-cases" />}>See what it does</Button>
+              <Button variant="outline" nativeButton={false} render={<a href="#how-it-works" />}>See how it works</Button>
             </div>
-            <p className="text-xs text-muted-foreground">{CONNECTORS.length} sources connected · refreshed every hour</p>
+            <p className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+              {CONNECTORS.map(([name]) => <span key={name} title={name}><SourceLogo name={name} className="size-4" /></span>)}
+              <span>{CONNECTORS.length} sources connected · refreshed every hour</span>
+            </p>
           </div>
           <LivePreview />
+        </section>
+
+        <section id="how-it-works" className="flex scroll-mt-8 flex-col gap-6">
+          <div className="flex flex-col gap-0.5">
+            <h2 className="text-2xl font-semibold tracking-tight">Your organisation&rsquo;s numbers in six steps</h2>
+            <p className="text-sm text-muted-foreground">From connecting a source to acting on what it shows, all in one app.</p>
+          </div>
+          <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {STEPS.map(([title, text, to, cta], i) => (
+              <li key={title} className="flex">
+                <Card size="sm" className="w-full">
+                  <CardHeader>
+                    <span className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                      <span className="flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground tabular-nums" aria-hidden="true">{i + 1}</span>
+                      Step {i + 1} of {STEPS.length}
+                    </span>
+                    <CardTitle>{title}</CardTitle>
+                    <CardDescription>{text}</CardDescription>
+                  </CardHeader>
+                  <CardContent className="flex flex-1 flex-col justify-end gap-3">
+                    {i === 0 && (
+                      <span className="flex flex-wrap items-center gap-3" aria-label={CONNECTORS.map((c) => c[0]).join(", ")}>
+                        {CONNECTORS.map(([name]) => <span key={name} title={name}><SourceLogo name={name} /></span>)}
+                      </span>
+                    )}
+                    <Link href={`/app#${to}`} className="flex items-center gap-1 self-start text-sm font-medium underline-offset-4 outline-none hover:underline focus-visible:underline">
+                      {cta}<ArrowRightIcon className="size-4" aria-hidden="true" />
+                    </Link>
+                  </CardContent>
+                </Card>
+              </li>
+            ))}
+          </ol>
         </section>
 
         <section id="use-cases" className="flex scroll-mt-8 flex-col gap-6">
@@ -108,8 +156,9 @@ export default function Landing() {
             {CONNECTORS.map(([name, kind, feeds, cadence]) => (
               <Card key={name} size="sm">
                 <CardHeader>
-                  <CardDescription>{kind}</CardDescription>
+                  <SourceLogo name={name} className="size-6" />
                   <CardTitle>{name}</CardTitle>
+                  <CardDescription>{kind}</CardDescription>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-2 text-sm text-muted-foreground">
                   <span>{feeds}</span>

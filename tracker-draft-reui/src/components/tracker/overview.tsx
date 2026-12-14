@@ -6,6 +6,7 @@ import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Block, Kpis, Loaded } from "@/components/tracker/kit";
+import { SourceLogo } from "@/components/tracker/source-logo";
 import { useAssumptions } from "@/components/tracker/pnl";
 import { computePnl } from "@/lib/pnl";
 import { delta, hh, inr, nice, num, pct, useApi, winQs, x2, type Rec, type Win } from "@/lib/tracker";
@@ -86,7 +87,7 @@ export function SourceCards({ sources }: { sources: Source[] }) {
       {sources.map((s) => (
         <Card key={s.name} size="sm">
           <CardHeader>
-            <CardTitle>{s.name}</CardTitle>
+            <CardTitle className="flex items-center gap-2"><SourceLogo name={s.name} className="size-4" />{s.name}</CardTitle>
             <CardDescription>{s.feeds}</CardDescription>
             <CardAction><Badge size="sm" variant={s.behind ? "warning-light" : "success-light"}>{s.behind ? "Behind" : s.manual ? "Loaded" : "Live"}</Badge></CardAction>
           </CardHeader>
