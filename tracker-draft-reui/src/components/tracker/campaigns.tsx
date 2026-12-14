@@ -149,7 +149,7 @@ export function CampaignsSection({ tick, open }: Win & { open: (tab: "tracker" |
         <div className="flex flex-wrap items-center gap-2">
           <Input type="search" aria-label="Campaign name" placeholder="Meta campaign name, or a name for a sale period"
                      className="w-full max-w-[460px]" value={name} onChange={(e) => { setName(e.target.value); setOffer(false); }} />
-          <DateRange label="Campaign dates" value={span} onChange={setSpan} />
+          <DateRange label="Campaign dates" placeholder="First and last day" value={span} onChange={setSpan} />
           <Button type="submit" size="sm" disabled={busy}>{busy ? "Searching…" : "Search"}</Button>
         </div>
         {msg && (

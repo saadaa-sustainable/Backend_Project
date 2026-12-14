@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import {  Block, Chip, DataTable, Kpis, Loaded, Meter, Pick, chipFor  } from "@/components/tracker/kit";
+import {  Block, Chip, DataTable, Kpis, Loaded, Meter, Pick } from "@/components/tracker/kit";
+import { SourceCards, sourceHealth } from "@/components/tracker/overview";
 import { delta, hh, inr, nice, num, pct, ratio, useApi, winQs, x2, type Rec, type Win } from "@/lib/tracker";
 
 type P = Win;
@@ -361,8 +362,12 @@ const SOURCES: [string, string, string][] = [
 
 export function SourcesSection({ tick }: P) {
   const s = useApi("kwikchat/status", tick);
+  const live = useApi("hourly-tracker?compare=false", tick);
   return (
     <div className="flex flex-col gap-8">
+      <Block title="Connected sources" note="How far each source has reported today.">
+        <SourceCards sources={sourceHealth(live.data, s.data)} />
+      </Block>
       <Block title="Where each figure comes from" note="To check a number, compare it with the source named here">
         <DataTable label="Sources" rows={SOURCES.map(([section, source, refresh]) => ({ section, source, refresh }))} cols={[
           { h: "Section", cell: (r) => r.section },

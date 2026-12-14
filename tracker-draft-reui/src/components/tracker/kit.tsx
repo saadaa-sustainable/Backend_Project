@@ -3,7 +3,10 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useTable, type ColumnDef } from "@tanstack/react-table";
+import { parseDate } from "@internationalized/date";
 import { DownloadIcon } from "lucide-react";
+
+import { DateRangePicker } from "@/components/base/date-picker/date-range-picker";
 
 import { Badge } from "@/components/reui/badge";
 import { DataGrid, DataGridContainer, dataGridFeatures, type DataGridFeatures } from "@/components/reui/data-grid/data-grid";
@@ -12,7 +15,6 @@ import { DataGridTable } from "@/components/reui/data-grid/data-grid-table";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
 import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -130,20 +132,12 @@ export function Pick<T extends string>({ label, value, onChange, options, disabl
 }
 
 export type Range = { start: string; end: string };
-/** First and last day. Reports a range only once both are set and in order. */
-export function DateRange({ label, value, onChange, disabled, max }: { label: string; value: Range | null; onChange: (r: Range) => void; disabled?: boolean; max?: string }) {
-  const [draft, setDraft] = useState<Partial<Range>>({});
-  const shown = { ...value, ...draft };
-  const set = (part: Partial<Range>) => {
-    const next = { ...shown, ...part };
-    if (next.start && next.end && next.start <= next.end) { setDraft({}); onChange(next as Range); } else setDraft(next);
-  };
+/** First and last day, on BoardUI's calendar with its presets. */
+export function DateRange({ label, value, onChange, disabled, placeholder }: { label: string; value: Range | null; onChange: (r: Range) => void; disabled?: boolean; placeholder?: string }) {
   return (
-    <span className="flex flex-wrap items-center gap-1" role="group" aria-label={label}>
-      <Input type="date" aria-label={`${label}: first day`} className="w-auto" disabled={disabled} max={max} value={shown.start ?? ""} onChange={(e) => set({ start: e.target.value })} />
-      <span className="text-xs text-muted-foreground">to</span>
-      <Input type="date" aria-label={`${label}: last day`} className="w-auto" disabled={disabled} max={max} value={shown.end ?? ""} onChange={(e) => set({ end: e.target.value })} />
-    </span>
+    <DateRangePicker aria-label={label} placeholder={placeholder} isDisabled={disabled}
+                     value={value ? { start: parseDate(value.start), end: parseDate(value.end) } : null}
+                     onChange={(v) => v && onChange({ start: v.start.toString(), end: v.end.toString() })} />
   );
 }
 
