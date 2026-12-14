@@ -360,11 +360,26 @@ oos_depth AS (
     ) v
     GROUP BY master_sku
 ),
+variant_units AS (
+    -- shopify_inventory has a row per LISTING, and a variant's draft and
+    -- archived listings repeat units its active listing already carries:
+    -- summing them all put SMCP 23% above every order source. Active
+    -- listings alone match the order data. A variant with no active
+    -- listing in the window keeps what its other listings report, so a
+    -- SKU that sold on an archived listing does not read as zero.
+    SELECT master_sku, variant_sku,
+           COALESCE(SUM(units_sold) FILTER (WHERE product_status = 'ACTIVE'),
+                    SUM(units_sold)) AS units
+    FROM inv_daily
+    GROUP BY master_sku, variant_sku
+),
 velocity_ctx AS (
     SELECT
       master_sku,
-      SUM(units_sold)                          AS units_sold_30d,
-      SUM(units_sold)::numeric / 30.0          AS avg_daily_units,
+      (SELECT SUM(u.units) FROM variant_units u
+        WHERE u.master_sku = inv_daily.master_sku)                AS units_sold_30d,
+      (SELECT SUM(u.units) FROM variant_units u
+        WHERE u.master_sku = inv_daily.master_sku)::numeric / 30.0 AS avg_daily_units,
       COUNT(*)                                 AS variant_days,
       COUNT(*) FILTER (WHERE ending_units <= 0) AS oos_variant_days,
       CASE WHEN COUNT(*) > 0
