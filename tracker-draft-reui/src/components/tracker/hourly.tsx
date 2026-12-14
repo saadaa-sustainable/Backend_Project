@@ -13,6 +13,7 @@ import { DataGridTable } from "@/components/reui/data-grid/data-grid-table";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -47,6 +48,10 @@ const COLUMNS: Kind[] = [
   ["qty_per_order", "Qty / order", qty], ["discount_rate", "% discount", share, true], ["ga4_arpu", "ARPU (GA4)", money],
 ];
 const HEROES: Kind[] = [["revenue", "Total sales", inr], ["sessions", "Sessions", num], ["spend", "Spend", inr], ["conversion_rate", "Conversion rate", pct, true]];
+const ABOUT: Record<string, string> = {
+  revenue: "Shopify's Total sales for each hour.", sessions: "Storefront sessions that started in each hour, from every source.",
+  spend: "Meta, Google and Kwikchat ad spend in each hour.", conversion_rate: "Orders as a share of sessions, hour by hour.",
+};
 const CHART: Kind[] = [["revenue", "Sales", inr], ["orders", "Orders", num], ["sessions", "Sessions", num], ["spend", "Spend", inr]];
 
 /** A figure read straight from a platform wears that platform's colour; a calculated one stays the text colour. */
@@ -128,7 +133,9 @@ export function HourlySection({ win, onRefresh }: { win: Win; onRefresh: () => v
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {HEROES.map(([key, label, format, points]) => (
-          <Card key={key} size="sm">
+          <HoverCard key={key}>
+          {/* Pointing at a card opens its full-day chart; the card itself does not change. */}
+          <HoverCardTrigger render={<Card size="sm" tabIndex={0} />}>
             <CardHeader>
               <CardDescription>{label}</CardDescription>
               <CardTitle className={`text-2xl font-semibold tracking-tight tabular-nums ${SOURCE[key] ?? ""}`}>
@@ -146,7 +153,24 @@ export function HourlySection({ win, onRefresh }: { win: Win; onRefresh: () => v
                 </ChartContainer>
               )}
             </CardContent>
-          </Card>
+          </HoverCardTrigger>
+          <HoverCardContent align="start" className="flex w-[min(560px,90vw)] flex-col gap-2 p-4">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-sm font-medium">{label} by hour</span>
+              <span className="text-xs text-muted-foreground">{ABOUT[key]}{c ? ` Dashed is ${nice(c.day)}.` : ""}</span>
+            </div>
+            <ChartContainer config={config} className="aspect-auto h-44 w-full">
+              <LineChart data={byHour(key)} margin={{ left: 4, right: 12, top: 4 }}>
+                <CartesianGrid vertical={false} />
+                <XAxis dataKey="hour" tickLine={false} axisLine={false} interval={3} />
+                <YAxis tickLine={false} axisLine={false} width={64} tickFormatter={(v) => format(Number(v))} />
+                <ChartTooltip content={<ChartTooltipContent />} />
+                <Line dataKey="then" stroke="var(--color-then)" strokeDasharray="4 4" dot={false} isAnimationActive={false} />
+                <Line dataKey="now" stroke="var(--color-now)" strokeWidth={2} dot={{ r: 2 }} isAnimationActive={false} />
+              </LineChart>
+            </ChartContainer>
+          </HoverCardContent>
+          </HoverCard>
         ))}
       </div>
 
