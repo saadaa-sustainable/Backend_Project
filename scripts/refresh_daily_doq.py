@@ -106,7 +106,38 @@ ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS discontinue_approved boole
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_ad_spend_30d numeric;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_ad_spend_45d numeric;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_ad_spend_90d numeric;
+-- The family a master SKU belongs to (NULL = no family, the master stands
+-- alone) and the in-stock rate of that group, repeated on each variant:
+-- variants in stock / variants with a stock reading on as_of_date.
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS belonging_family text;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS family_variants integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS family_variants_in_stock integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS family_instock_rate numeric;
 """
+
+#: Master SKUs that are the same product under more than one code, from
+#: the merchandising team. A master not listed here is its own family.
+#: SDLP (linen blend) is deliberately NOT a Wide Leg Pant: other fabric.
+FAMILIES = {
+    "4-Way Stretchable Pant": ["SDTJ", "SDBTJ"],
+    "Wide Leg Pant": ["SDWLP", "SDBWLP"],
+}
+
+#: The rate is taken over the family where there is one and over the
+#: master SKU itself where there is not.
+FAMILY = """
+UPDATE public.daily_doq d SET belonging_family = f.family
+  FROM (VALUES %s) AS f(master_sku, family)
+ WHERE d.master_sku = f.master_sku;
+UPDATE public.daily_doq d
+   SET family_variants = g.n, family_variants_in_stock = g.i,
+       family_instock_rate = ROUND(g.i::numeric / NULLIF(g.n, 0), 4)
+  FROM (SELECT COALESCE(belonging_family, master_sku) AS grp,
+               COUNT(*) FILTER (WHERE inventory IS NOT NULL) AS n,
+               COUNT(*) FILTER (WHERE in_stock)              AS i
+          FROM public.daily_doq GROUP BY 1) g
+ WHERE COALESCE(d.belonging_family, d.master_sku) = g.grp;
+""" % ", ".join(f"('{m}', '{fam}')" for fam, ms in FAMILIES.items() for m in ms)
 
 #: The spend CPIS shows (cpis_by_sku_daily.ad_spend), over the same
 #: windows as the units. NULL = CPIS matched no ad to the master SKU.
@@ -242,6 +273,8 @@ def build(as_of: date) -> list[tuple]:
 def main() -> int:
     assert parse_sku("SMCPBL_XL") == ("SMCP", "SMCPBL", "BL", "XL")
     assert parse_sku("WCFLKBL-CPWH_M") == ("WCFLK", "WCFLKBL-CPWH", "BL", "M")
+    members = [m for ms in FAMILIES.values() for m in ms]
+    assert len(members) == len(set(members)), "a master SKU sits in two families"
     assert parse_sku("GIFTCARD") is None and parse_sku("SMC_M") is None
 
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -267,6 +300,7 @@ def main() -> int:
             page_size=1000)
         cur.execute(TAG)
         cur.execute(SPEND)
+        cur.execute(FAMILY)
         conn.commit()
     return 0
 
