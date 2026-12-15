@@ -17481,3 +17481,149 @@ async def get_monthly_report(
             higher_is_better=hib, formula=formula,
             values=[float(r[k]) if r[k] is not None else None for r in rows],
         ) for k, name, group, kind, unit, target, hib, formula in _MONTHLY_KPIS])
+
+
+# ── Sale orders: where every order of a sale period stands ──
+
+#: The Black Friday / B2G1 window, in IST. The default for the section.
+_SALE_FROM, _SALE_TO = date(2026, 11, 26), date(2026, 11, 30)
+
+#: One stage per order, so the stages add up to the orders. Delivery
+#: comes from Shopify's fulfilment report (shopify_fulfillments), the
+#: rest from the order itself.
+_SALE_ORDERS_CTE = """
+WITH o AS (
+  SELECT order_id, name, created_at, total_price, financial_status, fulfillment_status,
+         cancelled_at, COALESCE(refunded_amount, 0) AS refunded_amount, shipping_city, shipping_state,
+         (created_at AT TIME ZONE 'Asia/Kolkata')::date AS day
+    FROM public.shopify_orders
+   WHERE created_at >= (CAST(:from_day AS date)::timestamp AT TIME ZONE 'Asia/Kolkata')
+     AND created_at <  ((CAST(:to_day AS date) + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+),
+f AS (
+  SELECT order_name, MAX(orders_delivered) AS delivered, MAX(shipping_carrier) AS carrier
+    FROM public.shopify_fulfillments WHERE day >= CAST(:from_day AS date) GROUP BY 1
+),
+d AS (
+  -- The sale offer reaches the order as a manual fixed-amount discount.
+  SELECT DISTINCT order_id FROM public.shopify_discounts
+   WHERE day BETWEEN CAST(:from_day AS date) AND CAST(:to_day AS date) + 1
+     AND discount_method = 'manual' AND discount_type = 'fixed_amount'
+),
+s AS (
+  SELECT o.*, f.carrier, (d.order_id IS NOT NULL) AS offer,
+         CASE WHEN o.cancelled_at IS NOT NULL THEN 'cancelled'
+              WHEN COALESCE(f.delivered, 0) > 0 THEN 'delivered'
+              WHEN o.fulfillment_status = 'FULFILLED' THEN 'in_transit'
+              WHEN o.fulfillment_status = 'PARTIALLY_FULFILLED' THEN 'partially_fulfilled'
+              ELSE 'unfulfilled' END AS stage,
+         CASE o.financial_status WHEN 'PAID' THEN 'paid' WHEN 'PENDING' THEN 'cod_pending'
+              WHEN 'PARTIALLY_PAID' THEN 'partially_paid' WHEN 'REFUNDED' THEN 'refunded'
+              WHEN 'PARTIALLY_REFUNDED' THEN 'refunded' WHEN 'VOIDED' THEN 'voided'
+              ELSE lower(COALESCE(o.financial_status, 'unknown')) END AS payment
+    FROM o
+    LEFT JOIN f ON f.order_name = o.name
+    LEFT JOIN d ON d.order_id = split_part(o.order_id, '/', 5)
+)
+"""
+
+
+class SaleOrderCount(BaseModel):
+    key: str
+    orders: int
+    sales: float
+
+
+class SaleOrderDay(BaseModel):
+    day: date
+    orders: int
+    sales: float
+    delivered: int
+    in_transit: int
+    partially_fulfilled: int
+    unfulfilled: int
+    cancelled: int
+    paid: int
+    cod_pending: int
+
+
+class SaleOrderRow(BaseModel):
+    order_name: str
+    created_at: datetime
+    city: str | None
+    state: str | None
+    stage: str
+    payment: str
+    carrier: str | None
+    offer: bool
+    amount: float
+    refunded: float
+
+
+class SaleOrdersResponse(BaseModel):
+    from_day: date
+    to_day: date
+    orders: int
+    sales: float
+    offer_orders: int
+    refunded_orders: int
+    refunded_amount: float
+    stages: list[SaleOrderCount]
+    payments: list[SaleOrderCount]
+    days: list[SaleOrderDay]
+    rows: list[SaleOrderRow]
+    #: Orders matching `stage` / `payment`, of which `rows` is the newest page.
+    total: int
+
+
+@router.get("/sale-orders", response_model=SaleOrdersResponse)
+@cached_analytics(ttl=300.0)
+async def get_sale_orders(
+    session: SessionDep,
+    from_day: date = Query(default=_SALE_FROM),
+    to_day: date = Query(default=_SALE_TO),
+    stage: str | None = Query(default=None, pattern="^(delivered|in_transit|partially_fulfilled|unfulfilled|cancelled)$"),
+    payment: str | None = Query(default=None, pattern="^(paid|cod_pending|partially_paid|refunded|voided)$"),
+    limit: int = Query(default=200, ge=1, le=1000),
+) -> SaleOrdersResponse:
+    """Every order placed in a sale window, by where it stands now."""
+    if to_day < from_day or (to_day - from_day).days > 31:
+        raise HTTPException(status_code=422, detail="the window must be 1 to 32 days, from_day first")
+    args = {"from_day": from_day, "to_day": to_day}
+    grouped = (await session.execute(text(
+        _SALE_ORDERS_CTE + "SELECT day, stage, payment, COUNT(*) AS n, SUM(total_price) AS sales, "
+        "COUNT(*) FILTER (WHERE offer) AS offer, COUNT(*) FILTER (WHERE refunded_amount > 0) AS refunded, "
+        "SUM(refunded_amount) AS refunded_amount FROM s GROUP BY 1, 2, 3"), args)).mappings().all()
+    rows = (await session.execute(text(
+        _SALE_ORDERS_CTE + "SELECT name AS order_name, created_at, shipping_city AS city, shipping_state AS state, "
+        "stage, payment, carrier, offer, total_price AS amount, refunded_amount AS refunded FROM s "
+        "WHERE (CAST(:stage AS text) IS NULL OR stage = :stage) AND (CAST(:payment AS text) IS NULL OR payment = :payment) "
+        "ORDER BY created_at DESC LIMIT :limit"), {**args, "stage": stage, "payment": payment, "limit": limit})).mappings().all()
+    stages: dict[str, list[float]] = defaultdict(lambda: [0, 0.0])
+    payments: dict[str, list[float]] = defaultdict(lambda: [0, 0.0])
+    days: dict[date, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for g in grouped:
+        n, sales = int(g["n"]), float(g["sales"] or 0)
+        for bucket, key in ((stages, g["stage"]), (payments, g["payment"])):
+            bucket[key][0] += n
+            bucket[key][1] += sales
+        day = days[g["day"]]
+        day["orders"] += n
+        day["sales"] += sales
+        day[g["stage"]] += n
+        day[g["payment"]] += n
+    count = lambda b: [SaleOrderCount(key=k, orders=int(v[0]), sales=v[1])  # noqa: E731
+                       for k, v in sorted(b.items(), key=lambda kv: -kv[1][0])]
+    return SaleOrdersResponse(
+        from_day=from_day, to_day=to_day,
+        orders=sum(int(g["n"]) for g in grouped), sales=sum(float(g["sales"] or 0) for g in grouped),
+        offer_orders=sum(int(g["offer"]) for g in grouped),
+        refunded_orders=sum(int(g["refunded"]) for g in grouped),
+        refunded_amount=sum(float(g["refunded_amount"] or 0) for g in grouped),
+        stages=count(stages), payments=count(payments),
+        days=[SaleOrderDay(day=d, orders=int(v["orders"]), sales=v["sales"], **{
+            k: int(v[k]) for k in ("delivered", "in_transit", "partially_fulfilled", "unfulfilled", "cancelled", "paid", "cod_pending")})
+            for d, v in sorted(days.items())],
+        rows=[SaleOrderRow(**dict(r)) for r in rows],
+        total=sum(int(g["n"]) for g in grouped
+                  if (stage is None or g["stage"] == stage) and (payment is None or g["payment"] == payment)))

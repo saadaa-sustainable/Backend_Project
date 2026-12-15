@@ -1,0 +1,270 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { RiCoinsLine, RiFundsLine, RiShoppingBasketLine, RiGroupLine } from "@remixicon/react";
+
+import { HeroKpis, type Hero } from "@/components/tracker/hero-kpis";
+import { Chip } from "@/components/base/badges/chip";
+import { Checkbox } from "@/components/base/checkbox/checkbox";
+import { StatusDot } from "@/components/base/badges/status-dot";
+import { Meter } from "@/components/base/meter/meter";
+import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
+import { Skeleton } from "@/components/base/skeleton/skeleton";
+import { Block, DataTable, Kpis, type Col } from "@/components/tracker/kit";
+import { useApi, winQs, type Rec, type Win } from "@/lib/tracker";
+import { HourlyChartCard } from "@/components/tracker/hourly-chart-card";
+
+/** The fields of the tracker API this page reads; the API returns many more. */
+type Bucket = Rec & {
+  hour_of_day?: number; sessions: number; orders: number; revenue: number; spend: number | null;
+  meta_spend: number | null; google_spend: number | null; kwikchat_spend: number | null;
+};
+type Tracker = {
+  rows: Bucket[]; compare_rows: Bucket[]; today: Bucket & { day: string; hours: number };
+  compare: (Bucket & { day: string }) | null; sources: { source: string; sessions: number; share: number }[];
+  latest_hour: number | null; fetched_at: string | null; first_day: string | null; last_day: string | null;
+};
+
+const inr = (v: number) => `₹${Math.round(v).toLocaleString("en-IN")}`;
+const num = (v: number) => Math.round(v).toLocaleString("en-IN");
+const pct = (v: number) => `${(v * 100).toFixed(2)}%`;
+const x2 = (v: number) => `${v.toFixed(2)}x`;
+const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
+const nice = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+
+const money = (v: number) => `₹${v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const share = (v: number) => `${(v * 100).toFixed(1)}%`;
+const qty = (v: number) => v.toFixed(2);
+type Kind = [key: string, label: string, format: (v: number) => string, good: "up" | "down" | "none", points?: boolean];
+/** The live tracker's "Efficiency and traffic mix" tiles, in its order. */
+const HEROES: Kind[] = [
+  ["cost_per_session", "Cost / session", money, "down"],
+  ["revenue_per_session", "Rev / session", money, "up"],
+  ["aov", "AOV", money, "up"],
+  ["cost_per_paid_session", "Cost / paid session", money, "down"],
+  ["revenue_per_paid_session", "Rev / paid session", money, "up"],
+  ["amer", "AMER", x2, "up"],
+  ["mer", "Blended ROAS (MER)", x2, "up"],
+  ["cac", "CAC", inr, "down"],
+  ["asp", "ASP", inr, "up"],
+  ["qty_per_order", "Avg qty per order", qty, "up"],
+  ["discount_rate", "Orders with a discount", share, "none", true],
+  ["conversion_rate", "Conversion rate", pct, "up", true],
+  ["conversion_rate_paid", "CR / paid", pct, "up", true],
+  ["conversion_rate_direct", "CR / direct", pct, "up", true],
+  ["pct_paid", "% paid sessions", share, "none", true],
+  ["pct_direct", "% direct sessions", share, "none", true],
+  ["ga4_arpu", "ARPU (GA4)", money, "up"],
+];
+/** The live tracker's hour-by-hour columns, in its order. */
+const COLUMNS: Kind[] = [
+  ["sessions", "Sessions", num, "up"], ["pct_paid", "% paid", share, "none", true], ["pct_direct", "% direct", share, "none", true],
+  ["conversion_rate", "CR", pct, "up", true], ["conversion_rate_paid", "CR / paid", pct, "up", true], ["conversion_rate_direct", "CR / direct", pct, "up", true],
+  ["meta_impressions", "Impressions", num, "up"], ["spend", "Spend", inr, "none"],
+  ["cost_per_session", "Cost / session", money, "down"], ["cost_per_paid_session", "Cost / paid sess", money, "down"],
+  ["orders", "Orders", num, "up"], ["revenue", "Total sales", inr, "up"], ["aov", "AOV", money, "up"],
+  ["revenue_per_session", "Rev / session", money, "up"], ["revenue_per_paid_session", "Rev / paid sess", money, "up"],
+  ["amer", "AMER", x2, "up"], ["mer", "MER", x2, "up"], ["cac", "CAC", inr, "down"], ["asp", "ASP", inr, "up"],
+  ["qty_per_order", "Qty / order", qty, "up"], ["discount_rate", "% discount", share, "none", true], ["ga4_arpu", "ARPU (GA4)", money, "up"],
+];
+/**
+ * Where each figure comes from. A figure read straight from a platform wears
+ * that platform's colour; anything worked out from two or more figures is
+ * black. Kwikchat has no colour of its own and is treated as calculated.
+ */
+type Source = "shopify" | "meta" | "google";
+const SOURCE: Record<string, Source> = {
+  sessions: "shopify", orders: "shopify", revenue: "shopify",
+  meta_impressions: "meta", meta_spend: "meta",
+  google_spend: "google", ga4_arpu: "google", // GA4 is Google's own figure
+};
+const TONE: Record<Source, string> = { shopify: "text-green-700", meta: "text-blue-600", google: "text-yellow-600" };
+const tone = (key: string) => (SOURCE[key] ? TONE[SOURCE[key]] : "text-text-primary");
+const LEGEND: [string, string][] = [["Shopify", "bg-green-700"], ["Meta", "bg-blue-600"], ["Google", "bg-yellow-600"], ["Calculated", "bg-text-primary"]];
+
+/** Rates change in percentage points, everything else in per cent. */
+function change(now: number | null | undefined, then: number | null | undefined, good: Kind[3], points?: boolean) {
+  if (now == null || then == null || (!points && !then)) return undefined;
+  const v = points ? (now - then) * 100 : ((now - then) / then) * 100;
+  // Colour follows the sign: a rise is green and a fall is red, whatever the metric.
+  void good;
+  const tone = Math.abs(v) < 0.005 ? null : v > 0;
+  return { text: `${v > 0 ? "+" : ""}${v.toFixed(points ? 2 : 1)}${points ? " pp" : "%"}`, color: tone === null ? "neutral" as const : tone ? "lime" as const : "rose" as const };
+}
+
+const METRICS = {
+  revenue: { label: "Sales", format: inr, icon: RiCoinsLine },
+  orders: { label: "Orders", format: num, icon: RiShoppingBasketLine },
+  sessions: { label: "Sessions", format: num, icon: RiGroupLine },
+  spend: { label: "Spend", format: inr, icon: RiFundsLine },
+} as const;
+type MetricKey = keyof typeof METRICS;
+
+/** The change against the comparison, and whether it is good news. */
+function delta(now: number | null, then: number | null | undefined, goodWhen: "up" | "down" | "none" = "up"): { delta: string; deltaColor: "lime" | "rose" | "neutral" } {
+  if (now === null || !then) return { delta: "no comparison", deltaColor: "neutral" };
+  const change = ((now - then) / then) * 100;
+  void goodWhen;
+  const good = Math.abs(change) < 0.05 ? null : change > 0;
+  return { delta: `${change > 0 ? "+" : ""}${change.toFixed(1)}%`, deltaColor: good === null ? "neutral" : good ? "lime" : "rose" };
+}
+
+export function HourlySection(w: Win) {
+  const { day, tick } = w;
+  const query = winQs(w, { range: true, cmp: true });
+  const [data, setData] = useState<Tracker | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [metric, setMetric] = useState<MetricKey>("revenue");
+  const [showChange, setShowChange] = useState(true);
+  const aud = useApi(day ?? data?.today.day ? `tracker/audience?day=${day ?? data?.today.day}` : null, tick).data;
+
+  const load = useCallback(() => {
+    fetch(`/api/tracker/hourly-tracker${query}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`The tracker API answered ${r.status}`))))
+      .then((d: Tracker) => { setData(d); setError(null); })
+      .catch((e: Error) => setError(e.message));
+  }, [query, tick]);
+  useEffect(load, [load]);
+
+  if (error && !data) return <p className="text-body-regular text-text-error-primary">Could not load the tracker: {error}.</p>;
+
+  const t = data?.today, c = data?.compare ?? null;
+  const rows = data?.rows ?? [];
+  const cmpByHour = new Map((data?.compare_rows ?? []).map((r) => [r.hour_of_day, r]));
+  const labels = rows.map((r) => hh(r.hour_of_day ?? 0));
+  const series = (pick: (r: Bucket) => number | null) => rows.map((r) => pick(r) ?? 0);
+  const cmpLabel = c ? nice(c.day) : null;
+
+  // The four a day is judged on. Each opens its own chart when pointed at.
+  const hero = (key: string, label: string, format: (v: number) => string, about: string, goodWhen: "up" | "down" | "none" = "up"): Hero => {
+    const d = t ? delta(t[key] ?? null, c?.[key], goodWhen) : null;
+    return {
+      key, label, format, about, tone: tone(key), value: t?.[key] == null ? "—" : format(t[key]),
+      delta: d && c ? { text: d.delta as string, color: d.deltaColor as "lime" | "rose" | "neutral" } : undefined,
+      points: Array.from({ length: 24 }, (_, h) => ({ label: hh(h), now: rows.find((r) => r.hour_of_day === h)?.[key] ?? null, then: cmpByHour.get(h)?.[key] ?? null })),
+    };
+  };
+  const heroes: Hero[] = [
+    hero("revenue", "Total sales", inr, "Shopify's Total sales for each hour: gross sales less discounts and reversals, plus shipping and taxes."),
+    hero("sessions", "Sessions", num, "Storefront sessions that started in each hour, from every source."),
+    hero("spend", "Spend", inr, "Meta, Google and Kwikchat ad spend in each hour. Google and Kwikchat are day totals shared across the hours.", "none"),
+    hero("conversion_rate", "Conversion rate", pct, "Orders divided by sessions, hour by hour."),
+  ];
+  const audSegs = Object.entries((aud?.today ?? {}) as Record<string, Rec>);
+  const audTotal = audSegs.reduce((n, [, o]) => n + (o.spend || 0), 0);
+  const columns: Col[] = [
+    { h: "Hour", cell: (r) => <>{hh(r.hour_of_day)}{r.hour_of_day === data?.latest_hour && <Chip variant="subtle" color="blue" className="ms-2">live</Chip>}</> },
+    ...COLUMNS.map(([k, label, format, good, points]): Col => ({ h: label, cell: (r) => {
+      const was = cmpByHour.get(r.hour_of_day)?.[k], d = change(r[k], was, good, points);
+      // Stacked as on the live page: the day, the comparison under it in grey, then the change.
+      return (
+        <span className="flex flex-col items-end whitespace-nowrap">
+          <span className={tone(k)}>{r[k] == null ? "—" : format(r[k])}</span>
+          {c && <span className="text-caption-1-medium text-text-tertiary">{was == null ? "—" : format(was)}</span>}
+          {c && showChange && d && <span className={d.color === "lime" ? "text-caption-1-medium text-state-success-text" : d.color === "rose" ? "text-caption-1-medium text-text-error-primary" : "text-caption-1-medium text-text-tertiary"}>{d.text}</span>}
+        </span>
+      );
+    } })),
+  ];
+
+  // All 24 hours on the axis, so the comparison day's evening is visible ahead of now.
+  const chart = Array.from({ length: 24 }, (_, h) => {
+    const now = rows.find((r) => r.hour_of_day === h), then = cmpByHour.get(h);
+    return { label: hh(h), current: now ? (now[metric] ?? 0) : null, previous: then ? (then[metric] ?? 0) : null };
+  });
+  const spendParts = t ? [["Meta", t.meta_spend], ["Google", t.google_spend], ["Kwikchat", t.kwikchat_spend]] as const : [];
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="flex items-center gap-2 text-body-regular text-text-secondary">
+          <StatusDot color="green" />
+          {t ? `${nice(t.day)} · ${t.hours} hours in · latest hour ${hh(data?.latest_hour ?? 0)} IST` : "Loading the day…"}
+        </p>
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-body-2-medium text-text-secondary" aria-label="Figure colours by source">
+          {LEGEND.map(([name, dot]) => <span key={name} className="flex items-center gap-1.5"><span className={`size-2 rounded-full ${dot}`} />{name}</span>)}
+        </p>
+      </div>
+
+      <Skeleton isLoaded={!!t} className="min-h-[150px] rounded-2xl">
+        <HeroKpis heroes={heroes} compareLabel={cmpLabel}
+                  period={t ? `${nice(t.day)} · ${t.hours} hours in${cmpLabel ? ` · against ${cmpLabel}` : ""}` : ""} />
+      </Skeleton>
+      {t && (
+        <Block title="Efficiency and traffic mix" note={cmpLabel ? `Under each figure: ${cmpLabel}, same hours` : undefined}>
+          <Kpis items={HEROES.map(([k, label, format, good, points]) => ({
+            label, tone: tone(k), value: t[k] == null ? "—" : format(t[k]), delta: change(t[k], c?.[k], good, points),
+            note: c ? (c[k] == null ? "—" : format(c[k])) : undefined,
+          }))} />
+        </Block>
+      )}
+      {audTotal > 0 && (
+        <Block title="Meta spend by audience type" note="Day to date · ROAS as Meta reports it · refreshed hourly">
+          <div className="grid gap-px overflow-hidden rounded-2xl border border-border-table bg-separator-border md:grid-cols-3">
+            {audSegs.map(([name, o]) => {
+              const w = (aud?.d7?.[name] ?? {}) as Rec, roas = o.spend ? o.value / o.spend : null, r7 = w.spend ? w.value / w.spend : null;
+              const d = change(roas, r7, "up");
+              return (
+                <section key={name} className="flex flex-col gap-1 bg-background-full p-4">
+                  <p className="text-body-medium text-text-secondary">{name}</p>
+                  <p className="flex flex-wrap items-center gap-2">
+                    <span className={`text-title-2-medium tabular-nums ${TONE.meta}`}>{inr(o.spend)}</span>
+                    <Chip variant="subtle" color="neutral">{Math.round((o.spend / audTotal) * 100)}% of Meta</Chip>
+                  </p>
+                  {([["ROAS (Meta-reported)", <>{roas == null ? "—" : x2(roas)} {d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}</>],
+                     ["7-day ROAS", r7 == null ? "—" : x2(r7)],
+                     ["Frequency", o.reach ? (o.impr / o.reach).toFixed(2) : "—"]] as [string, React.ReactNode][]).map(([k, v]) => (
+                    <p key={k} className="flex items-center justify-between gap-3 text-body-2-medium text-text-tertiary tabular-nums">
+                      <span>{k}</span><span className="flex items-center gap-2 text-text-secondary">{v}</span>
+                    </p>
+                  ))}
+                </section>
+              );
+            })}
+          </div>
+        </Block>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <HourlyChartCard
+          className="lg:col-span-2"
+          title={METRICS[metric].label}
+          tone={tone(metric)}
+          data={chart}
+          format={METRICS[metric].format}
+          compareLabel={cmpLabel}
+          controls={
+            <SegmentedControl aria-label="Metric" selectedKeys={new Set([metric])}
+                              onSelectionChange={(keys) => { const k = [...keys][0]; if (k) setMetric(k as MetricKey); }}>
+              {(Object.keys(METRICS) as MetricKey[]).map((k) => (
+                <SegmentedControlItem key={k} id={k}>{METRICS[k].label}</SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+          }
+        />
+        <section className="flex min-w-0 flex-col gap-5 rounded-2xl bg-background-secondary-default p-4">
+          <div className="flex flex-col gap-3">
+            <p className="text-body-medium text-text-secondary">Where the spend went</p>
+            {spendParts.map(([name, v]) => (
+              <Meter key={name} label={name} size="sm" value={t?.spend ? ((v ?? 0) / t.spend) * 100 : 0}
+                     tone={name === "Google" ? "warning" : "accent"}
+                     valueLabel={<><span className={tone(`${name.toLowerCase()}_spend`)}>{inr(v ?? 0)}</span> · {t?.spend ? (((v ?? 0) / t.spend) * 100).toFixed(0) : 0}%</>} />
+            ))}
+          </div>
+          <div className="flex flex-col gap-3">
+            <p className="text-body-medium text-text-secondary">Where the sessions came from</p>
+            {(data?.sources ?? []).slice(0, 5).map((s) => (
+              <Meter key={s.source} label={s.source} size="sm" value={s.share * 100} tone="success"
+                     valueLabel={<><span className={TONE.shopify}>{num(s.sessions)}</span> · {(s.share * 100).toFixed(1)}%</>} />
+            ))}
+          </div>
+        </section>
+      </div>
+
+      <Block title="Hour by hour" note={cmpLabel ? `Each cell: the day, then ${cmpLabel} in grey` : undefined}
+             aside={c ? <Checkbox isSelected={showChange} onChange={setShowChange}>% change</Checkbox> : undefined}>
+        <DataTable label="The day hour by hour, newest first" rows={[...rows].reverse()} cols={columns} />
+      </Block>
+    </div>
+  );
+}
