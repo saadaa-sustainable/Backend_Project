@@ -503,6 +503,11 @@ PHASE_SILVER = [
     # stop moving, which looks exactly like a failed ingest. 600s is
     # ~50x the measured 12s.
     ("cpis_sku_context",      ["scripts/refresh_cpis_sku_context.py"],       600),
+    # One row per variant SKU: units sold, stock, DOQ and DOH over
+    # 30/45/90 days. Shopify only -- shopify_orders and shopify_inventory,
+    # both flattened by silver_shopify above. Replaced whole each night,
+    # so it does not grow. Measured 6m45s (90 days of shopify_inventory).
+    ("daily_doq",             ["scripts/refresh_daily_doq.py"],             1800),
     ("silver_returns",        ["scripts/refresh_master_sku_returns.py"],     900),
     # New vs repeat customer flag per order. Depends only on
     # shopify_orders, so it sits before anything that reads it;
