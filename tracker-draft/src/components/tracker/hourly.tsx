@@ -11,7 +11,7 @@ import { Meter } from "@/components/base/meter/meter";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { Block, DataTable, Kpis, type Col } from "@/components/tracker/kit";
-import { useApi, winQs, type Rec, type Win } from "@/lib/tracker";
+import { apiUrl, useApi, winQs, type Rec, type Win } from "@/lib/tracker";
 import { HourlyChartCard } from "@/components/tracker/hourly-chart-card";
 
 /** The fields of the tracker API this page reads; the API returns many more. */
@@ -119,7 +119,7 @@ export function HourlySection(w: Win) {
   const aud = useApi(day ?? data?.today.day ? `tracker/audience?day=${day ?? data?.today.day}` : null, tick).data;
 
   const load = useCallback(() => {
-    fetch(`/api/tracker/hourly-tracker${query}`)
+    fetch(apiUrl(`hourly-tracker${query}`))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`The tracker API answered ${r.status}`))))
       .then((d: Tracker) => { setData(d); setError(null); })
       .catch((e: Error) => setError(e.message));

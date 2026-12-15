@@ -43,7 +43,26 @@ export const winQs = (w: Win, opts: { range?: boolean; cmp?: boolean } = { range
 };
 console.assert(winQs({ day: "2026-12-10", from: "2026-12-04", cmp: "&compare=false", tick: 0 }, { range: true, cmp: true }) === "?day=2026-12-10&from_day=2026-12-04&compare=false", "winQs");
 
-/** GET one tracker endpoint through the page's own proxy. `null` waits. */
+/** Where the tracker API is.
+ *
+ *  Under `next dev` / `next start` it is this page's own proxy. The STATIC
+ *  build has no server to proxy with, so the browser calls the backend
+ *  itself, the way the old tracker did: `?api=` (remembered), else what
+ *  was remembered, else the dev API on localhost and the real backend
+ *  anywhere else. That origin must be in EXTRA_APP_ORIGINS on the backend. */
+export function apiUrl(path: string) {
+  if (process.env.NEXT_PUBLIC_TRACKER_STATIC !== "1") return `/api/tracker/${path}`;
+  let base = "";
+  try {
+    const asked = new URLSearchParams(location.search).get("api");
+    if (asked) localStorage.setItem("tracker_api", asked);
+    base = asked || localStorage.getItem("tracker_api") || "";
+  } catch {}
+  if (!base) base = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? "http://localhost:8002" : "https://backend-project-mlk9.onrender.com";
+  return `${base.replace(/\/+$/, "")}/admin/analytics/${path}`;
+}
+
+/** GET one tracker endpoint. `null` waits. */
 export function useApi<T = Rec>(path: string | null, tick = 0) {
   const [state, setState] = useState<{ data: T | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: !!path });
   useEffect(() => {
@@ -51,7 +70,7 @@ export function useApi<T = Rec>(path: string | null, tick = 0) {
     let live = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setState((s) => ({ ...s, loading: true }));
-    fetch(`/api/tracker/${path}`)
+    fetch(apiUrl(path))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`the tracker API answered ${r.status}`))))
       .then((data: T) => live && setState({ data, error: null, loading: false }))
       .catch((e: Error) => live && setState((s) => ({ ...s, error: e.message, loading: false })));
