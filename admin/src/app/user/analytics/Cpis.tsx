@@ -1897,6 +1897,10 @@ function CpisKpiStrip({
 
   const totalStock = rows.reduce((s, r) => s + (r.units_in_stock ?? 0), 0);
   const totalVariants = rows.reduce((s, r) => s + (r.variant_count ?? 0), 0);
+  // Average DoQ per product: the mean of the DoQ column over the products
+  // that have one, so it reads against any single row of the table.
+  const doqs = rows.map((r) => r.daily_order_qty).filter((v): v is number => v !== null);
+  const totalDoq = doqs.reduce((s, v) => s + v, 0);
   const totalAvailable = rows.reduce((s, r) => s + (r.available_variant_count ?? 0), 0);
   // Every row carries the same snapshot stamp (it comes from a CROSS
   // JOIN), so the first non-null is the value for the whole table.
@@ -2084,6 +2088,15 @@ function CpisKpiStrip({
           basis: inventoryAsOf
             ? `${totalAvailable}/${totalVariants} variants · as of ${inventoryAsOf}`
             : `${totalAvailable}/${totalVariants} variants available`,
+        },
+        {
+          label: "Avg DoQ",
+          value: doqs.length ? (totalDoq / doqs.length).toFixed(1) : "—",
+          basis: (
+            <span title="DoQ is the units a product sells per day over the trailing 30 days. This is the plain average of the DoQ column across the products listed.">
+              {`units a day per product · ${doqs.length} products · ${fmtNumCompact(totalDoq)} a day in all`}
+            </span>
+          ),
         },
       ]}
     />
