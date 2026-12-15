@@ -22,7 +22,9 @@ import { SpendVsOrdersChart } from "./charts/SpendVsOrdersChart";
 import { KwikTile } from "./KwikTile";
 import { TableSkeleton } from "./TableSkeleton";
 import { DateRangePicker } from "@/components/DateRangePicker";
-import { SectionHeader, FilterRule, FilterCell, FieldLabel, Segmented, FigureBand, filterControlClass } from "./SectionChrome";
+import { SectionHeader, FilterRule, FilterCell, FieldLabel, Segmented, filterControlClass } from "./SectionChrome";
+import { StatTile } from "./StatTile";
+import { CATEGORICAL_PALETTE } from "@/lib/theme";
 import { MarkChevron } from "./Pictograms";
 import { ExportButton } from "@/components/ExportButton";
 import { fetchAllPages } from "@/lib/fetchAllPages";
@@ -1817,6 +1819,16 @@ type CpisPlacement = {
   routes: { route: string; ads: number; spend: number }[];
 };
 
+/** Tile rail colour by what the figure is about, so related tiles read as a group. */
+const KPI_TONE: Record<string, string> = {
+  "Attributed orders": CATEGORICAL_PALETTE[0], "Name matches": CATEGORICAL_PALETTE[0], "Meta orders": CATEGORICAL_PALETTE[0],
+  "Total ad spend": CATEGORICAL_PALETTE[1], "Named-ad spend": CATEGORICAL_PALETTE[1], "Needs a product tag": CATEGORICAL_PALETTE[1],
+  "Paid revenue": CATEGORICAL_PALETTE[2], "Total revenue": CATEGORICAL_PALETTE[2],
+  "NCP": CATEGORICAL_PALETTE[3], "Cost / NCP (blended)": CATEGORICAL_PALETTE[3],
+  // Cyan, not the palette red: red on a stock tile would read as a warning.
+  "Units in stock": CATEGORICAL_PALETTE[5], "Avg DoQ": CATEGORICAL_PALETTE[5],
+};
+
 function CpisKpiStrip({
   rows,
   attributedOrders,
@@ -2000,8 +2012,10 @@ function CpisKpiStrip({
      only the boxes and the emoji are gone. "Drawn pictograms, never
      glyphs or emoji" is the brief's wording. */
   return (
-    <FigureBand
-      figures={[
+    // Each figure in its own bordered tile, five across, with a colour
+    // rail by group: orders, spend, revenue, new customers, stock.
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      {([
         {
           label: isFractional ? "Attributed orders" : "Name matches",
           value: fmtNumCompact(totalCount),
@@ -2098,7 +2112,9 @@ function CpisKpiStrip({
             </span>
           ),
         },
-      ]}
-    />
+      ] as { label: string; value: string; basis?: React.ReactNode }[]).map((f) => (
+        <StatTile key={f.label} label={f.label} value={f.value} sub={f.basis} color={KPI_TONE[f.label] ?? CATEGORICAL_PALETTE[0]} />
+      ))}
+    </div>
   );
 }
