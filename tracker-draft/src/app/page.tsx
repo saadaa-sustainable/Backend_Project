@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { parseDate } from "@internationalized/date";
 import {
-  RiArchiveLine, RiBookOpenLine, RiCoinLine, RiFileLine, RiFlagLine, RiGroupLine, RiLineChartLine, RiMegaphoneLine,
+  RiArchiveLine, RiBookOpenLine, RiCoinLine, RiShoppingBag3Line, RiFileLine, RiFlagLine, RiGroupLine, RiLineChartLine, RiMegaphoneLine,
   RiPriceTag3Line, RiRefreshLine, RiSideBarFill, RiSideBarLine, RiStackLine, RiTimeLine, RiWalletLine, type RemixiconComponentType,
 } from "@remixicon/react";
 
@@ -14,7 +14,7 @@ import { DateRangePicker } from "@/components/base/date-picker/date-range-picker
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { HourlySection } from "@/components/tracker/hourly";
 import {
-  AudienceSection, BudgetSection, CoinsSection, InventorySection, LandingAdsSection,
+  AudienceSection, BudgetSection, CoinsSection, SaleOrdersSection, InventorySection, LandingAdsSection,
   LandingPagesSection, OffersSection, QuantitySection, SourcesSection,
 } from "@/components/tracker/sections";
 import { PnlSection } from "@/components/tracker/pnl";
@@ -48,6 +48,7 @@ const NAV: { group: string; items: Item[] }[] = [
   { group: "Operations", items: [
     { id: "inventory", label: "Inventory", icon: RiArchiveLine, dated: false, render: (p) => <InventorySection {...p} /> },
     { id: "coins", label: "Coin Orders", icon: RiCoinLine, dated: false, render: (p) => <CoinsSection {...p} /> },
+    { id: "b2g1", label: "B2G1 Orders", icon: RiShoppingBag3Line, dated: false, render: (p) => <SaleOrdersSection {...p} /> },
   ] },
   { group: "Reference", items: [
     { id: "sources", label: "Sources", icon: RiBookOpenLine, dated: false, render: (p) => <SourcesSection {...p} /> },

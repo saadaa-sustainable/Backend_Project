@@ -13,8 +13,15 @@ import { cx } from "@/utils/cx";
 export function useAssumptions() {
   const [a, setA] = useState<Assumptions>(PNL_DEFAULTS);
   // Read after mount: the server render has no localStorage to read.
-  // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { try { const raw = localStorage.getItem(PNL_KEY); if (raw) setA({ ...PNL_DEFAULTS, ...JSON.parse(raw) }); } catch {} }, []);
+  useEffect(() => { try { const raw = localStorage.getItem(PNL_KEY); if (raw) {
+    const s = JSON.parse(raw);
+    // The live tracker's one-time migrations: an old stored default would
+    // double-deduct cancellation (v2) or wipe ad spend out of the P&L (v3).
+    if (!(s.pnlV >= 2) && s.extraCancelRate === 0.05) s.extraCancelRate = 0;
+    if (!(s.pnlV >= 3) && s.adPerOrder === 0) s.adPerOrder = null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setA({ ...PNL_DEFAULTS, ...s });
+  } } catch {} }, []);
   const set = (next: Assumptions) => { setA(next); try { localStorage.setItem(PNL_KEY, JSON.stringify({ ...next, pnlV: 3 })); } catch {} };
   return [a, set] as const;
 }

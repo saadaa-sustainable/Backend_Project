@@ -194,7 +194,7 @@ export function LandingPagesSection(w: P) {
 const PAGE_STATUS: Record<string, "lime" | "yellow" | "rose" | "neutral"> = { match: "lime", ok: "lime", mismatch: "rose", unmapped: "yellow" };
 
 export function LandingAdsSection(w: P) {
-  const s = useApi(`landing-ads${winQs(w)}`, w.tick);
+  const s = useApi(`landing-creatives${winQs(w)}`, w.tick);
   const d = s.data, t = (d?.totals ?? {}) as Rec, f = (d?.funnel ?? {}) as Rec;
   return (
     <Loaded state={s}>
@@ -308,12 +308,13 @@ export function AudienceSection(w: P) {
           ]} />
         </Block>
         <Block title="By campaign" note="The selected day">
-          <DataTable label="Campaigns by audience" rows={(d.camps ?? []).map((r: unknown[]) => ({ name: r[0], seg: r[1], spend: r[2], value: r[3], roas: r[4], impr: r[5] }))} cols={[
+          <DataTable label="Campaigns by audience" rows={(d.camps ?? []).map((r: unknown[]) => ({ name: r[0], seg: r[1], spend: r[2], value: r[3], freq: r[4], impr: r[5] }))} cols={[
             { h: "Campaign", cell: (r) => r.name },
             { h: "Audience", text: true, cell: (r) => <Chip variant="subtle" color={r.seg === "New" ? "blue" : r.seg === "Engaged" ? "purple" : "cyan"}>{r.seg}</Chip> },
             { h: "Spend", cell: (r) => inr(r.spend) },
             { h: "Purchase value", cell: (r) => inr(r.value) },
-            { h: "ROAS", cell: (r) => x2(r.roas) },
+            { h: "ROAS", cell: (r) => x2(ratio(r.value, r.spend)) },
+            { h: "Frequency", cell: (r) => (r.freq == null ? "—" : Number(r.freq).toFixed(2)) },
             { h: "Impressions", cell: (r) => num(r.impr) },
           ]} />
         </Block>
@@ -359,6 +360,77 @@ export function BudgetSection(w: P) {
   );
 }
 
+/* ------------------------------------------------------------ Sale orders */
+
+const STAGES: Record<string, [string, "lime" | "yellow" | "rose" | "blue" | "neutral"]> = {
+  delivered: ["Delivered", "lime"], in_transit: ["Fulfilled · in transit", "blue"], partially_fulfilled: ["Partially fulfilled", "yellow"],
+  unfulfilled: ["Unfulfilled", "neutral"], cancelled: ["Cancelled", "rose"],
+};
+const PAYMENTS: Record<string, [string, "lime" | "yellow" | "rose" | "blue" | "neutral"]> = {
+  paid: ["Paid", "lime"], cod_pending: ["COD · to collect", "yellow"], partially_paid: ["Partially paid", "blue"],
+  refunded: ["Refunded", "rose"], voided: ["Voided", "neutral"],
+};
+type Stage = "all" | keyof typeof STAGES;
+
+/** Where every order of the B2G1 / Black Friday sale (26–30 Nov) stands today. */
+export function SaleOrdersSection({ tick }: P) {
+  const [stage, setStage] = useState<Stage>("all");
+  const s = useApi(`sale-orders?limit=200${stage === "all" ? "" : `&stage=${stage}`}`, tick);
+  const d = s.data;
+  const of = (list: Rec[] | undefined, key: string) => (list ?? []).find((x) => x.key === key) ?? { orders: 0, sales: 0 };
+  const st = (key: string) => of(d?.stages, key), pay = (key: string) => of(d?.payments, key);
+  const share = (n: number) => `${pct(ratio(n, d?.orders))} of orders`;
+  return (
+    <Loaded state={s}>
+      {d && <>
+        <Kpis items={[
+          { label: "Orders", value: num(d.orders), note: `${nice(d.from_day)} to ${nice(d.to_day)}` },
+          { label: "Sales", value: inr(d.sales), note: `${num(d.offer_orders)} orders with the offer` },
+          { label: "Delivered", value: num(st("delivered").orders), note: share(st("delivered").orders) },
+          { label: "Fulfilled · in transit", value: num(st("in_transit").orders), note: share(st("in_transit").orders) },
+          { label: "Partially fulfilled", value: num(st("partially_fulfilled").orders), note: share(st("partially_fulfilled").orders) },
+          { label: "Unfulfilled", value: num(st("unfulfilled").orders), note: share(st("unfulfilled").orders) },
+          { label: "Cancelled", value: num(st("cancelled").orders), note: share(st("cancelled").orders) },
+          { label: "Payment done", value: num(pay("paid").orders), note: inr(pay("paid").sales) },
+          { label: "COD · to collect", value: num(pay("cod_pending").orders), note: inr(pay("cod_pending").sales) },
+          { label: "Partially paid", value: num(pay("partially_paid").orders), note: inr(pay("partially_paid").sales) },
+          { label: "Refunded", value: num(d.refunded_orders), note: inr(d.refunded_amount) },
+          { label: "Voided", value: num(pay("voided").orders), note: inr(pay("voided").sales) },
+        ]} />
+        <Block title="Day by day" note="By the day the order was placed · status as it stands now">
+          <DataTable label="Sale orders by day" rows={d.days ?? []} cols={[
+            { h: "Day", cell: (r) => nice(r.day) },
+            { h: "Orders", cell: (r) => num(r.orders) },
+            { h: "Sales", cell: (r) => inr(r.sales) },
+            { h: "Delivered", cell: (r) => num(r.delivered) },
+            { h: "In transit", cell: (r) => num(r.in_transit) },
+            { h: "Partially fulfilled", cell: (r) => num(r.partially_fulfilled) },
+            { h: "Unfulfilled", cell: (r) => num(r.unfulfilled) },
+            { h: "Cancelled", cell: (r) => num(r.cancelled) },
+            { h: "Paid", cell: (r) => num(r.paid) },
+            { h: "COD to collect", cell: (r) => num(r.cod_pending) },
+          ]} />
+        </Block>
+        <Block title="Orders" note={`The newest ${num(d.rows?.length)} of ${num(d.total)}`}
+               aside={<Pick label="Order status" value={stage} onChange={setStage}
+                            options={[["all", "All"], ...Object.entries(STAGES).map(([k, v]) => [k, v[0]] as [Stage, string])]} />}>
+          <DataTable label="Sale orders" rows={d.rows ?? []} cols={[
+            { h: "Order", cell: (r) => r.order_name },
+            { h: "Status", text: true, cell: (r) => <Chip variant="subtle" color={STAGES[r.stage]?.[1] ?? "neutral"}>{STAGES[r.stage]?.[0] ?? r.stage}</Chip> },
+            { h: "Payment", text: true, cell: (r) => <Chip variant="subtle" color={PAYMENTS[r.payment]?.[1] ?? "neutral"}>{PAYMENTS[r.payment]?.[0] ?? r.payment}</Chip> },
+            { h: "Placed", text: true, cell: (r) => nice(r.created_at) },
+            { h: "City", text: true, cell: (r) => r.city ?? "—" },
+            { h: "Courier", text: true, cell: (r) => r.carrier ?? "—" },
+            { h: "Offer", text: true, cell: (r) => (r.offer ? "Yes" : "—") },
+            { h: "Amount", cell: (r) => inr(r.amount) },
+            { h: "Refunded", cell: (r) => (r.refunded ? inr(r.refunded) : "—") },
+          ]} />
+        </Block>
+      </>}
+    </Loaded>
+  );
+}
+
 /* --------------------------------------------------------------- Sources */
 
 const SOURCES: [string, string, string][] = [
@@ -366,6 +438,7 @@ const SOURCES: [string, string, string][] = [
   ["Quantity", "Shopify order lines", "Every hour"],
   ["Inventory", "Shopify stock, the production sheet and the virtual stock file", "Every hour; the sheet and file when they are loaded"],
   ["Coin Orders", "Shopify orders that carry a silver coin", "Every hour"],
+  ["B2G1 Orders", "Shopify orders placed 26–30 Nov, with Shopify's payment, fulfilment and delivery status", "Every hour"],
   ["Landing pages · by page and by ad", "Shopify sessions and orders, joined to Meta ads by landing page", "Every hour"],
   ["Offers", "Shopify discount codes on orders", "Nightly"],
   ["Audience, Budget Board", "Meta audience breakdown and budgets; Google Ads budgets", "Every hour"],
