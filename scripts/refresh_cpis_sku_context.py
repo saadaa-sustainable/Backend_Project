@@ -313,11 +313,23 @@ stock_by_size_ctx AS (
     GROUP BY master_sku
 ),
 inv_window AS (
-    SELECT MAX(day) AS anchor_day FROM shopify_inventory
+    SELECT DATE '__ANCHOR_DAY__' AS anchor_day
 ),
 products_as_of AS (
     SELECT MAX(extracted_at) AS inventory_as_of
     FROM raw_dump_shopify WHERE object_type = 'products'
+),
+inv_slice AS MATERIALIZED (
+    -- The 30 days are read FIRST, by day, and only then joined to the
+    -- variants. Left to itself the planner walked every variant's whole
+    -- history by SKU -- 8M rows on an 18GB table -- and the step timed
+    -- out at 600s every night from 2026-11-26. Literal dates, because
+    -- it cannot size the slice from a joined anchor.
+    SELECT si.product_variant_sku, si.day, si.inventory_units_sold,
+           si.ending_inventory_units, si.product_status
+    FROM shopify_inventory si
+    WHERE si.day >= DATE '__ANCHOR_DAY__' - 29
+      AND si.day <= DATE '__ANCHOR_DAY__'
 ),
 inv_daily AS (
     SELECT vs.master_sku,
@@ -326,23 +338,9 @@ inv_daily AS (
            COALESCE(si.inventory_units_sold, 0)   AS units_sold,
            COALESCE(si.ending_inventory_units, 0) AS ending_units,
            si.product_status                      AS product_status
-    FROM shopify_inventory si
+    FROM inv_slice si
     JOIN variant_stock vs ON vs.variant_sku = si.product_variant_sku
-    CROSS JOIN inv_window w
-    WHERE si.day >= w.anchor_day - 29
-      AND si.day <= w.anchor_day
 ),
--- One stock figure per variant per day before any OOS day can be counted.
--- shopify_inventory carries a row per LISTING, and 29,282 of 167,200
--- variant-days in the window sit on two to four listings of the same SKU,
--- so counting rows straight would let a variant log more than 30 OOS days
--- in a 30-day window -- measured up to 111 before this dedupe.
---
--- Which listing wins is the rule variant_stock already settled on: the
--- ACTIVE one, even when it reads zero. An unpublished duplicate does not
--- sell, so its number freezes while the live listing's keeps falling, and
--- zero sellable stock is the answer rather than a reason to go looking for
--- a bigger figure on a draft.
 inv_variant_day AS (
     SELECT master_sku, variant_sku, day,
            COALESCE(
@@ -442,7 +440,9 @@ def main() -> int:
             # to the previous good snapshot rather than leaving the
             # dashboard with an empty SKU universe.
             cur.execute("TRUNCATE public.cpis_sku_context")
-            cur.execute(REFRESH)
+            cur.execute("SELECT MAX(day) FROM shopify_inventory")
+            anchor = cur.fetchone()[0]
+            cur.execute(REFRESH.replace("__ANCHOR_DAY__", anchor.isoformat()))
             written = cur.rowcount
             cur.execute("SELECT COUNT(*) FILTER (WHERE is_live), COUNT(*) "
                         "FROM public.cpis_sku_context")
