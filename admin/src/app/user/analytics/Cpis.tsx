@@ -22,7 +22,9 @@ import { SpendVsOrdersChart } from "./charts/SpendVsOrdersChart";
 import { KwikTile } from "./KwikTile";
 import { TableSkeleton } from "./TableSkeleton";
 import { DateRangePicker } from "@/components/DateRangePicker";
-import { SectionHeader, FilterRule, FilterCell, FieldLabel, Segmented, FigureBand, filterControlClass } from "./SectionChrome";
+import { SectionHeader, FilterRule, FilterCell, FieldLabel, Segmented, filterControlClass } from "./SectionChrome";
+import { StatTile } from "./StatTile";
+import { CATEGORICAL_PALETTE } from "@/lib/theme";
 import { MarkChevron } from "./Pictograms";
 import { ExportButton } from "@/components/ExportButton";
 import { fetchAllPages } from "@/lib/fetchAllPages";
@@ -1817,6 +1819,16 @@ type CpisPlacement = {
   routes: { route: string; ads: number; spend: number }[];
 };
 
+/** Tile rail colour by what the figure is about, so related tiles read as a group. */
+const KPI_TONE: Record<string, string> = {
+  "Attributed orders": CATEGORICAL_PALETTE[0], "Name matches": CATEGORICAL_PALETTE[0], "Meta orders": CATEGORICAL_PALETTE[0],
+  "Total ad spend": CATEGORICAL_PALETTE[1], "Named-ad spend": CATEGORICAL_PALETTE[1], "Needs a product tag": CATEGORICAL_PALETTE[1],
+  "Paid revenue": CATEGORICAL_PALETTE[2], "Total revenue": CATEGORICAL_PALETTE[2],
+  "NCP": CATEGORICAL_PALETTE[3], "Cost / NCP (blended)": CATEGORICAL_PALETTE[3],
+  // Cyan, not the palette red: red on a stock tile would read as a warning.
+  "Units in stock": CATEGORICAL_PALETTE[5], "Avg DoQ": CATEGORICAL_PALETTE[5],
+};
+
 function CpisKpiStrip({
   rows,
   attributedOrders,
@@ -1897,6 +1909,10 @@ function CpisKpiStrip({
 
   const totalStock = rows.reduce((s, r) => s + (r.units_in_stock ?? 0), 0);
   const totalVariants = rows.reduce((s, r) => s + (r.variant_count ?? 0), 0);
+  // Average DoQ per product: the mean of the DoQ column over the products
+  // that have one, so it reads against any single row of the table.
+  const doqs = rows.map((r) => r.daily_order_qty).filter((v): v is number => v !== null);
+  const totalDoq = doqs.reduce((s, v) => s + v, 0);
   const totalAvailable = rows.reduce((s, r) => s + (r.available_variant_count ?? 0), 0);
   // Every row carries the same snapshot stamp (it comes from a CROSS
   // JOIN), so the first non-null is the value for the whole table.
@@ -1996,8 +2012,10 @@ function CpisKpiStrip({
      only the boxes and the emoji are gone. "Drawn pictograms, never
      glyphs or emoji" is the brief's wording. */
   return (
-    <FigureBand
-      figures={[
+    // Each figure in its own bordered tile, five across, with a colour
+    // rail by group: orders, spend, revenue, new customers, stock.
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      {([
         {
           label: isFractional ? "Attributed orders" : "Name matches",
           value: fmtNumCompact(totalCount),
@@ -2085,7 +2103,18 @@ function CpisKpiStrip({
             ? `${totalAvailable}/${totalVariants} variants · as of ${inventoryAsOf}`
             : `${totalAvailable}/${totalVariants} variants available`,
         },
-      ]}
-    />
+        {
+          label: "Avg DoQ",
+          value: doqs.length ? (totalDoq / doqs.length).toFixed(1) : "—",
+          basis: (
+            <span title="DoQ is the units a product sells per day over the trailing 30 days. This is the plain average of the DoQ column across the products listed.">
+              {`units a day per product · ${doqs.length} products · ${fmtNumCompact(totalDoq)} a day in all`}
+            </span>
+          ),
+        },
+      ] as { label: string; value: string; basis?: React.ReactNode }[]).map((f) => (
+        <StatTile key={f.label} label={f.label} value={f.value} sub={f.basis} color={KPI_TONE[f.label] ?? CATEGORICAL_PALETTE[0]} />
+      ))}
+    </div>
   );
 }
