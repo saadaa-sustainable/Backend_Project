@@ -12,21 +12,34 @@ import { GOOGLE_CLIENT_ID, accessApi, clearToken, saveToken, type Access } from 
 type GoogleId = { initialize: (o: object) => void; renderButton: (el: HTMLElement, o: object) => void; prompt: () => void; disableAutoSelect: () => void };
 const gsi = () => (window as unknown as { google?: { accounts: { id: GoogleId } } }).google?.accounts.id;
 
-/** Google's own sign-in button. `onToken` gets the ID token it returns. */
+// Google's library must be set up once per page and asked for a sign-in
+// once: React runs an effect twice in development, and a second
+// initialize() or prompt() is what makes it log "only one
+// navigator.credentials.get request may be outstanding".
+let onGoogleToken: () => void = () => {};
+let googleReady = false;
+
+/** Google's own sign-in button. `onToken` runs once the ID token it returns is stored. */
 function GoogleButton({ onToken }: { onToken: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const start = () => {
+    onGoogleToken = onToken;
+    const draw = () => {
       const g = gsi();
       if (!g || !box.current) return;
-      g.initialize({ client_id: GOOGLE_CLIENT_ID, auto_select: true, callback: (r: { credential: string }) => { saveToken(r.credential); onToken(); } });
+      if (!googleReady) {
+        googleReady = true;
+        g.initialize({ client_id: GOOGLE_CLIENT_ID, auto_select: true, callback: (r: { credential: string }) => { saveToken(r.credential); onGoogleToken(); } });
+        g.prompt();
+      }
       g.renderButton(box.current, { theme: "outline", size: "large", text: "signin_with", shape: "pill" });
-      g.prompt();
     };
-    if (gsi()) { start(); return; }
-    const s = document.createElement("script");
-    s.src = "https://accounts.google.com/gsi/client"; s.async = true; s.onload = start;
-    document.head.appendChild(s);
+    if (gsi()) { draw(); return; }
+    const SRC = "https://accounts.google.com/gsi/client";
+    let s = document.querySelector<HTMLScriptElement>(`script[src="${SRC}"]`);
+    if (!s) { s = document.createElement("script"); s.src = SRC; s.async = true; document.head.appendChild(s); }
+    s.addEventListener("load", draw);
+    return () => s.removeEventListener("load", draw);
   }, [onToken]);
   return <div ref={box} />;
 }
