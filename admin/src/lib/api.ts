@@ -4189,3 +4189,20 @@ export interface MonthlyKpi {
 }
 export interface MonthlyReportResponse { months: string[]; open_month: string; kpis: MonthlyKpi[] }
 export const fetchMonthlyReport = () => request<MonthlyReportResponse>("/admin/analytics/monthly-report");
+
+// ── CPIS: a product's ads grouped by the landing page they send traffic to ──
+export interface ProductLandingRow {
+  page: string; ads: number; spend: number; impressions: number; outbound_clicks: number;
+  /** null until Meta's landing page views are loaded for the period. */
+  lpv: number | null; atc: number; checkouts: number; purchases: number; value: number; standing: string;
+}
+export interface ProductLandingResponse {
+  master_sku: string; from_date: string; to_date: string;
+  total: ProductLandingRow; pages: ProductLandingRow[]; exceptions: ProductLandingRow[];
+  coverage: number | null;
+  decision: { status: string; page: string | null; runner_up: string | null; cpa_lead: number | null; reason: string };
+  rules: { min_lpv: number; min_purchases: number; min_coverage: number; min_cpa_lead: number; min_roas_share: number };
+}
+export function fetchCpisLandingPages(masterSku: string): Promise<ProductLandingResponse> {
+  return request<ProductLandingResponse>(`/admin/analytics/cpis/${encodeURIComponent(masterSku)}/landing-pages`);
+}

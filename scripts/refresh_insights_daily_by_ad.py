@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS public.insights_daily_by_ad (
     outbound_clicks    numeric,
     post_engagements   numeric,
     video_play_time    numeric,
+    -- Meta's landing_page_view action: the site actually loaded after the click.
+    landing_page_views numeric,
     reach              numeric,
     all_clicks         numeric,
     refreshed_at  timestamptz DEFAULT NOW(),
@@ -71,6 +73,7 @@ ALTER TABLE public.insights_daily_by_ad
     ADD COLUMN IF NOT EXISTS outbound_clicks   numeric,
     ADD COLUMN IF NOT EXISTS post_engagements  numeric,
     ADD COLUMN IF NOT EXISTS video_play_time   numeric,
+    ADD COLUMN IF NOT EXISTS landing_page_views numeric,
     ADD COLUMN IF NOT EXISTS reach             numeric,
     ADD COLUMN IF NOT EXISTS all_clicks        numeric;
 CREATE INDEX IF NOT EXISTS ix_idba_ad_day ON public.insights_daily_by_ad(ad_id, day);
@@ -215,7 +218,10 @@ extracted AS (
           WHERE a->>'action_type' = 'video_view' LIMIT 1), 0) AS three_sec_plays,
       COALESCE((raw_payload->'outbound_clicks'->0->>'value')::numeric, 0) AS outbound_clicks,
       COALESCE(NULLIF(raw_payload->>'inline_post_engagement','')::numeric, 0) AS post_engagements,
-      COALESCE((raw_payload->'video_avg_time_watched_actions'->0->>'value')::numeric, 0) AS video_play_time
+      COALESCE((raw_payload->'video_avg_time_watched_actions'->0->>'value')::numeric, 0) AS video_play_time,
+      COALESCE(
+        (SELECT (a->>'value')::numeric FROM jsonb_array_elements(raw_payload->'actions') a
+          WHERE a->>'action_type' = 'landing_page_view' LIMIT 1), 0) AS landing_page_views
     FROM raw_dedup
 ),
 -- ONE ROW PER AD PER DAY, TAKEN ONLY FROM META'S OWN DAILY ROWS.
@@ -266,7 +272,7 @@ extracted AS (
 -- statement timeout; the pooler dropped the socket and the client sat
 -- on it at 0% CPU. Reading only daily rows does no expansion at all.
 daily AS (
-    SELECT ad_id, ds AS day, spend, conv_value, ncp_count, ftewv_count, impressions, clicks, all_clicks, purchases, add_to_cart, checkout_initiate, thruplays, three_sec_plays, outbound_clicks, post_engagements, reach, video_play_time
+    SELECT ad_id, ds AS day, spend, conv_value, ncp_count, ftewv_count, impressions, clicks, all_clicks, purchases, add_to_cart, checkout_initiate, thruplays, three_sec_plays, outbound_clicks, post_engagements, reach, video_play_time, landing_page_views
     FROM extracted
     WHERE de = ds
 ),
@@ -274,14 +280,14 @@ best AS (
     -- raw_dedup already keeps one row per (ad_id, date_start,
     -- date_stop); with only same-day rows left that is one row per
     -- (ad_id, day). This guards the invariant rather than doing work.
-    SELECT DISTINCT ON (ad_id, day) ad_id, day, spend, conv_value, ncp_count, ftewv_count, impressions, clicks, all_clicks, purchases, add_to_cart, checkout_initiate, thruplays, three_sec_plays, outbound_clicks, post_engagements, reach, video_play_time
+    SELECT DISTINCT ON (ad_id, day) ad_id, day, spend, conv_value, ncp_count, ftewv_count, impressions, clicks, all_clicks, purchases, add_to_cart, checkout_initiate, thruplays, three_sec_plays, outbound_clicks, post_engagements, reach, video_play_time, landing_page_views
     FROM daily
     ORDER BY ad_id, day
 )
 INSERT INTO public.insights_daily_by_ad (
-    ad_id, day, spend, conv_value, ncp_count, ftewv_count, impressions, clicks, all_clicks, reach, purchases, add_to_cart, checkout_initiate, thruplays, three_sec_plays, outbound_clicks, post_engagements, video_play_time
+    ad_id, day, spend, conv_value, ncp_count, ftewv_count, impressions, clicks, all_clicks, reach, purchases, add_to_cart, checkout_initiate, thruplays, three_sec_plays, outbound_clicks, post_engagements, video_play_time, landing_page_views
 )
-SELECT ad_id, day, spend, conv_value, ncp_count, ftewv_count, impressions, clicks, all_clicks, reach, purchases, add_to_cart, checkout_initiate, thruplays, three_sec_plays, outbound_clicks, post_engagements, video_play_time
+SELECT ad_id, day, spend, conv_value, ncp_count, ftewv_count, impressions, clicks, all_clicks, reach, purchases, add_to_cart, checkout_initiate, thruplays, three_sec_plays, outbound_clicks, post_engagements, video_play_time, landing_page_views
 FROM best
 """
 
@@ -294,7 +300,7 @@ METRIC_COLUMNS = (
     "spend", "conv_value", "ncp_count", "ftewv_count", "impressions", "clicks",
     "all_clicks", "reach", "purchases", "add_to_cart", "checkout_initiate",
     "thruplays", "three_sec_plays", "outbound_clicks", "post_engagements",
-    "video_play_time",
+    "video_play_time", "landing_page_views",
 )
 _COLUMNS = ", ".join(("ad_id", "day", *METRIC_COLUMNS, "refreshed_at"))
 _UPDATES = ", ".join(f"{c} = EXCLUDED.{c}" for c in (*METRIC_COLUMNS, "refreshed_at"))
