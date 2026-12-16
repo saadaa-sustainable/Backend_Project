@@ -18,14 +18,33 @@ const STATUS: Record<string, string> = {
   "Insufficient data": "bg-bg-muted text-text-secondary",
 };
 
+/** What kind of page a landing URL is, from its path. */
+type PageType = "Product" | "Collection" | "Other";
+const TYPES: PageType[] = ["Collection", "Product", "Other"];
+const pageType = (page: string): PageType =>
+  page.startsWith("/products/") ? "Product" : page.startsWith("/collections/") ? "Collection" : "Other";
+const TYPE_NOTE: Record<PageType, string> = {
+  Collection: "a list of products",
+  Product: "one product's own page",
+  Other: "home page and anything else",
+};
+const SUMS = ["ads", "spend", "impressions", "outbound_clicks", "atc", "checkouts", "purchases", "value"] as const;
+/** The rows of one page type added up, so the three kinds can be read against each other. */
+function subtotal(label: string, rows: ProductLandingRow[]): ProductLandingRow {
+  const t = { page: label, standing: "", lpv: rows.some((r) => r.lpv !== null) ? 0 : null } as ProductLandingRow;
+  for (const k of SUMS) t[k] = rows.reduce((a, r) => a + r[k], 0);
+  if (t.lpv !== null) t.lpv = rows.reduce((a, r) => a + (r.lpv ?? 0), 0);
+  return t;
+}
+
 const th = "sticky top-0 whitespace-nowrap bg-bg-base px-3 py-3 text-right";
 const td = "whitespace-nowrap px-3 py-2.5 text-right font-mono text-[12px] tabular-nums";
 
-function Row({ r, kind }: { r: ProductLandingRow; kind: "total" | "page" | "exception" }) {
+function Row({ r, kind }: { r: ProductLandingRow; kind: "total" | "group" | "page" | "exception" }) {
   const cpa = div(r.spend, r.purchases), roas = div(r.value, r.spend);
   return (
-    <tr className={`border-b border-border-soft ${kind === "total" ? "bg-bg-surface font-semibold" : kind === "exception" ? "text-text-tertiary" : ""}`}>
-      <td className="min-w-[320px] max-w-[440px] px-4 py-2.5 text-left text-[12px]">
+    <tr className={`border-b border-border-soft ${kind === "total" ? "bg-bg-surface font-semibold" : kind === "group" ? "bg-bg-base font-semibold" : kind === "exception" ? "text-text-tertiary" : ""}`}>
+      <td className={`min-w-[320px] max-w-[440px] py-2.5 pr-4 text-left text-[12px] ${kind === "page" ? "pl-8" : "pl-4"}`}>
         {kind === "page"
           ? <a href={`https://saadaa.in${r.page}`} target="_blank" rel="noreferrer" className="break-all font-mono underline decoration-border-primary underline-offset-2 hover:decoration-text-primary">{r.page}</a>
           : <span>{kind === "total" ? `${r.page} · all ads` : r.page}</span>}
@@ -41,7 +60,7 @@ function Row({ r, kind }: { r: ProductLandingRow; kind: "total" | "page" | "exce
       <td className={td}>{cpa === null ? "—" : inr(cpa)}</td>
       <td className={td}>{roas === null ? "—" : `${roas.toFixed(2)}x`}</td>
       <td className="whitespace-nowrap px-3 py-2.5 text-left text-[11px]">
-        {kind === "exception" ? "Not compared" : r.standing || (kind === "total" ? "" : "Compared")}
+        {kind === "exception" ? "Not compared" : r.standing || (kind === "total" || kind === "group" ? "" : "Compared")}
       </td>
     </tr>
   );
@@ -51,6 +70,7 @@ function Row({ r, kind }: { r: ProductLandingRow; kind: "total" | "page" | "exce
 export function CpisLandingPages({ masterSku }: { masterSku: string }) {
   const [data, setData] = useState<ProductLandingResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [only, setOnly] = useState<"All" | PageType>("All");
   useEffect(() => {
     let live = true;
     fetchCpisLandingPages(masterSku)
@@ -62,6 +82,8 @@ export function CpisLandingPages({ masterSku }: { masterSku: string }) {
   if (error) return <div className="m-4 rounded-md border border-error-mid bg-error-bg p-3 text-sm text-error-text">{error}</div>;
   if (!data) return <p className="p-6 text-center text-sm text-text-secondary">Loading landing pages…</p>;
   const { decision: d, rules } = data;
+  const byType = TYPES.map((t) => ({ type: t, rows: data.pages.filter((p) => pageType(p.page) === t) })).filter((g) => g.rows.length);
+  const shown = byType.filter((g) => only === "All" || g.type === only);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -80,6 +102,22 @@ export function CpisLandingPages({ masterSku }: { masterSku: string }) {
           {data.total.lpv === null && " · landing page views not loaded yet for this period"}
         </p>
       </div>
+      <div className="flex flex-wrap items-center gap-2 border-b border-border-primary bg-bg-base px-5 py-2.5">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-text-tertiary">Page type</span>
+        <div className="flex overflow-hidden rounded-md border border-border-primary" role="tablist" aria-label="Page type">
+          {(["All", ...byType.map((g) => g.type)] as const).map((t) => {
+            const n = t === "All" ? data.pages.length : byType.find((g) => g.type === t)!.rows.length;
+            return (
+              <button key={t} role="tab" aria-selected={only === t} onClick={() => setOnly(t)}
+                      className={`px-3 py-1 text-[12px] font-medium transition-colors ${
+                        only === t ? "bg-text-primary text-white" : "bg-white text-text-secondary hover:bg-bg-surface hover:text-text-primary"}`}>
+                {t === "All" ? "All" : `${t} pages`} ({n})
+              </button>
+            );
+          })}
+        </div>
+        <span className="text-[11px] text-text-tertiary">Read from the landing URL: /collections/… is a collection, /products/… a product, anything else is Other.</span>
+      </div>
       <div className="flex-1 overflow-auto">
         <table className="w-full min-w-[1320px] text-left text-sm">
           <thead>
@@ -95,9 +133,12 @@ export function CpisLandingPages({ masterSku }: { masterSku: string }) {
             </tr>
           </thead>
           <tbody>
-            <Row r={data.total} kind="total" />
-            {data.pages.map((r) => <Row key={r.page} r={r} kind="page" />)}
-            {data.exceptions.map((r) => <Row key={r.page} r={r} kind="exception" />)}
+            {only === "All" && <Row r={data.total} kind="total" />}
+            {shown.map((g) => [
+              <Row key={g.type} r={subtotal(`${g.type} pages · ${g.rows.length} · ${TYPE_NOTE[g.type]}`, g.rows)} kind="group" />,
+              ...g.rows.map((r) => <Row key={r.page} r={r} kind="page" />),
+            ])}
+            {only === "All" && data.exceptions.map((r) => <Row key={r.page} r={r} kind="exception" />)}
           </tbody>
         </table>
         {data.pages.length === 0 && <p className="p-6 text-center text-sm text-text-secondary">No ad of this product ran to a known website page in this period.</p>}
