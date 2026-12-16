@@ -3198,8 +3198,13 @@ function NumericFiltersPanel({
   }
   return (
     <div className="flex flex-col gap-2">
+      {filters.length > 1 && (
+        <div className="text-[11px] text-text-secondary">A row must pass every rule below (AND).</div>
+      )}
       {filters.map((nf, idx) => (
         <div key={idx} className="flex items-center gap-1 rounded-md border border-border-primary p-1.5">
+          {/* Rules always combine with AND; the label says so on each rule after the first. */}
+          <span className="w-8 shrink-0 text-center text-[10px] font-semibold uppercase tracking-wide text-text-tertiary">{idx === 0 ? "If" : "And"}</span>
           <select value={nf.field} onChange={(e) => update(idx, { field: e.target.value })} className="rounded border px-1 py-0.5 text-xs">
             {fields.map((f) => (
               <option key={f.key} value={f.key}>{f.label}</option>
