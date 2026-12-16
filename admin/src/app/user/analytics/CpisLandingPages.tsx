@@ -84,23 +84,50 @@ export function CpisLandingPages({ masterSku }: { masterSku: string }) {
   const { decision: d, rules } = data;
   const byType = TYPES.map((t) => ({ type: t, rows: data.pages.filter((p) => pageType(p.page) === t) })).filter((g) => g.rows.length);
   const shown = byType.filter((g) => only === "All" || g.type === only);
+  const top = data.pages[0] as ProductLandingRow | undefined; // pages arrive by spend, highest first
+  const share = (v: number) => (data.total.spend ? `${((v / data.total.spend) * 100).toFixed(0)}%` : "—");
+  const totalCpa = div(data.total.spend, data.total.purchases), totalRoas = div(data.total.value, data.total.spend);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-col gap-1.5 border-b border-border-primary px-5 py-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${STATUS[d.status] ?? STATUS["Insufficient data"]}`}>{d.status}</span>
-          {d.status !== "Insufficient data" && d.status !== "No clear winner" && d.page && (
-            <span className="break-all font-mono text-[12px] font-semibold text-text-primary">{d.page}</span>
+      {/* The verdict on the left, the product's own figures on the right. */}
+      <div className="grid gap-4 border-b border-border-primary px-5 py-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <span className={`w-fit rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${STATUS[d.status] ?? STATUS["Insufficient data"]}`}>{d.status}</span>
+          <p className="text-[15px] font-semibold leading-snug text-text-primary">
+            {d.status === "Recommended" ? <>Send this product&apos;s ads to <span className="break-all font-mono">{d.page}</span></>
+              : d.status === "One destination" ? <>Every ad already goes to <span className="break-all font-mono">{d.page}</span></>
+              : d.status === "No clear winner" ? "No page is clearly better yet"
+              : "Not enough data to pick a page yet"}
+          </p>
+          <p className="text-[12px] leading-relaxed text-text-secondary">{d.reason}</p>
+          {top && d.status !== "Recommended" && d.status !== "One destination" && (
+            <p className="text-[12px] leading-relaxed text-text-secondary">
+              Most of the spend, {share(top.spend)}, goes to <span className="break-all font-mono text-text-primary">{top.page}</span>
+              {top.purchases > 0 && <> at {inr(top.spend / top.purchases)} a purchase</>}.
+            </p>
           )}
-          {d.status === "Recommended" && d.runner_up && <span className="text-[11px] text-text-secondary">over <span className="font-mono">{d.runner_up}</span></span>}
+          <p className="text-[11px] text-text-tertiary">
+            {day(data.from_date)} to {day(data.to_date)} · as Meta reports it
+            {data.total.lpv === null && " · landing page views not loaded yet for this period"}
+          </p>
         </div>
-        <p className="text-[12px] text-text-secondary">{d.reason}</p>
-        <p className="text-[11px] text-text-tertiary">
-          {day(data.from_date)} to {day(data.to_date)} · Meta-reported website events · {data.pages.length} page{data.pages.length === 1 ? "" : "s"}
-          {data.coverage !== null && ` · ${(data.coverage * 100).toFixed(1)}% of spend on a known page`}
-          {data.total.lpv === null && " · landing page views not loaded yet for this period"}
-        </p>
+        <dl className="grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-3">
+          {[
+            ["Spend", inr(data.total.spend), `${num(data.total.ads)} ads`],
+            ["Purchases", num(data.total.purchases), `${pct(div(data.total.purchases, data.total.lpv))} of page views`],
+            ["Cost per purchase", totalCpa === null ? "—" : inr(totalCpa), "spend ÷ purchases"],
+            ["ROAS", totalRoas === null ? "—" : `${totalRoas.toFixed(2)}x`, `${inr(data.total.value)} in purchases`],
+            ["Landing pages", num(data.pages.length), byType.map((g) => `${g.rows.length} ${g.type.toLowerCase()}`).join(" · ") || "none"],
+            ["Spend on a known page", data.coverage === null ? "—" : `${(data.coverage * 100).toFixed(1)}%`, `${rules.min_coverage * 100}% needed to compare`],
+          ].map(([label, value, note]) => (
+            <div key={label} className="min-w-0 border-l-2 border-border-primary pl-3">
+              <dt className="truncate text-[10px] font-semibold uppercase tracking-wider text-text-tertiary">{label}</dt>
+              <dd className="mt-0.5 font-mono text-[17px] font-semibold tabular-nums text-text-primary">{value}</dd>
+              <dd className="truncate text-[11px] text-text-tertiary">{note}</dd>
+            </div>
+          ))}
+        </dl>
       </div>
       <div className="flex flex-wrap items-center gap-2 border-b border-border-primary bg-bg-base px-5 py-2.5">
         <span className="text-[10px] font-semibold uppercase tracking-wider text-text-tertiary">Page type</span>
@@ -116,7 +143,7 @@ export function CpisLandingPages({ masterSku }: { masterSku: string }) {
             );
           })}
         </div>
-        <span className="text-[11px] text-text-tertiary">Read from the landing URL: /collections/… is a collection, /products/… a product, anything else is Other.</span>
+        <span className="text-[11px] text-text-tertiary">Collection = a list of products · Product = one product&apos;s page · Other = home page and the rest</span>
       </div>
       <div className="flex-1 overflow-auto">
         <table className="w-full min-w-[1320px] text-left text-sm">

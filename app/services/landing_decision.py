@@ -64,26 +64,26 @@ def decide(pages: list[dict], coverage: float | None) -> dict:
     if not pages:
         return {**out, "reason": "None of this product's ads has a known website landing page in the period."}
     if coverage is None or coverage < MIN_COVERAGE:
-        return {**out, "reason": f"Only {100 * (coverage or 0):.0f}% of this product's spend sits on a known page; "
+        return {**out, "reason": f"Only {100 * (coverage or 0):.0f}% of this product's spend goes to a page we can identify. "
                                  f"{100 * MIN_COVERAGE:.0f}% is needed before pages are compared."}
     eligible = sorted((p for p in pages if is_eligible(p)), key=_cpa)
     if len(pages) == 1:
         return {**out, "status": "One destination", "page": pages[0]["page"],
-                "reason": "Every ad of this product goes to this one page, so there is nothing to compare it with."}
+                "reason": "There is no second page to compare it with. Point a few ads at another page to test one."}
     if len(eligible) < 2:
-        return {**out, "reason": f"{len(eligible)} of {len(pages)} pages reached {MIN_LPV} landing page views and "
-                                 f"{MIN_PURCHASES} purchases; two are needed to compare."}
+        return {**out, "reason": f"Only {len(eligible)} of {len(pages)} pages {'has' if len(eligible) == 1 else 'have'} had enough traffic to judge: a page needs "
+                                 f"{MIN_LPV} landing page views and {MIN_PURCHASES} purchases, and two such pages are needed to compare."}
     leader, runner = eligible[0], eligible[1]
     lead = 1 - _cpa(leader) / _cpa(runner)
     out = {**out, "page": leader["page"], "runner_up": runner["page"], "cpa_lead": lead}
     if lead < MIN_CPA_LEAD:
         return {**out, "status": "No clear winner", "page": None,
-                "reason": f"The best page's cost per purchase is only {100 * lead:.0f}% lower than the next; "
-                          f"{100 * MIN_CPA_LEAD:.0f}% is needed to call it."}
+                "reason": f"The cheapest page costs only {100 * lead:.0f}% less per purchase than the next one. "
+                          f"A gap of {100 * MIN_CPA_LEAD:.0f}% is needed before one page is preferred."}
     if _roas(leader) < MIN_ROAS_SHARE * _roas(runner):
         return {**out, "status": "No clear winner", "page": None,
-                "reason": f"The cheapest page per purchase returns {_roas(leader):.2f}x against {_roas(runner):.2f}x for the next, "
-                          f"below the {100 * MIN_ROAS_SHARE:.0f}% it must keep."}
+                "reason": f"The cheapest page per purchase earns less back: {_roas(leader):.2f}x ROAS against {_roas(runner):.2f}x "
+                          f"for the next page. It must keep at least {100 * MIN_ROAS_SHARE:.0f}% of that."}
     return {**out, "status": "Recommended",
-            "reason": f"Cost per purchase is {100 * lead:.0f}% lower than the next page, at {_roas(leader):.2f}x ROAS "
+            "reason": f"It costs {100 * lead:.0f}% less per purchase than the next best page, with {_roas(leader):.2f}x ROAS "
                       f"against {_roas(runner):.2f}x."}
