@@ -311,6 +311,9 @@ jobs:
           SUPABASE_DB_URL:                  ${{ secrets.SUPABASE_DB_URL }}
           CREATORHUB_REST_URL:              ${{ secrets.CREATORHUB_REST_URL }}
           CREATORHUB_ANON_KEY:              ${{ secrets.CREATORHUB_ANON_KEY }}
+          # ad_pipeline_sync writes to the content project.
+          ASSET_REGISTER_REST_URL:          ${{ secrets.ASSET_REGISTER_REST_URL }}
+          ASSET_REGISTER_SERVICE_KEY:       ${{ secrets.ASSET_REGISTER_SERVICE_KEY }}
           ITERATED_SHEET_ID:                ${{ secrets.ITERATED_SHEET_ID }}
           GRAPHICS_SHEET_ID:                ${{ secrets.GRAPHICS_SHEET_ID }}
 

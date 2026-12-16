@@ -113,6 +113,41 @@ ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS belonging_family text;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS family_variants integer;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS family_variants_in_stock integer;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS family_instock_rate numeric;
+-- MASTER SKU figures for scheduling, repeated on each of its variants.
+-- Do not add them up across a master's rows.
+--   master_orders        orders containing the product
+--   master_units         units sold, all colours and sizes
+--   master_doh           stock on hand / the summed DOQ of its variants
+--   master_cost_per_unit ad spend / units sold (NULL: no spend matched)
+--   master_sell_through  units sold / (units sold + stock on hand), 0..1
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_orders_30d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_orders_45d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_orders_90d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_units_30d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_units_45d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_units_90d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_doh_30d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_doh_45d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_doh_90d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_unit_30d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_unit_45d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_unit_90d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_sell_through_30d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_sell_through_45d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_sell_through_90d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_inventory integer;
+-- LAUNCH sell-through per master SKU, from BigQuery (see LAUNCH_STR): how
+-- much of the stock received at launch sold in the first 7/15/30 days.
+-- Not master_sell_through_*, which is the last N days against stock today.
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_sales_7d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_received_7d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_str_7d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_sales_15d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_received_15d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_str_15d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_sales_30d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_received_30d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_str_30d numeric;
 """
 
 #: Master SKUs that are the same product under more than one code, from
@@ -138,6 +173,71 @@ UPDATE public.daily_doq d
           FROM public.daily_doq GROUP BY 1) g
  WHERE COALESCE(d.belonging_family, d.master_sku) = g.grp;
 """ % ", ".join(f"('{m}', '{fam}')" for fam, ms in FAMILIES.items() for m in ms)
+
+#: Runs after SPEND: cost per unit reads the spend it wrote. Negative
+#: (oversold) stock counts as zero on hand.
+MASTER = """
+UPDATE public.daily_doq d
+   SET master_inventory = m.inv,
+       master_units_30d = m.u30, master_doh_30d = ROUND(m.inv / NULLIF(m.q30, 0), 1), master_cost_per_unit_30d = ROUND(d.master_ad_spend_30d / NULLIF(m.u30, 0), 2), master_sell_through_30d = ROUND(m.u30::numeric / NULLIF(m.u30 + GREATEST(m.inv, 0), 0), 4),
+       master_units_45d = m.u45, master_doh_45d = ROUND(m.inv / NULLIF(m.q45, 0), 1), master_cost_per_unit_45d = ROUND(d.master_ad_spend_45d / NULLIF(m.u45, 0), 2), master_sell_through_45d = ROUND(m.u45::numeric / NULLIF(m.u45 + GREATEST(m.inv, 0), 0), 4),
+       master_units_90d = m.u90, master_doh_90d = ROUND(m.inv / NULLIF(m.q90, 0), 1), master_cost_per_unit_90d = ROUND(d.master_ad_spend_90d / NULLIF(m.u90, 0), 2), master_sell_through_90d = ROUND(m.u90::numeric / NULLIF(m.u90 + GREATEST(m.inv, 0), 0), 4)
+  FROM (SELECT master_sku, SUM(GREATEST(COALESCE(inventory, 0), 0))::int AS inv, SUM(units_30d) AS u30, SUM(doq_30) AS q30, SUM(units_45d) AS u45, SUM(doq_45) AS q45, SUM(units_90d) AS u90, SUM(doq_90) AS q90
+          FROM public.daily_doq GROUP BY master_sku) m
+ WHERE d.master_sku = m.master_sku;
+UPDATE public.daily_doq d SET master_orders_30d = o.o30, master_orders_45d = o.o45, master_orders_90d = o.o90
+  FROM (SELECT master_sku, COUNT(DISTINCT order_id) FILTER (WHERE day > a.as_of - 30) AS o30, COUNT(DISTINCT order_id) FILTER (WHERE day > a.as_of - 45) AS o45, COUNT(DISTINCT order_id) FILTER (WHERE day > a.as_of - 90) AS o90
+          FROM (SELECT DISTINCT so.order_id,
+                       (so.processed_at AT TIME ZONE 'Asia/Kolkata')::date AS day,
+                       -- the SKU grammar of parse_sku(), in SQL
+                       CASE WHEN length(g.garment) > 5
+                            THEN left(g.garment, length(g.garment) - 2) ELSE g.garment END AS master_sku
+                  FROM public.shopify_orders so
+                  CROSS JOIN (SELECT MAX(as_of_date) AS as_of FROM public.daily_doq) a,
+                       LATERAL jsonb_array_elements(so.line_items->'edges') edge,
+                       LATERAL (SELECT split_part(split_part(edge->'node'->>'sku', '_', 1), '-', 1)) g(garment)
+                 WHERE so.processed_at >= ((a.as_of - 89)::timestamp AT TIME ZONE 'Asia/Kolkata')
+                   AND so.processed_at <  ((a.as_of + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+                   AND COALESCE(so.financial_status, '') <> 'VOIDED'
+                   AND jsonb_typeof(so.line_items->'edges') = 'array') x
+          CROSS JOIN (SELECT MAX(as_of_date) AS as_of FROM public.daily_doq) a
+         GROUP BY master_sku) o
+ WHERE d.master_sku = o.master_sku;
+""" 
+
+#: The one figure here that Shopify cannot give: stock RECEIVED at launch.
+#: MapleMonk's STR_Test_Table has a row per variant per launch per window
+#: (selected_days 7/15/30); a master SKU's rate is the total over all of
+#: them -- sales / (closing stock + sales) -- not a mean of variant rates.
+BQ_STR_TABLE = "saadaa-wh.MAPLEMONK.STR_Test_Table"
+LAUNCH_STR = f"""
+SELECT CATEGORY AS master_sku, selected_days,
+       CAST(SUM(total_sales) AS INT64) AS sales,
+       CAST(SUM(closing_inventory + total_sales) AS INT64) AS received
+  FROM `{BQ_STR_TABLE}`
+ WHERE selected_days IN (7, 15, 30) AND CATEGORY IS NOT NULL
+ GROUP BY 1, 2
+"""
+
+
+def fetch_launch_str() -> list[tuple]:
+    """(master_sku, sales_7, received_7, str_7, ... _15, ... _30), one per master."""
+    from google.cloud import bigquery  # noqa: PLC0415 -- only this step needs it
+
+    by: dict[str, dict[int, tuple]] = defaultdict(dict)
+    for r in bigquery.Client(project=BQ_STR_TABLE.split(".")[0]).query(LAUNCH_STR).result():
+        rate = round(r.sales / r.received, 4) if r.received else None
+        by[r.master_sku][r.selected_days] = (r.sales, r.received, rate)
+    return [(m, *(v for n in (7, 15, 30) for v in w.get(n, (None, None, None))))
+            for m, w in by.items()]
+
+
+LAUNCH_STR_UPDATE = """
+UPDATE public.daily_doq d SET %s
+  FROM (VALUES %%s) AS v(master_sku, %s)
+ WHERE d.master_sku = v.master_sku
+""" % (", ".join(f"master_launch_{c}_{n}d = v.{c}{n}" for n in (7, 15, 30) for c in ("sales", "received", "str")),
+       ", ".join(f"{c}{n}" for n in (7, 15, 30) for c in ("sales", "received", "str")))
 
 #: The spend CPIS shows (cpis_by_sku_daily.ad_spend), over the same
 #: windows as the units. NULL = CPIS matched no ad to the master SKU.
@@ -284,6 +384,16 @@ def main() -> int:
     args = ap.parse_args()
     as_of = args.as_of or datetime.now(IST).date() - timedelta(days=1)
 
+    # Read BigQuery BEFORE the table is emptied. If it cannot be read the
+    # table is still rebuilt, with the launch columns NULL, and the run
+    # ends non-zero so the nightly shows the step as failed.
+    try:
+        launch = fetch_launch_str()
+        print(f"{len(launch)} master skus with a launch sell-through", flush=True)
+    except Exception as exc:  # noqa: BLE001 -- any BigQuery/auth failure
+        launch = None
+        print(f"launch sell-through NOT loaded: {exc.__class__.__name__}: {str(exc)[:200]}", flush=True)
+
     rows = build(as_of)
     print(f"{len(rows):,} skus as of {as_of}", flush=True)
     # An empty result is a failed read, not an empty catalogue: keep yesterday's table.
@@ -301,8 +411,14 @@ def main() -> int:
         cur.execute(TAG)
         cur.execute(SPEND)
         cur.execute(FAMILY)
+        cur.execute(MASTER)
+        if launch:
+            psycopg2.extras.execute_values(
+                cur, LAUNCH_STR_UPDATE, launch,
+                template="(%s, %s::int, %s::int, %s::numeric, %s::int, %s::int, %s::numeric, "
+                         "%s::int, %s::int, %s::numeric)")
         conn.commit()
-    return 0
+    return 0 if launch else 1
 
 
 if __name__ == "__main__":

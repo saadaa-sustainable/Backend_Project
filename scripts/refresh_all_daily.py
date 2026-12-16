@@ -507,7 +507,14 @@ PHASE_SILVER = [
     # 30/45/90 days. Shopify only -- shopify_orders and shopify_inventory,
     # both flattened by silver_shopify above. Replaced whole each night,
     # so it does not grow. Measured 6m45s (90 days of shopify_inventory).
+    # It also reads the launch sell-through per master SKU from BigQuery
+    # (MAPLEMONK.STR_Test_Table), through GOOGLE_APPLICATION_CREDENTIALS.
+    # If that read fails the table is still rebuilt and the step fails.
     ("daily_doq",             ["scripts/refresh_daily_doq.py"],             1800),
+    # Master SKU figures from daily_doq into the content project's
+    # ad_pipeline table, one row per product_coverage product. Needs
+    # ASSET_REGISTER_REST_URL and ASSET_REGISTER_SERVICE_KEY.
+    ("ad_pipeline_sync",      ["scripts/sync_ad_pipeline.py"],               300),
     ("silver_returns",        ["scripts/refresh_master_sku_returns.py"],     900),
     # New vs repeat customer flag per order. Depends only on
     # shopify_orders, so it sits before anything that reads it;
