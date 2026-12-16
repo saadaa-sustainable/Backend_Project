@@ -1807,7 +1807,16 @@ export function AdsAnalyse() {
     };
   }, [levelToggle, freshnessReady, datePreset, account, debouncedRollupSearch, rollupSort, rollupRetryCount, winFrom, winTo, budgetType, statusFilter, roasBounds, decisionFilter, newEntities]);
 
-  const hasNumericRules = numericFilters.length > 0;
+  // Inspector rules the SERVER can evaluate are sent to it, so the table,
+  // its count, the KPI strip and the verdict tiles all cover every
+  // matching ad. It can only do that over a delivery date window, and
+  // only for the fields in SERVER_RULE_FIELDS; any other rule still runs
+  // in the browser, on the ads loaded.
+  const serverRulesOn = Boolean(winFrom && winTo) && dateField === "delivery";
+  const serverRulesJson = useDebouncedValue(
+    JSON.stringify(serverRulesOn ? numericFilters.filter((f) => SERVER_RULE_FIELDS.has(f.field) && Number.isFinite(f.value)) : []), 500);
+  const localRuleCount = numericFilters.filter((f) => !(serverRulesOn && SERVER_RULE_FIELDS.has(f.field))).length;
+  const hasNumericRules = localRuleCount > 0;
   const filters = useMemo(
     () => ({
       account_name: account || undefined,
@@ -1823,13 +1832,14 @@ export function AdsAnalyse() {
       has_asset_id: assetFilter === "" ? undefined : assetFilter === "yes",
       budget_type: budgetType || undefined,
       multi_filter: multiFilter ? JSON.stringify(multiFilter) : undefined,
+      numeric_filter: serverRulesJson !== "[]" ? serverRulesJson : undefined,
       // Only send both together -- one without the other has no meaning
       // on the server side (the overlay/filter branch keys on both being set).
       from_date: winFrom && winTo ? winFrom : undefined,
       to_date: winFrom && winTo ? winTo : undefined,
       date_field: winFrom && winTo ? dateField : undefined,
     }),
-    [account, debouncedSearch, categoryFilter, thresholdsChanged, hasNumericRules, adStatus, onlyWithOrders, assetFilter, budgetType, multiFilter, winFrom, winTo, dateField],
+    [account, debouncedSearch, categoryFilter, thresholdsChanged, hasNumericRules, serverRulesJson, adStatus, onlyWithOrders, assetFilter, budgetType, multiFilter, winFrom, winTo, dateField],
   );
 
   const resolvedAdsQuery = useRef<string | null>(null);
@@ -1954,7 +1964,7 @@ export function AdsAnalyse() {
     // Narrow to the selected category here only when the server could
     // NOT -- custom thresholds or Inspector rules. Otherwise it already
     // returned exactly this category and filtering again can only lose rows.
-    const filtered = (thresholdsChanged || numericFilters.length > 0) && categoryFilter
+    const filtered = (thresholdsChanged || hasNumericRules) && categoryFilter
       ? passing.filter((rc) => rc.cat === categoryFilter) : passing;
     // Sort
     const sorted = [...filtered].sort((a, b) => {
@@ -1964,7 +1974,7 @@ export function AdsAnalyse() {
       return sortDir === "asc" ? cmp : -cmp;
     });
     return { withCat, tileCounts, tileSpend, filtered: sorted };
-  }, [rows, thresholds, thresholdsChanged, categoryFilter, numericFilters, sortKey, sortDir]);
+  }, [rows, thresholds, thresholdsChanged, categoryFilter, numericFilters, hasNumericRules, sortKey, sortDir]);
 
   // ── pagination window ───────────────────────────────────────
   const pageRows = derived.filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -1974,8 +1984,8 @@ export function AdsAnalyse() {
     totals,
     total,
     loadedCount: rows.length,
-    hasLocalFilters: numericFilters.length > 0 || (thresholdsChanged && !!categoryFilter),
-  }), [derived.filtered, totals, total, rows.length, numericFilters.length, thresholdsChanged, categoryFilter]);
+    hasLocalFilters: hasNumericRules || (thresholdsChanged && !!categoryFilter),
+  }), [derived.filtered, totals, total, rows.length, hasNumericRules, thresholdsChanged, categoryFilter]);
   const rollupTableTotals = useMemo(() => sumTableRows(rollupFiltered), [rollupFiltered]);
 
   function toggleSort(key: string) {
@@ -2765,7 +2775,7 @@ export function AdsAnalyse() {
             // thresholds, where the server's counts no longer apply.
             // With Inspector rules the count is what passes them, among the
             // ads loaded -- the note under the band says how many that is.
-            const count = thresholdsChanged || numericFilters.length > 0
+            const count = thresholdsChanged || hasNumericRules
               ? derived.tileCounts[cat]
               : (categoryCountsFromApi[cat] ?? 0);
             // Spend stays page-scoped either way -- the totals payload is
@@ -2787,9 +2797,14 @@ export function AdsAnalyse() {
             };
           })}
         />
-        {numericFilters.length > 0 && (
+        {numericFilters.length > 0 && !hasNumericRules && (
           <div className="text-[11px] text-text-secondary" data-inspector-note>
-            Counts follow the {numericFilters.length} Inspector rule{numericFilters.length === 1 ? "" : "s"}, across{" "}
+            Counts follow the {numericFilters.length} Inspector rule{numericFilters.length === 1 ? "" : "s"}, across every matching ad.
+          </div>
+        )}
+        {hasNumericRules && (
+          <div className="text-[11px] text-text-secondary" data-inspector-note>
+            {localRuleCount} Inspector rule{localRuleCount === 1 ? " is" : "s are"} checked in the browser, so counts cover{" "}
             {rows.length >= total
               ? `all ${total.toLocaleString("en-IN")} ads`
               : `the ${rows.length.toLocaleString("en-IN")} ads loaded of ${total.toLocaleString("en-IN")}`}
@@ -3059,6 +3074,13 @@ export function AdsAnalyse() {
 // ─────────────────────────────────────────────────────────────────────
 
 type NumericOp = "gte" | "gt" | "lte" | "lt" | "eq" | "ne";
+/** Rule fields the server evaluates over a delivery window -- keep in step
+ *  with _NF_FIELDS in app/api/routers/analytics.py. */
+const SERVER_RULE_FIELDS = new Set([
+  "spend", "impressions", "purchases", "conv_value", "link_clicks_raw", "ncp_count", "ftewv_count",
+  "roas", "ctr_pct", "cpc_link", "cost_per_1000", "cost_per_ncp", "cost_per_ftewv",
+]);
+
 interface NumericFilter {
   field: string;
   op: NumericOp;

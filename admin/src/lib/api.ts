@@ -889,6 +889,8 @@ export interface AdsAnalyseParams {
   /** Multi-Filter rules, JSON-encoded. Compiled and evaluated
    *  server-side -- fields and operators are whitelisted there. */
   multi_filter?: string;
+  /** The Inspector's numeric rules as JSON; the server applies the ones it can, ANDed. */
+  numeric_filter?: string;
   /** When both from_date and to_date are set, the window is applied
    * per date_field: 'created' filters rows by ad_created_date;
    * 'first_seen' filters by first_seen_date; 'delivery' keeps every
@@ -920,6 +922,7 @@ export function fetchAdsAnalyse(params: AdsAnalyseParams = {}): Promise<AdsAnaly
   if (params.has_asset_id !== undefined) qs.set("has_asset_id", String(params.has_asset_id));
   if (params.budget_type) qs.set("budget_type", params.budget_type);
   if (params.multi_filter) qs.set("multi_filter", params.multi_filter);
+  if (params.numeric_filter) qs.set("numeric_filter", params.numeric_filter);
   if (params.from_date) qs.set("from_date", params.from_date);
   if (params.to_date) qs.set("to_date", params.to_date);
   if (params.date_field) qs.set("date_field", params.date_field);

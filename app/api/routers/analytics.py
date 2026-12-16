@@ -434,6 +434,51 @@ _DELIVERY_TOTALS_SQL = (
 )
 _DELIVERY_TOTALS_JOIN = f" LEFT JOIN ({_DELIVERY_TOTALS_SQL}) w ON w.ad_id = aps.ad_id"
 
+#: Inspector rule field -> its value over the picked window, from the
+#: per-ad sums in _DELIVERY_TOTALS_SQL (alias w). The expressions are the
+#: ones the row overlay computes in Python, so a rule and the cell it
+#: reads agree. Left out on purpose: reach and frequency (the rows get a
+#: de-duplicated reach from elsewhere), the Shopify figures (the rows
+#: take those from our own attribution, not this mirror) and the funnel
+#: counts, which have no daily source.
+_NF_FIELDS: dict[str, str] = {
+    "spend": "COALESCE(w.spend, 0)",
+    "impressions": "COALESCE(w.impressions, 0)",
+    "purchases": "COALESCE(w.purchases, 0)",
+    "conv_value": "COALESCE(w.conv_value, 0)",
+    "link_clicks_raw": "COALESCE(w.link_clicks, 0)",
+    "ncp_count": "COALESCE(w.ncp_count, 0)",
+    "ftewv_count": "COALESCE(w.ftewv_count, 0)",
+    "roas": "w.conv_value / NULLIF(w.spend, 0)",
+    "ctr_pct": "w.link_clicks * 100.0 / NULLIF(w.impressions, 0)",
+    "cpc_link": "w.spend / NULLIF(w.link_clicks, 0)",
+    "cost_per_1000": "w.spend * 1000.0 / NULLIF(w.impressions, 0)",
+    "cost_per_ncp": "w.spend / NULLIF(w.ncp_count, 0)",
+    "cost_per_ftewv": "w.spend / NULLIF(w.ftewv_count, 0)",
+}
+_NF_OPS = {"gte": ">=", "gt": ">", "lte": "<=", "lt": "<", "eq": "=", "ne": "<>"}
+
+
+def _numeric_filter_sql(rules: list[dict], params: dict[str, object]) -> str | None:
+    """The Inspector's rules as one predicate on aps.ad_id, all ANDed.
+
+    A ratio with a zero denominator is NULL, and a NULL fails every
+    comparison -- the same as the client, which drops a row whose cell
+    is blank. Unknown fields and operators are skipped, never guessed.
+    """
+    clauses: list[str] = []
+    for i, rule in enumerate(rules):
+        expr, op = _NF_FIELDS.get(str(rule.get("field", ""))), _NF_OPS.get(str(rule.get("op", "")))
+        if not expr or not op:
+            continue
+        params[f"nf_{i}"] = float(rule["value"])
+        clauses.append(f"({expr}) {op} :nf_{i}")
+    if not clauses:
+        return None
+    return (f"aps.ad_id IN (SELECT w.ad_id FROM ({_DELIVERY_TOTALS_SQL}) w "
+            f"WHERE {' AND '.join(clauses)})")
+
+
 # Restricts the ad set to ads that actually delivered in the window --
 # the source system's own 'delivery' semantics. Without it the table
 # kept every ad ever created and zero-filled the ones that did not run,
@@ -1573,6 +1618,14 @@ async def get_ads_analyse(
                     'join is and | or | nand. Fields and operators are '
                     'whitelisted server-side; values are always bound.',
     ),
+    numeric_filter: str | None = Query(
+        default=None,
+        description='JSON list of the Inspector\'s numeric rules, e.g. '
+                    '[{"field":"ctr_pct","op":"gt","value":1.5}]. Every rule must '
+                    'hold (AND). Applied only to a delivery date window, over '
+                    'that window\'s figures -- see _NF_FIELDS; a field not '
+                    'listed there is skipped and left to the client.',
+    ),
     has_asset_id: bool | None = Query(
         default=None,
         description=(
@@ -1729,6 +1782,16 @@ async def get_ads_analyse(
             params["from_date"] = from_date
             params["to_date"] = to_date
             params["mirror_max"] = mirror_max
+
+    if numeric_filter and windowed_delivery:
+        try:
+            clause = _numeric_filter_sql(_json.loads(numeric_filter), params)
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPException(status_code=400, detail="numeric_filter is not valid JSON")
+        if clause:
+            # In base_where, so the rows, the count, the KPI strip and the
+            # category tiles are all narrowed by the same rules.
+            base_where.append(clause)
 
     row_where = list(base_where)
     if category:
