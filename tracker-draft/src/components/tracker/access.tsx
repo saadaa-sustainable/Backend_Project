@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { Checkbox } from "@/components/base/checkbox/checkbox";
@@ -65,9 +65,12 @@ type List = { roles: Role[]; users: User[]; fixed_admins: string[] };
 const ROLE_NAME = /^[A-Za-z0-9][A-Za-z0-9 &/_-]{0,39}$/;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-// Saves go one at a time, in the order made: two in flight could land
-// the other way round and leave the older one stored.
-let saves: Promise<unknown> = Promise.resolve();
+/** Runs saves one at a time, in the order made: two in flight could land
+ *  the other way round and leave the older one stored. */
+function useInOrder() {
+  const last = useRef<Promise<unknown>>(Promise.resolve());
+  return useCallback((job: () => Promise<unknown>) => { last.current = last.current.then(job, job); }, []);
+}
 
 /** Admin only: the roles and the sections each opens, and who holds which role. */
 export function AccessSection({ sections }: { sections: { id: string; label: string }[] }) {
@@ -81,11 +84,11 @@ export function AccessSection({ sections }: { sections: { id: string; label: str
   // Ticks arrive faster than the API answers. The page is changed first and
   // the save follows, so a second tick builds on the first instead of on a
   // stale list; only a failure brings the server's copy back.
+  const inOrder = useInOrder();
   const change = (next: List, path: string, body: unknown) => {
     setList(next);
-    saves = saves
-      .then(() => accessApi<List>(path, body)).then(() => setError(null))
-      .catch((e: Error) => { setError(e.message); run(accessApi<List>("users")); });
+    inOrder(() => accessApi<List>(path, body).then(() => setError(null))
+      .catch((e: Error) => { setError(e.message); run(accessApi<List>("users")); }));
   };
   const roles = list?.roles ?? [];
   const roleNames = ["admin", ...roles.map((r) => r.name)];
