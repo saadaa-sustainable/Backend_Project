@@ -136,6 +136,18 @@ ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_sell_through_30d nu
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_sell_through_45d numeric;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_sell_through_90d numeric;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_inventory integer;
+-- LAUNCH sell-through per master SKU, from BigQuery (see LAUNCH_STR): how
+-- much of the stock received at launch sold in the first 7/15/30 days.
+-- Not master_sell_through_*, which is the last N days against stock today.
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_sales_7d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_received_7d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_str_7d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_sales_15d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_received_15d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_str_15d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_sales_30d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_received_30d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_str_30d numeric;
 """
 
 #: Master SKUs that are the same product under more than one code, from
@@ -192,6 +204,40 @@ UPDATE public.daily_doq d SET master_orders_30d = o.o30, master_orders_45d = o.o
          GROUP BY master_sku) o
  WHERE d.master_sku = o.master_sku;
 """ 
+
+#: The one figure here that Shopify cannot give: stock RECEIVED at launch.
+#: MapleMonk's STR_Test_Table has a row per variant per launch per window
+#: (selected_days 7/15/30); a master SKU's rate is the total over all of
+#: them -- sales / (closing stock + sales) -- not a mean of variant rates.
+BQ_STR_TABLE = "saadaa-wh.MAPLEMONK.STR_Test_Table"
+LAUNCH_STR = f"""
+SELECT CATEGORY AS master_sku, selected_days,
+       CAST(SUM(total_sales) AS INT64) AS sales,
+       CAST(SUM(closing_inventory + total_sales) AS INT64) AS received
+  FROM `{BQ_STR_TABLE}`
+ WHERE selected_days IN (7, 15, 30) AND CATEGORY IS NOT NULL
+ GROUP BY 1, 2
+"""
+
+
+def fetch_launch_str() -> list[tuple]:
+    """(master_sku, sales_7, received_7, str_7, ... _15, ... _30), one per master."""
+    from google.cloud import bigquery  # noqa: PLC0415 -- only this step needs it
+
+    by: dict[str, dict[int, tuple]] = defaultdict(dict)
+    for r in bigquery.Client(project=BQ_STR_TABLE.split(".")[0]).query(LAUNCH_STR).result():
+        rate = round(r.sales / r.received, 4) if r.received else None
+        by[r.master_sku][r.selected_days] = (r.sales, r.received, rate)
+    return [(m, *(v for n in (7, 15, 30) for v in w.get(n, (None, None, None))))
+            for m, w in by.items()]
+
+
+LAUNCH_STR_UPDATE = """
+UPDATE public.daily_doq d SET %s
+  FROM (VALUES %%s) AS v(master_sku, %s)
+ WHERE d.master_sku = v.master_sku
+""" % (", ".join(f"master_launch_{c}_{n}d = v.{c}{n}" for n in (7, 15, 30) for c in ("sales", "received", "str")),
+       ", ".join(f"{c}{n}" for n in (7, 15, 30) for c in ("sales", "received", "str")))
 
 #: The spend CPIS shows (cpis_by_sku_daily.ad_spend), over the same
 #: windows as the units. NULL = CPIS matched no ad to the master SKU.
@@ -338,6 +384,16 @@ def main() -> int:
     args = ap.parse_args()
     as_of = args.as_of or datetime.now(IST).date() - timedelta(days=1)
 
+    # Read BigQuery BEFORE the table is emptied. If it cannot be read the
+    # table is still rebuilt, with the launch columns NULL, and the run
+    # ends non-zero so the nightly shows the step as failed.
+    try:
+        launch = fetch_launch_str()
+        print(f"{len(launch)} master skus with a launch sell-through", flush=True)
+    except Exception as exc:  # noqa: BLE001 -- any BigQuery/auth failure
+        launch = None
+        print(f"launch sell-through NOT loaded: {exc.__class__.__name__}: {str(exc)[:200]}", flush=True)
+
     rows = build(as_of)
     print(f"{len(rows):,} skus as of {as_of}", flush=True)
     # An empty result is a failed read, not an empty catalogue: keep yesterday's table.
@@ -356,8 +412,13 @@ def main() -> int:
         cur.execute(SPEND)
         cur.execute(FAMILY)
         cur.execute(MASTER)
+        if launch:
+            psycopg2.extras.execute_values(
+                cur, LAUNCH_STR_UPDATE, launch,
+                template="(%s, %s::int, %s::int, %s::numeric, %s::int, %s::int, %s::numeric, "
+                         "%s::int, %s::int, %s::numeric)")
         conn.commit()
-    return 0
+    return 0 if launch else 1
 
 
 if __name__ == "__main__":
