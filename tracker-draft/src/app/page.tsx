@@ -4,7 +4,7 @@ import { useState } from "react";
 import { parseDate } from "@internationalized/date";
 import {
   RiArchiveLine, RiBookOpenLine, RiCoinLine, RiShoppingBag3Line, RiFileLine, RiFlagLine, RiGroupLine, RiLineChartLine, RiMegaphoneLine,
-  RiPriceTag3Line, RiRefreshLine, RiSideBarFill, RiSideBarLine, RiStackLine, RiTimeLine, RiWalletLine, type RemixiconComponentType,
+  RiLogoutBoxRLine, RiPriceTag3Line, RiRefreshLine, RiShieldUserLine, RiSideBarFill, RiSideBarLine, RiStackLine, RiTimeLine, RiWalletLine, type RemixiconComponentType,
 } from "@remixicon/react";
 
 import { Chip } from "@/components/base/badges/chip";
@@ -19,6 +19,8 @@ import {
 } from "@/components/tracker/sections";
 import { PnlSection } from "@/components/tracker/pnl";
 import { CampaignsSection } from "@/components/tracker/campaigns";
+import { AccessGate, AccessSection, signOut } from "@/components/tracker/access";
+import { useAccess, type Me } from "@/lib/auth";
 import { useApi, type Win } from "@/lib/tracker";
 import { cx } from "@/utils/cx";
 
@@ -56,7 +58,22 @@ const NAV: { group: string; items: Item[] }[] = [
 ];
 const ITEMS = NAV.flatMap((g) => g.items);
 
-export default function TrackerDraft() {
+/** Sign-in first: nothing of the tracker is drawn until the API says who this is. */
+export default function TrackerPage() {
+  const [access, recheck] = useAccess();
+  if (access.state !== "ok") return <AccessGate access={access} recheck={recheck} />;
+  return <TrackerDraft me={access.me} onSignOut={() => signOut(recheck)} />;
+}
+
+function TrackerDraft({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
+  // What this person may open. With sign-in off (`!me.enabled`) that is everything.
+  const allowed = new Set(me.sections);
+  const nav = NAV.map((g) => ({ ...g, items: g.items.filter((s) => allowed.has(s.id)) })).filter((g) => g.items.length);
+  if (me.role === "admin") {
+    nav.push({ group: "Admin", items: [{ id: "access", label: "Access", icon: RiShieldUserLine, dated: false,
+      render: () => <AccessSection sections={ITEMS.map((s) => ({ id: s.id, label: s.label }))} /> }] });
+  }
+  const items = nav.flatMap((g) => g.items);
   const [period, setPeriod] = useState<Range | null>(null); // null = today, as the API decides, and it rolls over at midnight
   const [cmpMode, setCmpMode] = useState<"prev" | "week" | "custom" | "none">("prev");
   const [cmpRange, setCmpRange] = useState<Range | null>(null);
@@ -65,7 +82,7 @@ export default function TrackerDraft() {
   const [slim, setSlim] = useState(false); // the sidebar, collapsed to icons
   // Only for the calendar's limits and the day "today" resolves to.
   const meta = useApi("hourly-tracker?compare=false", 0).data;
-  const current = ITEMS.find((s) => s.id === tab) ?? ITEMS[0];
+  const current = items.find((s) => s.id === tab) ?? items[0];
 
   const today = (meta?.today?.day as string | undefined) ?? new Date().toISOString().slice(0, 10);
   const shown: Range = period ?? { start: today, end: today };
@@ -96,7 +113,7 @@ export default function TrackerDraft() {
             {slim ? <RiSideBarLine className="size-4" aria-hidden /> : <RiSideBarFill className="size-4" aria-hidden />}
           </button>
         </div>
-        {NAV.map((g, gi) => (
+        {nav.map((g, gi) => (
           <div key={g.group} className={cx("flex gap-1 md:flex-col md:gap-0.5", slim && gi > 0 && "md:border-t md:border-neutral-800 md:pt-3")}>
             {!slim && <p className="hidden px-2 pb-1 text-caption-1-medium text-neutral-500 md:block">{g.group}</p>}
             {g.items.map((s) => {
@@ -116,17 +133,26 @@ export default function TrackerDraft() {
             })}
           </div>
         ))}
+        {me.enabled && (
+          <div className={cx("hidden items-center gap-2 border-t border-neutral-800 pt-3 md:mt-auto md:flex", slim ? "justify-center" : "justify-between ps-2")}>
+            {!slim && <span className="min-w-0 truncate text-caption-1-medium text-neutral-400" title={me.email}>{me.email}</span>}
+            <button type="button" aria-label="Sign out" title="Sign out" onClick={onSignOut}
+                    className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-neutral-400 outline-none hover:bg-neutral-800 hover:text-white focus-visible:ring-2 focus-visible:ring-white">
+              <RiLogoutBoxRLine className="size-4" aria-hidden />
+            </button>
+          </div>
+        )}
       </nav>
 
       <main className="flex min-w-0 flex-1 flex-col gap-6 p-6">
         <header className="flex flex-wrap items-center justify-between gap-4">
-          <h1 className="text-title-2-medium text-text-primary">{current.label}</h1>
+          <h1 className="text-title-2-medium text-text-primary">{current?.label ?? "Live Tracker"}</h1>
           <div className="flex flex-wrap items-center gap-2">
-            {!current.dated && <p className="text-body-2-medium text-text-tertiary">This section has its own dates</p>}
-            {period && <Button variant="ghost" size="small" disabled={!current.dated} onClick={() => setPeriod(null)}>Back to today</Button>}
-            <DateRangePicker aria-label="Period" isDisabled={!current.dated} value={asValue(shown)}
+            {current && !current.dated && <p className="text-body-2-medium text-text-tertiary">This section has its own dates</p>}
+            {period && <Button variant="ghost" size="small" disabled={!current?.dated} onClick={() => setPeriod(null)}>Back to today</Button>}
+            <DateRangePicker aria-label="Period" isDisabled={!current?.dated} value={asValue(shown)}
                              onChange={(v) => v && setPeriod({ start: v.start.toString(), end: v.end.toString() })} />
-            <SegmentedControl aria-label="Compare with" isDisabled={!current.dated} selectedKeys={new Set([cmpMode])}
+            <SegmentedControl aria-label="Compare with" isDisabled={!current?.dated} selectedKeys={new Set([cmpMode])}
                               onSelectionChange={(keys) => { const k = [...keys][0]; if (k) setCmpMode(k as typeof cmpMode); }}>
               <SegmentedControlItem id="prev">vs previous</SegmentedControlItem>
               <SegmentedControlItem id="week">vs week earlier</SegmentedControlItem>
@@ -134,14 +160,16 @@ export default function TrackerDraft() {
               <SegmentedControlItem id="none">No comparison</SegmentedControlItem>
             </SegmentedControl>
             {cmpMode === "custom" && (
-              <DateRangePicker aria-label="Comparison dates" placeholder="Comparison dates" isDisabled={!current.dated}
+              <DateRangePicker aria-label="Comparison dates" placeholder="Comparison dates" isDisabled={!current?.dated}
                                value={cmpRange ? asValue(cmpRange) : null}
                                onChange={(v) => v && setCmpRange({ start: v.start.toString(), end: v.end.toString() })} />
             )}
             <Button variant="secondary" size="small" leadingIcon={RiRefreshLine} onClick={() => setTick((n) => n + 1)}>Refresh</Button>
           </div>
         </header>
-        {current.render(win, (to, first, last) => { setPeriod({ start: first, end: last }); setTab(to); })}
+        {current
+          ? current.render(win, (to, first, last) => { setPeriod({ start: first, end: last }); setTab(to); })
+          : <p className="text-body-regular text-text-secondary">No section has been switched on for {me.email} yet. Ask an admin.</p>}
       </main>
     </div>
   );

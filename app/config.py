@@ -273,6 +273,13 @@ class Settings(BaseSettings):
     #: ingestion, so an origin has to be named to be trusted.
     extra_app_origins: str = Field(default="", alias="EXTRA_APP_ORIGINS")
 
+    #: Google OAuth web client id for the Live Tracker's sign-in. Empty
+    #: leaves the tracker open, as it was before sign-in existed.
+    google_oauth_client_id: str = Field(default="", alias="GOOGLE_OAUTH_CLIENT_ID")
+    #: Emails that are always tracker admins, comma separated -- the way
+    #: in before anyone is on the access list. See tracker_access.py.
+    tracker_admin_emails: str = Field(default="", alias="TRACKER_ADMIN_EMAILS")
+
     @property
     def admin_app_origins(self) -> list[str]:
         """Every origin the admin app may be browsed on, for CORS.
