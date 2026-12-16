@@ -113,6 +113,29 @@ ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS belonging_family text;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS family_variants integer;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS family_variants_in_stock integer;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS family_instock_rate numeric;
+-- MASTER SKU figures for scheduling, repeated on each of its variants.
+-- Do not add them up across a master's rows.
+--   master_orders        orders containing the product
+--   master_units         units sold, all colours and sizes
+--   master_doh           stock on hand / the summed DOQ of its variants
+--   master_cost_per_unit ad spend / units sold (NULL: no spend matched)
+--   master_sell_through  units sold / (units sold + stock on hand), 0..1
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_orders_30d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_orders_45d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_orders_90d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_units_30d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_units_45d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_units_90d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_doh_30d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_doh_45d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_doh_90d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_unit_30d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_unit_45d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_unit_90d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_sell_through_30d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_sell_through_45d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_sell_through_90d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_inventory integer;
 """
 
 #: Master SKUs that are the same product under more than one code, from
@@ -138,6 +161,37 @@ UPDATE public.daily_doq d
           FROM public.daily_doq GROUP BY 1) g
  WHERE COALESCE(d.belonging_family, d.master_sku) = g.grp;
 """ % ", ".join(f"('{m}', '{fam}')" for fam, ms in FAMILIES.items() for m in ms)
+
+#: Runs after SPEND: cost per unit reads the spend it wrote. Negative
+#: (oversold) stock counts as zero on hand.
+MASTER = """
+UPDATE public.daily_doq d
+   SET master_inventory = m.inv,
+       master_units_30d = m.u30, master_doh_30d = ROUND(m.inv / NULLIF(m.q30, 0), 1), master_cost_per_unit_30d = ROUND(d.master_ad_spend_30d / NULLIF(m.u30, 0), 2), master_sell_through_30d = ROUND(m.u30::numeric / NULLIF(m.u30 + GREATEST(m.inv, 0), 0), 4),
+       master_units_45d = m.u45, master_doh_45d = ROUND(m.inv / NULLIF(m.q45, 0), 1), master_cost_per_unit_45d = ROUND(d.master_ad_spend_45d / NULLIF(m.u45, 0), 2), master_sell_through_45d = ROUND(m.u45::numeric / NULLIF(m.u45 + GREATEST(m.inv, 0), 0), 4),
+       master_units_90d = m.u90, master_doh_90d = ROUND(m.inv / NULLIF(m.q90, 0), 1), master_cost_per_unit_90d = ROUND(d.master_ad_spend_90d / NULLIF(m.u90, 0), 2), master_sell_through_90d = ROUND(m.u90::numeric / NULLIF(m.u90 + GREATEST(m.inv, 0), 0), 4)
+  FROM (SELECT master_sku, SUM(GREATEST(COALESCE(inventory, 0), 0))::int AS inv, SUM(units_30d) AS u30, SUM(doq_30) AS q30, SUM(units_45d) AS u45, SUM(doq_45) AS q45, SUM(units_90d) AS u90, SUM(doq_90) AS q90
+          FROM public.daily_doq GROUP BY master_sku) m
+ WHERE d.master_sku = m.master_sku;
+UPDATE public.daily_doq d SET master_orders_30d = o.o30, master_orders_45d = o.o45, master_orders_90d = o.o90
+  FROM (SELECT master_sku, COUNT(DISTINCT order_id) FILTER (WHERE day > a.as_of - 30) AS o30, COUNT(DISTINCT order_id) FILTER (WHERE day > a.as_of - 45) AS o45, COUNT(DISTINCT order_id) FILTER (WHERE day > a.as_of - 90) AS o90
+          FROM (SELECT DISTINCT so.order_id,
+                       (so.processed_at AT TIME ZONE 'Asia/Kolkata')::date AS day,
+                       -- the SKU grammar of parse_sku(), in SQL
+                       CASE WHEN length(g.garment) > 5
+                            THEN left(g.garment, length(g.garment) - 2) ELSE g.garment END AS master_sku
+                  FROM public.shopify_orders so
+                  CROSS JOIN (SELECT MAX(as_of_date) AS as_of FROM public.daily_doq) a,
+                       LATERAL jsonb_array_elements(so.line_items->'edges') edge,
+                       LATERAL (SELECT split_part(split_part(edge->'node'->>'sku', '_', 1), '-', 1)) g(garment)
+                 WHERE so.processed_at >= ((a.as_of - 89)::timestamp AT TIME ZONE 'Asia/Kolkata')
+                   AND so.processed_at <  ((a.as_of + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+                   AND COALESCE(so.financial_status, '') <> 'VOIDED'
+                   AND jsonb_typeof(so.line_items->'edges') = 'array') x
+          CROSS JOIN (SELECT MAX(as_of_date) AS as_of FROM public.daily_doq) a
+         GROUP BY master_sku) o
+ WHERE d.master_sku = o.master_sku;
+""" 
 
 #: The spend CPIS shows (cpis_by_sku_daily.ad_spend), over the same
 #: windows as the units. NULL = CPIS matched no ad to the master SKU.
@@ -301,6 +355,7 @@ def main() -> int:
         cur.execute(TAG)
         cur.execute(SPEND)
         cur.execute(FAMILY)
+        cur.execute(MASTER)
         conn.commit()
     return 0
 
