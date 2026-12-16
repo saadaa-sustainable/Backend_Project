@@ -102,11 +102,21 @@ def main() -> int:
         print(rows[0])
         return 0
 
+    # product_coverage grows columns without notice, and PostgREST rejects
+    # the whole write over one it does not know. Send what ad_pipeline has
+    # and name the rest, so the figures still land and the gap is visible.
+    have = api.get("/ad_pipeline", params={"select": "*", "limit": 1})
+    have.raise_for_status()
+    known = set(have.json()[0]) if have.json() else set(rows[0])
+    extra = sorted(set(rows[0]) - known)
+    if extra:
+        print(f"NOT synced, missing from ad_pipeline: {', '.join(extra)}", flush=True)
+        rows = [{k: v for k, v in r.items() if k in known} for r in rows]
     api.post("/ad_pipeline", json=rows, params={"on_conflict": "product_code"},
              headers={"Prefer": "resolution=merge-duplicates,return=minimal"}).raise_for_status()
     codes = ",".join('"%s"' % r["product_code"] for r in rows)
     api.delete("/ad_pipeline", params={"product_code": f"not.in.({codes})"}).raise_for_status()
-    return 0
+    return 1 if extra else 0
 
 
 if __name__ == "__main__":
