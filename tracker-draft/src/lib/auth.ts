@@ -7,7 +7,7 @@ import { apiUrl } from "@/lib/tracker";
 export const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? "";
 const KEY = "tracker_google_token";
 
-export type Me = { enabled: boolean; email?: string; name?: string; picture?: string; role?: "admin" | "viewer"; sections: string[]; all_sections: string[] };
+export type Me = { enabled: boolean; email?: string; name?: string; picture?: string; /** "admin", or the name of a role an admin made. */ role?: string; sections: string[]; all_sections: string[] };
 
 /** The stored Google ID token, or null once it has expired (they last an hour). */
 export function token(): string | null {

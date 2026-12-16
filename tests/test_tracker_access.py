@@ -63,11 +63,17 @@ async def test_an_email_not_on_the_list_is_refused(setup):
     assert (await client.get(ME, headers=AUTH)).status_code == 403
 
 
-async def test_a_viewer_gets_only_their_sections(setup):
+async def test_a_person_gets_the_sections_of_their_role(setup):
     state, client, _ = setup
-    state.row = SimpleNamespace(role="viewer", sections=["coins", "tracker", "not-a-section"])
+    state.row = SimpleNamespace(role="Marketing", sections=["coins", "tracker", "not-a-section"])
     body = (await client.get(ME, headers=AUTH)).json()
-    assert body["role"] == "viewer" and body["sections"] == ["tracker", "coins"]
+    assert body["role"] == "Marketing" and body["sections"] == ["tracker", "coins"]
+
+
+async def test_a_deleted_role_opens_nothing(setup):
+    state, client, _ = setup
+    state.row = SimpleNamespace(role="Gone", sections=None)
+    assert (await client.get(ME, headers=AUTH)).json()["sections"] == []
 
 
 async def test_an_env_admin_needs_no_row_and_sees_everything(setup):
@@ -77,15 +83,18 @@ async def test_an_env_admin_needs_no_row_and_sees_everything(setup):
     assert body["role"] == "admin" and body["sections"] == list(ta.SECTIONS)
 
 
-async def test_only_an_admin_can_change_the_list(setup):
+async def test_only_an_admin_can_change_roles_and_people(setup):
     state, client, session = setup
-    state.row = SimpleNamespace(role="viewer", sections=["tracker"])
-    save = {"email": "new@example.com", "role": "viewer", "sections": ["tracker"]}
-    assert (await client.post("/admin/analytics/tracker-access/users", json=save, headers=AUTH)).status_code == 403
+    base = "/admin/analytics/tracker-access"
+    state.row = SimpleNamespace(role="Marketing", sections=["tracker"])
+    role = {"name": "Ops", "sections": ["coins"]}
+    assert (await client.post(f"{base}/roles", json=role, headers=AUTH)).status_code == 403
     session.commit.assert_not_awaited()
     state.email = "boss@example.com"
-    assert (await client.post("/admin/analytics/tracker-access/users", json=save, headers=AUTH)).status_code == 200
-    bad = {**save, "sections": ["nope"]}
-    assert (await client.post("/admin/analytics/tracker-access/users", json=bad, headers=AUTH)).status_code == 422
-    own = await client.post("/admin/analytics/tracker-access/users/remove", json={"email": "boss@example.com"}, headers=AUTH)
-    assert own.status_code == 422
+    assert (await client.post(f"{base}/roles", json=role, headers=AUTH)).status_code == 200
+    assert (await client.post(f"{base}/roles", json={**role, "sections": ["nope"]}, headers=AUTH)).status_code == 422
+    assert (await client.post(f"{base}/roles", json={"name": "Admin", "sections": []}, headers=AUTH)).status_code == 422
+    assert (await client.post(f"{base}/users", json={"email": "new@example.com", "role": "Ops"}, headers=AUTH)).status_code == 200
+    state.row = None  # no such role
+    assert (await client.post(f"{base}/users", json={"email": "new@example.com", "role": "Nope"}, headers=AUTH)).status_code == 422
+    assert (await client.post(f"{base}/users/remove", json={"email": "boss@example.com"}, headers=AUTH)).status_code == 422

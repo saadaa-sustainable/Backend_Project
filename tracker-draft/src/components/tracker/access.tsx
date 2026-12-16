@@ -59,75 +59,112 @@ export function AccessGate({ access, recheck }: { access: Exclude<Access, { stat
   );
 }
 
-type User = { email: string; role: "admin" | "viewer"; sections: string[] };
-type List = { users: User[]; fixed_admins: string[] };
+type Role = { name: string; sections: string[] };
+type User = { email: string; role: string };
+type List = { roles: Role[]; users: User[]; fixed_admins: string[] };
+const ROLE_NAME = /^[A-Za-z0-9][A-Za-z0-9 &/_-]{0,39}$/;
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-/** Admin only: who can open the tracker, and which sections each viewer sees. */
+/** Admin only: the roles and the sections each opens, and who holds which role. */
 export function AccessSection({ sections }: { sections: { id: string; label: string }[] }) {
   const [list, setList] = useState<List | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<User>({ email: "", role: "viewer", sections: [] });
+  const [newRole, setNewRole] = useState("");
+  const [email, setEmail] = useState("");
+  const [emailRole, setEmailRole] = useState("admin");
   const run = (p: Promise<List>) => p.then((l) => { setList(l); setError(null); }).catch((e: Error) => setError(e.message));
   useEffect(() => { run(accessApi<List>("users")); }, []);
-  const save = (u: User) => run(accessApi<List>("users", u));
+  // Ticks arrive faster than the API answers. The page is changed first and
+  // the save follows, so a second tick builds on the first instead of on a
+  // stale list; only a failure brings the server's copy back.
+  // Saves go one at a time, in the order made: two in flight could land
+  // the other way round and leave the older one stored.
+  const saves = useRef<Promise<unknown>>(Promise.resolve());
+  const change = (next: List, path: string, body: unknown) => {
+    setList(next);
+    saves.current = saves.current
+      .then(() => accessApi<List>(path, body)).then(() => setError(null))
+      .catch((e: Error) => { setError(e.message); run(accessApi<List>("users")); });
+  };
+  const roles = list?.roles ?? [];
+  const roleNames = ["admin", ...roles.map((r) => r.name)];
+  const holders = (name: string) => (list?.users ?? []).filter((u) => u.role === name).length;
 
-  const row = (u: User, onChange: (u: User) => void, action: React.ReactNode) => (
-    <div key={u.email || "new"} className="flex flex-col gap-3 border-b border-separator-border p-4 last:border-b-0">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          {action === null ? <span className="text-body-medium text-text-primary">{u.email}</span> : null}
-          <SegmentedControl aria-label={`Role for ${u.email || "the new person"}`} selectedKeys={new Set([u.role])}
-                            onSelectionChange={(keys) => { const k = [...keys][0]; if (k) onChange({ ...u, role: k as User["role"] }); }}>
-            <SegmentedControlItem id="viewer">Viewer</SegmentedControlItem>
-            <SegmentedControlItem id="admin">Admin</SegmentedControlItem>
-          </SegmentedControl>
-        </div>
-        {action}
-      </div>
-      {u.role === "admin"
-        ? <p className="text-body-regular text-text-tertiary">An admin sees every section and can edit this list.</p>
-        : <div className="flex flex-wrap gap-x-5 gap-y-2">
-            {sections.map((s) => (
-              <Checkbox key={s.id} isSelected={u.sections.includes(s.id)}
-                        onChange={(on) => onChange({ ...u, sections: on ? [...u.sections, s.id] : u.sections.filter((x) => x !== s.id) })}>
-                {s.label}
-              </Checkbox>
-            ))}
-          </div>}
-    </div>
+  const pickRole = (label: string, value: string, onChange: (v: string) => void) => (
+    <SegmentedControl aria-label={label} selectedKeys={new Set([value])}
+                      onSelectionChange={(keys) => { const k = [...keys][0]; if (k) onChange(String(k)); }}>
+      {roleNames.map((n) => <SegmentedControlItem key={n} id={n}>{n === "admin" ? "Admin" : n}</SegmentedControlItem>)}
+    </SegmentedControl>
   );
 
   return (
     <>
       {error && <p role="alert" className="text-body-regular text-text-error-primary">{error}</p>}
-      <Block title="Add a person" note="They sign in with this Google account. Saving an email that is already listed replaces what it sees.">
+      <Block title="Roles" note="A role is a set of sections. Tick what its people should see; a change is saved as you make it.">
         <div className="rounded-2xl border border-border-table">
-          {row(draft, setDraft, (
-            <div className="flex flex-wrap items-end gap-2">
-              <Input aria-label="Email" type="email" placeholder="name@company.com" value={draft.email} onChange={(v) => setDraft({ ...draft, email: v })} />
-              <Button size="small" disabled={!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(draft.email.trim())}
-                      onClick={() => { save({ ...draft, email: draft.email.trim() }); setDraft({ email: "", role: "viewer", sections: [] }); }}>Add</Button>
+          <div className="flex flex-wrap items-center gap-3 border-b border-separator-border p-4">
+            <span className="text-body-medium text-text-primary">Admin</span>
+            <Chip variant="subtle" color="blue">Built in</Chip>
+            <span className="text-body-regular text-text-tertiary">Sees every section and manages roles and people.</span>
+          </div>
+          {roles.map((r) => (
+            <div key={r.name} className="flex flex-col gap-3 border-b border-separator-border p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="flex items-center gap-3">
+                  <span className="text-body-medium text-text-primary">{r.name}</span>
+                  <span className="text-body-regular text-text-tertiary">{holders(r.name)} {holders(r.name) === 1 ? "person" : "people"} · {r.sections.length} of {sections.length} sections</span>
+                </span>
+                <Button variant="ghost" size="small" disabled={holders(r.name) > 0}
+                        onClick={() => run(accessApi<List>("roles/remove", { name: r.name }))}>
+                  {holders(r.name) > 0 ? "In use" : `Delete ${r.name}`}
+                </Button>
+              </div>
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                {sections.map((s) => (
+                  <Checkbox key={s.id} isSelected={r.sections.includes(s.id)}
+                            onChange={(on) => {
+                              const next = on ? [...r.sections, s.id] : r.sections.filter((x) => x !== s.id);
+                              change({ ...list!, roles: roles.map((x) => (x.name === r.name ? { ...x, sections: next } : x)) }, "roles", { name: r.name, sections: next });
+                            }}>
+                    {s.label}
+                  </Checkbox>
+                ))}
+              </div>
             </div>
           ))}
+          <div className="flex flex-wrap items-end gap-2 p-4">
+            <Input aria-label="New role name" placeholder="New role, e.g. Marketing" value={newRole} onChange={setNewRole} />
+            <Button size="small" disabled={!ROLE_NAME.test(newRole.trim()) || roleNames.some((n) => n.toLowerCase() === newRole.trim().toLowerCase())}
+                    onClick={() => { run(accessApi<List>("roles", { name: newRole.trim(), sections: [] })); setNewRole(""); }}>Add role</Button>
+          </div>
         </div>
       </Block>
-      <Block title="People with access" note={list ? `${list.users.length + list.fixed_admins.length} in all · a change is saved as you make it` : "Loading…"}>
+      <Block title="People" note={list ? `${list.users.length + list.fixed_admins.length} with access · each signs in with their Google account` : "Loading…"}>
         <div className="rounded-2xl border border-border-table">
           {(list?.fixed_admins ?? []).map((e) => (
-            <div key={e} className="flex flex-wrap items-center gap-3 border-b border-separator-border p-4 last:border-b-0">
+            <div key={e} className="flex flex-wrap items-center gap-3 border-b border-separator-border p-4">
               <span className="text-body-medium text-text-primary">{e}</span>
               <Chip variant="subtle" color="blue">Admin · set on the server</Chip>
             </div>
           ))}
           {(list?.users ?? []).map((u) => (
-            <div key={u.email}>
-              {row(u, save, null)}
-              <div className="-mt-px flex justify-end border-b border-separator-border px-4 pb-3">
-                <Button variant="ghost" size="small" onClick={() => run(accessApi<List>("users/remove", { email: u.email }))}>Remove {u.email}</Button>
-              </div>
+            <div key={u.email} className="flex flex-wrap items-center justify-between gap-3 border-b border-separator-border p-4">
+              <span className="flex flex-wrap items-center gap-3">
+                <span className="text-body-medium text-text-primary">{u.email}</span>
+                {!roleNames.includes(u.role) && <Chip variant="subtle" color="rose">Role {u.role} was deleted · sees nothing</Chip>}
+              </span>
+              <span className="flex flex-wrap items-center gap-2">
+                {pickRole(`Role for ${u.email}`, u.role, (role) => change({ ...list!, users: list!.users.map((x) => (x.email === u.email ? { ...x, role } : x)) }, "users", { email: u.email, role }))}
+                <Button variant="ghost" size="small" onClick={() => run(accessApi<List>("users/remove", { email: u.email }))}>Remove</Button>
+              </span>
             </div>
           ))}
-          {list && list.users.length + list.fixed_admins.length === 0 && <p className="p-4 text-body-regular text-text-tertiary">Nobody yet.</p>}
+          <div className="flex flex-wrap items-end gap-2 p-4">
+            <Input aria-label="Email" type="email" placeholder="name@company.com" value={email} onChange={setEmail} />
+            {pickRole("Role for the new person", emailRole, setEmailRole)}
+            <Button size="small" disabled={!EMAIL.test(email.trim())}
+                    onClick={() => { run(accessApi<List>("users", { email: email.trim(), role: emailRole })); setEmail(""); }}>Add person</Button>
+          </div>
         </div>
       </Block>
     </>
