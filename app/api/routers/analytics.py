@@ -41,6 +41,7 @@ from app.services.analytics_trends import SpendTrendWindowNotFound, get_cpis_spe
 from app.services.dashboard_sessions import META_SOURCE_SQL
 from app.services.gold.cpis import match_ads_to_sku, page_path
 from app.services.gold.cpis_value_weighted import RANGE_AGG_SQL, TOTALS_SQL
+from app.services import landing_decision
 from app.services.reach_anchors import window_anchors
 
 router = APIRouter(prefix="/admin/analytics", tags=["analytics"])
@@ -17690,3 +17691,153 @@ async def get_sale_orders(
         rows=[SaleOrderRow(**dict(r)) for r in rows],
         total=sum(int(g["n"]) for g in grouped
                   if (stage is None or g["stage"] == stage) and (payment is None or g["payment"] == payment)))
+
+
+# ── CPIS: a product's ads by the landing page they send traffic to ──
+
+_PRODUCT_LANDING_SQL = r"""
+WITH cand AS (
+  SELECT ad_id, ad_name FROM ad_lifecycle WHERE ad_name ~* :regex
+),
+losers AS (
+  -- The same guard as the matched-ads list: `SDFS` must not claim `SDFSK_...`.
+  SELECT DISTINCT c.ad_id FROM cand c
+    JOIN public.cpis_sku_context o
+      ON length(o.master_sku) > length(:sku) AND position(:sku in o.master_sku) > 0
+     AND c.ad_name ~* ('(^|[^A-Za-z0-9])' || o.master_sku || '[A-Z]?[A-Z]?([^A-Za-z0-9]|$)')
+),
+mine AS (SELECT * FROM cand WHERE ad_id NOT IN (SELECT ad_id FROM losers)),
+multi AS (
+  -- The name also carries a DIFFERENT product's code: its spend cannot be
+  -- given to this product's pages without being counted under the other too.
+  SELECT DISTINCT m.ad_id FROM mine m
+    JOIN public.cpis_sku_context o
+      ON position(:sku in o.master_sku) = 0 AND position(o.master_sku in :sku) = 0
+     AND m.ad_name ~* ('(^|[^A-Za-z0-9])' || o.master_sku || '[A-Z]?[A-Z]?([^A-Za-z0-9]|$)')
+),
+w AS (
+  SELECT i.ad_id, SUM(i.spend) AS spend, SUM(i.impressions) AS impressions,
+         SUM(i.outbound_clicks) AS outbound_clicks, SUM(i.landing_page_views) AS lpv,
+         SUM(i.add_to_cart) AS atc, SUM(i.checkout_initiate) AS checkouts,
+         SUM(i.purchases) AS purchases, SUM(i.conv_value) AS value
+    FROM public.insights_daily_by_ad i
+   WHERE i.day BETWEEN :from_date AND :to_date AND i.ad_id IN (SELECT ad_id FROM mine)
+   GROUP BY 1
+)
+SELECT w.*, (w.ad_id IN (SELECT ad_id FROM multi)) AS is_multi, lm.landing_page_url
+  FROM w LEFT JOIN public.ad_landing_map lm ON lm.ad_id = w.ad_id
+ WHERE COALESCE(w.spend, 0) > 0 OR COALESCE(w.impressions, 0) > 0
+"""
+
+_LANDING_SUMS = ("spend", "impressions", "outbound_clicks", "lpv", "atc", "checkouts", "purchases", "value")
+
+
+class ProductLandingRow(BaseModel):
+    #: The canonical page for a page row; a label for the total and the exceptions.
+    page: str
+    ads: int
+    spend: float
+    impressions: float
+    outbound_clicks: float
+    #: None until the daily table has Meta's landing page views for the period.
+    lpv: float | None
+    atc: float
+    checkouts: float
+    purchases: float
+    value: float
+    #: "Leader", "Runner-up", "Below the volume needed" or "".
+    standing: str = ""
+
+
+class ProductLandingDecision(BaseModel):
+    status: str
+    page: str | None
+    runner_up: str | None
+    cpa_lead: float | None
+    reason: str
+
+
+class ProductLandingResponse(BaseModel):
+    master_sku: str
+    from_date: date
+    to_date: date
+    total: ProductLandingRow
+    pages: list[ProductLandingRow]
+    #: Spend that is NOT in the page rows, each counted once: ads naming
+    #: several products, ads with no known destination, ads sent off the site.
+    exceptions: list[ProductLandingRow]
+    #: Page spend / (page spend + spend with no usable destination).
+    coverage: float | None
+    decision: ProductLandingDecision
+    rules: dict[str, float]
+
+
+@router.get("/cpis/{master_sku}/landing-pages", response_model=ProductLandingResponse)
+@cached_analytics(until_nightly=True)
+async def get_cpis_landing_pages(
+    session: SessionDep, master_sku: str,
+    from_date: date | None = Query(default=None),
+    to_date: date | None = Query(default=None),
+) -> ProductLandingResponse:
+    """One product's ads, grouped by landing page, with the page to prefer.
+
+    The default period is the latest 30 completed days. Each ad is counted
+    once: under its page, or under exactly one exception.
+    """
+    if not _SKU_ALLOWED_PATTERN.match(master_sku):
+        raise HTTPException(status_code=400, detail="master_sku may only contain letters, digits, and _-./ characters.")
+    to_date = to_date or datetime.now(timezone(timedelta(hours=5, minutes=30))).date() - timedelta(days=1)
+    from_date = from_date or to_date - timedelta(days=29)
+    regex = r"(^|[^A-Za-z0-9])" + _re.escape(master_sku) + r"[A-Z]?[A-Z]?([^A-Za-z0-9]|$)"
+    rows = (await session.execute(text(_PRODUCT_LANDING_SQL), {
+        "regex": regex, "sku": master_sku, "from_date": from_date, "to_date": to_date})).mappings().all()
+
+    def blank(page: str) -> dict:
+        return {"page": page, "ads": 0, **{k: 0.0 for k in _LANDING_SUMS}, "_lpv_seen": False}
+
+    pages: dict[str, dict] = {}
+    exceptions: dict[str, dict] = {}
+    total = blank(master_sku)
+    for r in rows:
+        key = landing_decision.page_key(r["landing_page_url"])
+        if r["is_multi"]:
+            bucket = exceptions.setdefault("multi", blank("Ads naming more than one product"))
+        elif not r["landing_page_url"]:
+            bucket = exceptions.setdefault("unknown", blank("Destination not known"))
+        elif key is None:
+            bucket = exceptions.setdefault("offsite", blank("Sent somewhere other than the website"))
+        else:
+            bucket = pages.setdefault(key, blank(key))
+        for b in (bucket, total):
+            b["ads"] += 1
+            for k in _LANDING_SUMS:
+                b[k] += float(r[k] or 0)
+            b["_lpv_seen"] = b["_lpv_seen"] or r["lpv"] is not None
+
+    page_rows = sorted(pages.values(), key=lambda p: -p["spend"])
+    page_spend = sum(p["spend"] for p in page_rows)
+    unusable = sum(exceptions[k]["spend"] for k in ("unknown", "offsite") if k in exceptions)
+    coverage = page_spend / (page_spend + unusable) if page_spend + unusable > 0 else None
+    decision = landing_decision.decide(page_rows, coverage)
+    if page_rows and not total["_lpv_seen"]:
+        # The daily table has no landing page views for this period yet, so
+        # "too few views" would be the wrong thing to say.
+        decision = {"status": "Insufficient data", "page": None, "runner_up": None, "cpa_lead": None,
+                    "reason": "Meta's landing page views are not loaded for this period yet, so pages cannot be compared."}
+    for p in page_rows:
+        p["standing"] = ("Leader" if p["page"] == decision["page"] and decision["status"] == "Recommended"
+                         else "Runner-up" if p["page"] == decision["runner_up"] and decision["status"] == "Recommended"
+                         else "" if landing_decision.is_eligible(p) else "Below the volume needed")
+
+    def row(b: dict) -> ProductLandingRow:
+        return ProductLandingRow(**{k: v for k, v in b.items() if k not in ("lpv", "_lpv_seen")},
+                                 lpv=b["lpv"] if b["_lpv_seen"] else None)
+
+    return ProductLandingResponse(
+        master_sku=master_sku, from_date=from_date, to_date=to_date,
+        total=row(total), pages=[row(p) for p in page_rows],
+        exceptions=[row(exceptions[k]) for k in ("multi", "unknown", "offsite") if k in exceptions],
+        coverage=coverage, decision=ProductLandingDecision(**decision),
+        rules={"min_lpv": landing_decision.MIN_LPV, "min_purchases": landing_decision.MIN_PURCHASES,
+               "min_coverage": landing_decision.MIN_COVERAGE, "min_cpa_lead": landing_decision.MIN_CPA_LEAD,
+               "min_roas_share": landing_decision.MIN_ROAS_SHARE})

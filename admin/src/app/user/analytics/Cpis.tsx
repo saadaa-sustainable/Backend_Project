@@ -24,6 +24,7 @@ import { TableSkeleton } from "./TableSkeleton";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { SectionHeader, FilterRule, FilterCell, FieldLabel, Segmented, filterControlClass } from "./SectionChrome";
 import { StatTile } from "./StatTile";
+import { CpisLandingPages } from "./CpisLandingPages";
 import { CATEGORICAL_PALETTE } from "@/lib/theme";
 import { MarkChevron } from "./Pictograms";
 import { ExportButton } from "@/components/ExportButton";
@@ -1536,6 +1537,8 @@ function MatchedAdsModal({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "paused">("all");
+  // The same product two ways: its ads one by one, or grouped by the page they land on.
+  const [view, setView] = useState<"ads" | "landing">("ads");
 
   useEffect(() => {
     let cancelled = false;
@@ -1618,7 +1621,16 @@ function MatchedAdsModal({
 
         {/* Filter toolbar */}
         <div className="flex flex-wrap items-center gap-2 border-b border-border-primary bg-bg-base px-5 py-3">
-          <div className="flex overflow-hidden rounded-md border border-border-primary">
+          <div className="flex overflow-hidden rounded-md border border-border-primary" role="tablist" aria-label="What to show">
+            {(["ads", "landing"] as const).map((v) => (
+              <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}
+                      className={`px-3 py-1.5 text-[12px] font-medium transition-colors ${
+                        view === v ? "bg-text-primary text-white" : "bg-white text-text-secondary hover:bg-bg-surface hover:text-text-primary"}`}>
+                {v === "ads" ? "Ads" : "Landing pages"}
+              </button>
+            ))}
+          </div>
+          <div className={`${view === "ads" ? "flex" : "hidden"} overflow-hidden rounded-md border border-border-primary`}>
             {(["all", "active", "paused"] as const).map((s) => (
               <button
                 key={s}
@@ -1633,7 +1645,7 @@ function MatchedAdsModal({
               </button>
             ))}
           </div>
-          {!loading && filtered.length > 0 && (
+          {view === "ads" && !loading && filtered.length > 0 && (
             <div className="ml-auto flex items-center gap-4 text-[11px] text-text-secondary">
               <span>
                 Total spend: <span className="font-mono font-semibold text-text-primary">{fmtINRFull(totals.spend)}</span>
@@ -1648,8 +1660,9 @@ function MatchedAdsModal({
           )}
         </div>
 
+        {view === "landing" && <CpisLandingPages masterSku={masterSku} />}
         {/* Ads table */}
-        <div className="flex-1 overflow-auto">
+        <div className={view === "ads" ? "flex-1 overflow-auto" : "hidden"}>
           {error && (
             <div className="m-4 rounded-md border border-error-mid bg-error-bg p-3 text-sm text-error-text">{error}</div>
           )}
