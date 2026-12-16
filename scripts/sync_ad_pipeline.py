@@ -1,8 +1,10 @@
 """Sync public.ad_pipeline in the content-workflow-optimizer project.
 
-One row per product_coverage.product_code there, carrying the master
-SKU figures from public.daily_doq here: stock, in-stock rate, DOQ, days
-of stock, orders, units, ad cost per unit and sell-through rate.
+One row per product_coverage.product_code there: every column of
+product_coverage as it stood at sync time (refreshed_at says how fresh),
+plus the master SKU figures from public.daily_doq here: stock, in-stock
+rate, DOQ, days of stock, orders, units, ad cost per unit and
+sell-through rate.
 
 product_code IS the master SKU, so the two join on it directly. A
 product in coverage that daily_doq does not know (no Shopify stock or
@@ -71,7 +73,7 @@ def main() -> int:
                        headers={"apikey": key, "Authorization": f"Bearer {key}"})
 
     r = api.get("/product_coverage", params={
-        "select": "product_code,product_name,product_class", "is_test": "is.false"})
+"select": "*", "is_test": "is.false"})
     r.raise_for_status()
     # '—' is coverage's bucket for content with no product code, not a product.
     coverage = [c for c in r.json() if c["product_code"] and c["product_code"] != "—"]
