@@ -65,6 +65,10 @@ type List = { roles: Role[]; users: User[]; fixed_admins: string[] };
 const ROLE_NAME = /^[A-Za-z0-9][A-Za-z0-9 &/_-]{0,39}$/;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
+// Saves go one at a time, in the order made: two in flight could land
+// the other way round and leave the older one stored.
+let saves: Promise<unknown> = Promise.resolve();
+
 /** Admin only: the roles and the sections each opens, and who holds which role. */
 export function AccessSection({ sections }: { sections: { id: string; label: string }[] }) {
   const [list, setList] = useState<List | null>(null);
@@ -77,12 +81,9 @@ export function AccessSection({ sections }: { sections: { id: string; label: str
   // Ticks arrive faster than the API answers. The page is changed first and
   // the save follows, so a second tick builds on the first instead of on a
   // stale list; only a failure brings the server's copy back.
-  // Saves go one at a time, in the order made: two in flight could land
-  // the other way round and leave the older one stored.
-  const saves = useRef<Promise<unknown>>(Promise.resolve());
   const change = (next: List, path: string, body: unknown) => {
     setList(next);
-    saves.current = saves.current
+    saves = saves
       .then(() => accessApi<List>(path, body)).then(() => setError(null))
       .catch((e: Error) => { setError(e.message); run(accessApi<List>("users")); });
   };
