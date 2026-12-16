@@ -1807,13 +1807,17 @@ export function AdsAnalyse() {
     };
   }, [levelToggle, freshnessReady, datePreset, account, debouncedRollupSearch, rollupSort, rollupRetryCount, winFrom, winTo, budgetType, statusFilter, roasBounds, decisionFilter, newEntities]);
 
+  const hasNumericRules = numericFilters.length > 0;
   const filters = useMemo(
     () => ({
       account_name: account || undefined,
       search: debouncedSearch || undefined,
       // With custom thresholds the server's stored category is the wrong
       // answer, so we fetch unfiltered and narrow it client-side instead.
-      category: thresholdsChanged ? undefined : categoryFilter || undefined,
+      // Inspector rules are applied in the browser too, and the verdict
+      // tiles have to count what passes them in EVERY category, so the
+      // fetch stays unfiltered then as well.
+      category: thresholdsChanged || hasNumericRules ? undefined : categoryFilter || undefined,
       ad_effective_status: adStatus || undefined,
       only_with_shopify_orders: onlyWithOrders,
       has_asset_id: assetFilter === "" ? undefined : assetFilter === "yes",
@@ -1825,7 +1829,7 @@ export function AdsAnalyse() {
       to_date: winFrom && winTo ? winTo : undefined,
       date_field: winFrom && winTo ? dateField : undefined,
     }),
-    [account, debouncedSearch, categoryFilter, thresholdsChanged, adStatus, onlyWithOrders, assetFilter, budgetType, multiFilter, winFrom, winTo, dateField],
+    [account, debouncedSearch, categoryFilter, thresholdsChanged, hasNumericRules, adStatus, onlyWithOrders, assetFilter, budgetType, multiFilter, winFrom, winTo, dateField],
   );
 
   const resolvedAdsQuery = useRef<string | null>(null);
@@ -1897,6 +1901,30 @@ export function AdsAnalyse() {
     }
   }
 
+  /** Load every remaining ad, so Inspector rules and the tiles cover the
+   *  whole filter set and not just the pages fetched so far. Stops if the
+   *  filters change underneath it. */
+  async function loadAll() {
+    const key = resolvedAdsQuery.current;
+    let offset = rows.length;
+    setLoadingMore(true);
+    setError(null);
+    setFailedLoadMore(false);
+    try {
+      while (offset < total && resolvedAdsQuery.current === key) {
+        const res = await fetchAdsAnalyse({ ...filters, limit: 500, offset });
+        if (resolvedAdsQuery.current !== key || res.rows.length === 0) break;
+        setRows((prev) => [...prev, ...res.rows]);
+        offset += res.rows.length;
+      }
+    } catch (err) {
+      setFailedLoadMore(true);
+      setError(err instanceof ApiError ? err.message : "Could not load more rows.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
   // ── client-side recategorise + numeric filter + sort ─────────
   const derived = useMemo(() => {
     const withCat = rows.map((r) => ({ row: r, cat: categorise(r, thresholds, !thresholdsChanged) }));
@@ -1911,13 +1939,9 @@ export function AdsAnalyse() {
       "Result Awaited": 0,
       Discarded: 0,
     };
-    withCat.forEach((rc) => (tileCounts[rc.cat] += 1));
-    // Apply numeric filters
-    const filtered = withCat.filter((rc) => {
-      // Only filter here when the server could NOT -- i.e. custom
-      // thresholds. At defaults the server already returned exactly this
-      // category and filtering again can only lose rows.
-      if (thresholdsChanged && categoryFilter && rc.cat !== categoryFilter) return false;
+    // The Inspector's numeric rules. The tiles count what passes them, so
+    // a rule narrows the verdict band the same way it narrows the table.
+    const passing = withCat.filter((rc) => {
       for (const nf of numericFilters) {
         const v = (rc.row as unknown as Record<string, number | null>)[nf.field];
         if (v === null || v === undefined || Number.isNaN(v)) return false;
@@ -1925,6 +1949,13 @@ export function AdsAnalyse() {
       }
       return true;
     });
+    const tileSpend = { ...tileCounts };
+    passing.forEach((rc) => { tileCounts[rc.cat] += 1; tileSpend[rc.cat] += rc.row.spend ?? 0; });
+    // Narrow to the selected category here only when the server could
+    // NOT -- custom thresholds or Inspector rules. Otherwise it already
+    // returned exactly this category and filtering again can only lose rows.
+    const filtered = (thresholdsChanged || numericFilters.length > 0) && categoryFilter
+      ? passing.filter((rc) => rc.cat === categoryFilter) : passing;
     // Sort
     const sorted = [...filtered].sort((a, b) => {
       const av = (a.row as unknown as Record<string, unknown>)[sortKey];
@@ -1932,7 +1963,7 @@ export function AdsAnalyse() {
       const cmp = compareForSort(av, bv);
       return sortDir === "asc" ? cmp : -cmp;
     });
-    return { withCat, tileCounts, filtered: sorted };
+    return { withCat, tileCounts, tileSpend, filtered: sorted };
   }, [rows, thresholds, thresholdsChanged, categoryFilter, numericFilters, sortKey, sortDir]);
 
   // ── pagination window ───────────────────────────────────────
@@ -2732,15 +2763,15 @@ export function AdsAnalyse() {
             // currently paged in, so it showed "P2 analysis 3" against a
             // real 1,768. The client figure is used only with custom
             // thresholds, where the server's counts no longer apply.
-            const count = thresholdsChanged
+            // With Inspector rules the count is what passes them, among the
+            // ads loaded -- the note under the band says how many that is.
+            const count = thresholdsChanged || numericFilters.length > 0
               ? derived.tileCounts[cat]
               : (categoryCountsFromApi[cat] ?? 0);
             // Spend stays page-scoped either way -- the totals payload is
             // for the whole filter set, not per category -- so it is
             // labelled as such rather than implying a full-dataset figure.
-            const spend = derived.withCat
-              .filter((rc) => rc.cat === cat)
-              .reduce((acc, rc) => acc + (rc.row.spend ?? 0), 0);
+            const spend = derived.tileSpend[cat];
             const selected = categoryFilter === cat;
             return {
               key: cat,
@@ -2756,6 +2787,22 @@ export function AdsAnalyse() {
             };
           })}
         />
+        {numericFilters.length > 0 && (
+          <div className="text-[11px] text-text-secondary" data-inspector-note>
+            Counts follow the {numericFilters.length} Inspector rule{numericFilters.length === 1 ? "" : "s"}, across{" "}
+            {rows.length >= total
+              ? `all ${total.toLocaleString("en-IN")} ads`
+              : `the ${rows.length.toLocaleString("en-IN")} ads loaded of ${total.toLocaleString("en-IN")}`}
+            {rows.length < total && (
+              <>
+                {" · "}
+                <button type="button" onClick={loadAll} disabled={loadingMore} className="underline disabled:opacity-50">
+                  {loadingMore ? "Loading the rest…" : "Load all to count every ad"}
+                </button>
+              </>
+            )}
+          </div>
+        )}
         <div className="flex flex-wrap gap-x-5 gap-y-1">
           {CATEGORY_ORDER.map((cat) => (
             <span key={cat} className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-text-tertiary">
