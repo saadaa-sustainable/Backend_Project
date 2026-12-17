@@ -12,7 +12,8 @@ export const num = (v: number | null | undefined) => (v == null ? "—" : Math.r
 export const pct = (v: number | null | undefined, digits = 1) => (v == null ? "—" : `${(v * 100).toFixed(digits)}%`);
 export const x2 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : `${v.toFixed(2)}x`);
 export const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
-export const nice = (iso: string) => new Date(iso.slice(0, 10) + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+// A date can be absent: a Kwikchat account with no file uploaded yet has none.
+export const nice = (iso: string | null | undefined) => (iso ? new Date(iso.slice(0, 10) + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "—");
 export const ratio = (a: number | null | undefined, b: number | null | undefined) => (a != null && b ? a / b : null);
 
 export type Delta = { text: string; color: "lime" | "rose" | "neutral" };
