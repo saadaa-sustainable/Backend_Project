@@ -21,8 +21,20 @@ IST = timezone(timedelta(hours=5, minutes=30))
 #: Meta's segment keys under the names the team uses. Anything else Meta
 #: sends ("unknown", "uncategorized") is reported as one leftover amount.
 SEGMENTS = {"prospecting": "New", "engaged": "Engaged", "existing": "Existing customers"}
-BIDS = {"LOWEST_COST_WITHOUT_CAP": "Lowest cost", "COST_CAP": "Cost cap",
-        "LOWEST_COST_WITH_BID_CAP": "Bid cap", "LOWEST_COST_WITH_MIN_ROAS": "ROAS goal"}
+# Ads Manager's own names. "Lowest cost" is not one of them: Meta files
+# both "Highest volume" and "Highest value" under LOWEST_COST_WITHOUT_CAP,
+# and the ad sets' optimisation goal (bid_goal) is what tells them apart.
+BIDS = {"COST_CAP": "Cost per result goal", "LOWEST_COST_WITH_BID_CAP": "Bid cap",
+        "LOWEST_COST_WITH_MIN_ROAS": "ROAS goal"}
+NO_CAP = {"value": "Highest value", "volume": "Highest volume",
+          "mixed": "Highest volume / Highest value", None: "Highest volume or value"}
+
+
+def bid_label(strategy: str | None, goal: str | None) -> str:
+    """'COST_CAP / LOWEST_COST_WITHOUT_CAP' + 'value' -> 'Cost per result goal / Highest value'."""
+    names = [NO_CAP[goal] if b == "LOWEST_COST_WITHOUT_CAP" else BIDS.get(b, b)
+             for b in (strategy or "").split(" / ") if b]
+    return " / ".join(names) or "—"
 
 
 def _today() -> date:
@@ -94,7 +106,7 @@ async def get_tracker_budget(session: SessionDep, day: date | None = Query(defau
            WHERE campaign_id <> '' AND day_ist BETWEEN :lo AND :day
            GROUP BY 1)
         SELECT COALESCE(b.campaign_name, s.campaign_name) AS name, b.budget_level, b.adsets,
-               b.daily_budget, b.lifetime_budget, b.bid_strategy, b.bid_min, b.bid_max, b.fetched_at,
+               b.daily_budget, b.lifetime_budget, b.bid_strategy, b.bid_min, b.bid_max, b.bid_goal, b.fetched_at,
                s.spend, s.value, s.sp7, s.v7
           FROM (SELECT * FROM public.tracker_meta_budget WHERE day_ist = :day) b
           FULL JOIN s USING (campaign_id)
@@ -115,7 +127,7 @@ async def get_tracker_budget(session: SessionDep, day: date | None = Query(defau
     for r in meta:
         if r["fetched_at"]:
             at = max(at, r["fetched_at"]) if at else r["fetched_at"]
-        bid = " / ".join(BIDS.get(b, b) for b in (r["bid_strategy"] or "").split(" / ") if b) or "—"
+        bid = bid_label(r["bid_strategy"], r["bid_goal"])
         if r["bid_min"]:
             lo, hi = f(r["bid_min"]), f(r["bid_max"])
             bid += f" ₹{lo:,.0f}" + (f"–{hi:,.0f}" if hi != lo else "")

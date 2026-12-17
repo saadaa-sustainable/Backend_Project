@@ -6,8 +6,8 @@ import "@/styles/globals.css";
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"], axes: ["opsz"] });
 
 export const metadata: Metadata = {
-  title: "Hourly Tracker · BoardUI draft",
-  description: "A draft of the hourly tracker built on BoardUI components.",
+  title: "Live Tracker",
+  description: "The live hourly tracker: sales, spend, stock and campaigns, hour by hour.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

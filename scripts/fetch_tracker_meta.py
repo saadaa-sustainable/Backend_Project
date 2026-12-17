@@ -72,13 +72,17 @@ CREATE TABLE IF NOT EXISTS {BUDGET} (
     fetched_at      timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (day_ist, campaign_id)
 );
+-- 'value', 'volume' or 'mixed': what the ad sets optimise for. Meta's
+-- bid_strategy is LOWEST_COST_WITHOUT_CAP for "Highest volume" and for
+-- "Highest value" alike; only the ad sets' optimization_goal tells them apart.
+ALTER TABLE {BUDGET} ADD COLUMN IF NOT EXISTS bid_goal text;
 ALTER TABLE {AUDIENCE} ENABLE ROW LEVEL SECURITY;
 ALTER TABLE {BUDGET} ENABLE ROW LEVEL SECURITY;
 """
 A_COLS = ["day_ist", "account_id", "campaign_id", "segment", "campaign_name",
           "spend", "purchase_value", "impressions", "reach"]
 B_COLS = ["day_ist", "campaign_id", "account_id", "campaign_name", "budget_level", "adsets",
-          "daily_budget", "lifetime_budget", "bid_strategy", "bid_min", "bid_max"]
+          "daily_budget", "lifetime_budget", "bid_strategy", "bid_min", "bid_max", "bid_goal"]
 
 
 def upsert(table: str, cols: list[str], key: int) -> str:
@@ -117,23 +121,35 @@ def audience_rows(account_id: str, rows: list[dict]) -> list[tuple]:
              int(float(r.get("reach") or 0))) for r in rows]
 
 
-def budget_row(day: str, account_id: str, c: dict, adsets: list[dict]) -> tuple:
+def budget_row(day: str, account_id: str, c: dict, adsets: list[dict],
+               goal_sets: list[dict] | None = None) -> tuple:
     """One campaign's budget and bid, read off the campaign or else its ad sets.
 
     A campaign that carries a budget is CBO and its own bid strategy is
     the one that applies. Without one the budget is the ad sets' (ABO),
     so both the amount and the strategy come from them.
+
+    `goal_sets` are the ad sets to read the optimisation goal from when
+    none is active: a campaign with nothing running still has a strategy.
     """
     rupees = lambda v: float(v) / 100 if v else None  # noqa: E731 -- Meta sends paise
     total = lambda k: sum(float(s[k]) for s in adsets if s.get(k)) / 100 or None  # noqa: E731
     cbo = bool(c.get("daily_budget") or c.get("lifetime_budget"))
     caps = [float(s["bid_amount"]) / 100 for s in adsets if s.get("bid_amount")]
-    strategies = sorted({s["bid_strategy"] for s in adsets if s.get("bid_strategy")})
+    strategies = sorted({s["bid_strategy"] for s in adsets or goal_sets or [] if s.get("bid_strategy")})
     return (day, c["id"], account_id, c.get("name"), "campaign" if cbo else "adset", len(adsets),
             rupees(c.get("daily_budget")) if cbo else total("daily_budget"),
             rupees(c.get("lifetime_budget")) if cbo else total("lifetime_budget"),
             c.get("bid_strategy") or " / ".join(strategies) or None,
-            min(caps) if caps else None, max(caps) if caps else None)
+            min(caps) if caps else None, max(caps) if caps else None,
+            bid_goal(adsets or goal_sets or []))
+
+
+def bid_goal(adsets: list[dict]) -> str | None:
+    """'value' when every ad set optimises for value, 'volume' when none does."""
+    kinds = {"value" if s["optimization_goal"] == "VALUE" else "volume"
+             for s in adsets if s.get("optimization_goal")}
+    return "mixed" if len(kinds) > 1 else next(iter(kinds), None)
 
 
 def fetch(cred, lo: date, hi: date, with_budget: bool) -> tuple[list[tuple], list[tuple]]:
@@ -154,11 +170,20 @@ def fetch(cred, lo: date, hi: date, with_budget: bool) -> tuple[list[tuple], lis
     if with_budget:
         sets: dict[str, list[dict]] = {}
         for s in q("adsets", effective_status='["ACTIVE"]',
-                   fields="campaign_id,daily_budget,lifetime_budget,bid_strategy,bid_amount"):
+                   fields="campaign_id,daily_budget,lifetime_budget,bid_strategy,bid_amount,optimization_goal"):
             sets.setdefault(s["campaign_id"], []).append(s)
-        budget = [budget_row(hi.isoformat(), acct, c, sets.get(c["id"], []))
-                  for c in q("campaigns", effective_status='["ACTIVE"]',
-                             fields="name,daily_budget,lifetime_budget,bid_strategy")]
+        camps = q("campaigns", effective_status='["ACTIVE"]',
+                  fields="name,daily_budget,lifetime_budget,bid_strategy")
+        # Active campaigns whose ad sets are all paused: one more read, any
+        # status, only for the goal and the strategy.
+        idle = [c["id"] for c in camps if c["id"] not in sets]
+        paused: dict[str, list[dict]] = {}
+        if idle:
+            for s in q("adsets", fields="campaign_id,optimization_goal,bid_strategy", filtering=json.dumps(
+                    [{"field": "campaign.id", "operator": "IN", "value": idle}])):
+                paused.setdefault(s["campaign_id"], []).append(s)
+        budget = [budget_row(hi.isoformat(), acct, c, sets.get(c["id"], []), paused.get(c["id"]))
+                  for c in camps]
     return audience, budget
 
 

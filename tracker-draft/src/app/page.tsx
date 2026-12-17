@@ -104,7 +104,7 @@ function TrackerDraft({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
           {!slim && (
             <span className="flex items-center gap-2">
               <span className="text-body-medium text-white">Live Tracker</span>
-              <Chip variant="subtle" color="blue">Draft</Chip>
+              <Chip variant="subtle" color="lime">Live</Chip>
             </span>
           )}
           <button type="button" aria-expanded={!slim} aria-label={slim ? "Expand the sidebar" : "Collapse the sidebar"} title={slim ? "Expand" : "Collapse"}
