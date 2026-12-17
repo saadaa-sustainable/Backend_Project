@@ -19,6 +19,7 @@ import { HourDetail } from "./charts/HourDetail";
 import { HourlyCompareChart } from "./charts/HourlyCompareChart";
 import { HourlyTrendChart } from "./charts/HourlyTrendChart";
 import { SessionSourceDonut } from "./charts/SessionSourceDonut";
+import { KwikchatImport } from "./KwikchatImport";
 
 /**
  * The campaign tracker, hour by hour, for a day you are still inside.
@@ -464,6 +465,11 @@ export function HourlyTracker() {
                               baselineDay={c?.day ?? ""} />
             <SessionSourceDonut sources={data?.sources ?? []} />
           </div>
+
+          {/* Kwikchat is the one source loaded by hand, and the spend
+              above is wrong until it is. Same panel as Blended MER; an
+              upload refetches the tracker at once. */}
+          <KwikchatImport onUploaded={() => setTick((n) => n + 1)} />
 
           {/* The trend chart above draws both days as lines, which reads
               SHAPE well and gaps badly. This reads the gap: one metric,
