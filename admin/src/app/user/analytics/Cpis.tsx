@@ -23,7 +23,6 @@ import { KwikTile } from "./KwikTile";
 import { TableSkeleton } from "./TableSkeleton";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { SectionHeader, FilterRule, FilterCell, FieldLabel, Segmented, filterControlClass } from "./SectionChrome";
-import { StatTile } from "./StatTile";
 import { CpisLandingPages } from "./CpisLandingPages";
 import { CATEGORICAL_PALETTE } from "@/lib/theme";
 import { MarkChevron } from "./Pictograms";
@@ -1621,30 +1620,17 @@ function MatchedAdsModal({
 
         {/* Filter toolbar */}
         <div className="flex flex-wrap items-center gap-2 border-b border-border-primary bg-bg-base px-5 py-3">
-          <div className="flex overflow-hidden rounded-md border border-border-primary" role="tablist" aria-label="What to show">
-            {(["ads", "landing"] as const).map((v) => (
-              <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}
-                      className={`px-3 py-1.5 text-[12px] font-medium transition-colors ${
-                        view === v ? "bg-text-primary text-white" : "bg-white text-text-secondary hover:bg-bg-surface hover:text-text-primary"}`}>
-                {v === "ads" ? "Ads" : "Landing pages"}
-              </button>
-            ))}
-          </div>
-          <div className={`${view === "ads" ? "flex" : "hidden"} overflow-hidden rounded-md border border-border-primary`}>
-            {(["all", "active", "paused"] as const).map((s) => (
-              <button
-                key={s}
-                onClick={() => setStatusFilter(s)}
-                className={`px-3 py-1.5 text-[12px] font-medium transition-colors ${
-                  statusFilter === s
-                    ? "bg-text-primary text-white"
-                    : "bg-white text-text-secondary hover:bg-bg-surface hover:text-text-primary"
-                }`}
-              >
-                {s === "all" ? `All (${ads.length})` : s === "active" ? `Active (${activeCount})` : `Paused (${ads.length - activeCount})`}
-              </button>
-            ))}
-          </div>
+          <Segmented options={[{ value: "ads", label: "Ads" }, { value: "landing", label: "Landing pages" }]}
+                     value={view} onChange={(v) => setView(v as "ads" | "landing")} />
+          {view === "ads" && (
+            <>
+              <span className="h-4 w-px bg-border-primary" aria-hidden />
+              <Segmented
+                options={[{ value: "all", label: `All (${ads.length})` }, { value: "active", label: `Active (${activeCount})` },
+                          { value: "paused", label: `Paused (${ads.length - activeCount})` }]}
+                value={statusFilter} onChange={(v) => setStatusFilter(v as "all" | "active" | "paused")} />
+            </>
+          )}
           {view === "ads" && !loading && filtered.length > 0 && (
             <div className="ml-auto flex items-center gap-4 text-[11px] text-text-secondary">
               <span>
@@ -1781,8 +1767,8 @@ function UntaggedAds({ window, fromDate, toDate }: {
       .catch(() => setError("Could not load the list."));
   };
   return (
-    <details className="mt-4 rounded border border-border-soft" onToggle={(e) => e.currentTarget.open && load()}>
-      <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
+    <details className="mt-4 border-y border-border-primary" onToggle={(e) => e.currentTarget.open && load()}>
+      <summary className="cursor-pointer py-2 text-[13px] font-semibold text-text-primary">
         Ads to tag by hand{ads ? ` (${ads.length})` : ""}
       </summary>
       <div className="px-4 pb-4">
@@ -2027,7 +2013,7 @@ function CpisKpiStrip({
   return (
     // Each figure in its own bordered tile, five across, with a colour
     // rail by group: orders, spend, revenue, new customers, stock.
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+    <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
       {([
         {
           label: isFractional ? "Attributed orders" : "Name matches",
@@ -2126,7 +2112,14 @@ function CpisKpiStrip({
           ),
         },
       ] as { label: string; value: string; basis?: React.ReactNode }[]).map((f) => (
-        <StatTile key={f.label} label={f.label} value={f.value} sub={f.basis} color={KPI_TONE[f.label] ?? CATEGORICAL_PALETTE[0]} />
+        // The dashboard's own figure tile (Creative Testing's): square, flat,
+        // no shadow; the group colour is a rule on the top edge.
+        <div key={f.label} className="border border-border-primary bg-bg-white px-3 py-2.5"
+             style={{ borderTopColor: KPI_TONE[f.label] ?? CATEGORICAL_PALETTE[0], borderTopWidth: 2 }}>
+          <div className="text-[10px] font-semibold uppercase tracking-[0.07em] text-text-tertiary">{f.label}</div>
+          <div className="mt-1 text-[20px] font-medium leading-none tabular-nums text-text-primary">{f.value}</div>
+          {f.basis && <div className="mt-1.5 text-[11px] text-text-tertiary">{f.basis}</div>}
+        </div>
       ))}
     </div>
   );
