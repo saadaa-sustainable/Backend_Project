@@ -79,7 +79,9 @@ export function PillTabList({ children, className, ref, ...props }: PillTabListP
     if (!el) return;
     const measure = () => {
       const selected = el.querySelector<HTMLElement>("[data-pill-selected]");
-      if (!selected) return;
+      // No tab of this list is the open one (another group is open, or Help):
+      // drop the highlight rather than leave it where the last one was.
+      if (!selected) { setThumb(null); return; }
       setThumb({
         left: selected.offsetLeft,
         top: selected.offsetTop,
