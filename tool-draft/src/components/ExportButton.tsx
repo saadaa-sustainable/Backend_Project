@@ -110,10 +110,11 @@ function DownloadIcon() {
   );
 }
 
+// BoardUI's secondary small button, as classes: this component owns its own <button>.
 const BUTTON_CLASS =
-  "inline-flex items-center gap-1.5 rounded-md border border-border-primary bg-white " +
-  "px-3 py-1.5 text-xs font-medium text-text-primary shadow-sm transition " +
-  "hover:bg-bg-hover disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-button-default bg-background-primary-default " +
+  "px-3 text-body-2-medium text-text-primary transition-colors hover:border-border-button-hover hover:bg-background-primary-hover " +
+  "disabled:cursor-not-allowed disabled:opacity-50";
 
 export function ExportButton<T extends Record<string, unknown>>({
   rows,

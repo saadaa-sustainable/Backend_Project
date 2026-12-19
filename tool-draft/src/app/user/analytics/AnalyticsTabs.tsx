@@ -1,6 +1,8 @@
 "use client";
 
 import { memo, useMemo, useState, useSyncExternalStore } from "react";
+import { PillTab, PillTabList } from "@/components/base/tabs/pill-tab";
+import { Tab as GroupTab, TabList, Tabs } from "@/components/base/tabs/tabs";
 import dynamic from "next/dynamic";
 import { AnalyticsSectionVisibility } from "@/lib/analyticsSectionVisibility";
 import { GROUPS, HELP_TAB, ALL_TABS, DEFAULT_TAB, groupOf, type Tab, type GroupKey } from "./sectionGroups";
@@ -153,45 +155,20 @@ export function AnalyticsTabs() {
       <div className="flex flex-col">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border-primary">
           <div className="flex flex-wrap items-end gap-1">
-            <h1 className="mr-4 pb-3 text-[20px] font-semibold tracking-tight text-text-primary">
+            <h1 className="mr-4 pb-2 text-title-2-medium text-text-primary">
               Analytics
             </h1>
-            <nav className="flex flex-wrap items-end gap-1 pb-0" aria-label="Analytics groups">
-              {GROUPS.map((g) => {
-                const isActive = activeGroup === g.key;
-                const isShown = shownGroup === g.key;
-                return (
-                  <button
-                    key={g.key}
-                    type="button"
-                    aria-current={isActive ? "true" : undefined}
-                    onClick={() => {
-                      // One section in the group: no sibling row is worth
-                      // showing, so go straight there.
-                      if (g.tabs.length === 1) {
-                        setOpenGroup(null);
-                        selectTab(g.tabs[0]);
-                        return;
-                      }
-                      setOpenGroup(g.key);
-                    }}
-                    className={`relative px-3 pb-3 pt-1 text-[13px] font-medium transition-colors ${
-                      isActive || isShown
-                        ? "text-text-primary"
-                        : "text-text-secondary hover:text-text-primary"
-                    }`}
-                  >
-                    {g.label}
-                    {isActive && (
-                      <span className="absolute inset-x-2 -bottom-px h-[2px] rounded-full bg-accent-yellow" />
-                    )}
-                    {!isActive && isShown && (
-                      <span className="absolute inset-x-2 -bottom-px h-[2px] rounded-full bg-border-mid" />
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
+            <Tabs aria-label="Analytics groups" selectedKey={shownGroup ?? undefined} className="w-auto gap-0"
+                  onSelectionChange={(key) => {
+                    const g = GROUPS.find((x) => x.key === key);
+                    if (!g) return;
+                    if (g.tabs.length === 1) { setOpenGroup(null); selectTab(g.tabs[0]); return; }
+                    setOpenGroup(g.key);
+                  }}>
+              <TabList>
+                {GROUPS.map((g) => <GroupTab key={g.key} id={g.key}>{g.label}</GroupTab>)}
+              </TabList>
+            </Tabs>
           </div>
           <div className="flex flex-wrap items-center gap-3 pb-2">
             {/* The approved design puts the siblings on the SAME rule as the
@@ -200,26 +177,13 @@ export function AnalyticsTabs() {
                 which read as a second navigation rather than as the choice
                 within the one you are already in. */}
             {siblings.length > 1 && (
-              <nav className="flex flex-wrap items-center gap-1.5" aria-label="Sections">
-                {siblings.map((t) => {
-                  const on = tab === t;
-                  return (
-                    <button
-                      key={t}
-                      type="button"
-                      aria-current={on ? "page" : undefined}
-                      onClick={() => { setOpenGroup(null); selectTab(t); }}
-                      className={`rounded-md border px-3 py-1.5 text-[12.5px] transition-colors ${
-                        on
-                          ? "border-text-primary bg-text-primary font-medium text-bg-white"
-                          : "border-border-primary bg-bg-white text-text-secondary hover:text-text-primary"
-                      }`}
-                    >
-                      {TAB_META[t].label}
-                    </button>
-                  );
-                })}
-              </nav>
+              <PillTabList aria-label="Sections">
+                {siblings.map((t) => (
+                  <PillTab key={t} variant="gray" isSelected={tab === t} onSelect={() => { setOpenGroup(null); selectTab(t); }}>
+                    {TAB_META[t].label}
+                  </PillTab>
+                ))}
+              </PillTabList>
             )}
             <button
               type="button"

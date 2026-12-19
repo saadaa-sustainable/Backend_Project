@@ -24,20 +24,19 @@
  */
 
 import { useState } from "react";
-import { MarkHelp, MarkChevron } from "./Pictograms";
+import { RiArrowDownSLine } from "@remixicon/react";
+import { Button } from "@/components/base/buttons/button";
+import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
+import { Frame, FrameFooter, FramePanel } from "@/components/reui/frame";
+import { MarkHelp } from "./Pictograms";
 
 /* ── labels ──────────────────────────────────────────────────────── */
 
 /** The label register: small caps, tracked out, above the thing. */
 export function FieldLabel({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return (
-    <span className={`block text-[10px] font-semibold uppercase tracking-[0.08em] text-text-tertiary ${className}`}>
-      {children}
-    </span>
-  );
+  return <span className={`block text-body-2-medium text-text-secondary ${className}`}>{children}</span>;
 }
 
-/* ── band 1: the section's name on a rule ────────────────────────── */
 
 export function SectionHeader({
   title,
@@ -52,9 +51,9 @@ export function SectionHeader({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-primary pb-2.5">
+    <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-center gap-2">
-        <h2 className="m-0 text-[18px] font-semibold tracking-[-0.02em] text-text-primary">{title}</h2>
+        <h2 className="m-0 text-title-2-medium text-text-primary">{title}</h2>
         {helpId && (
           <a
             href={`#help`}
@@ -81,6 +80,7 @@ export function SectionHeader({
  * Keeping them out of the filter rule is what makes the rule's own
  * count of set filters honest.
  */
+/** BoardUI's segmented control behind the same three props. */
 export function Segmented({
   options,
   value,
@@ -91,31 +91,16 @@ export function Segmented({
   onChange: (v: string) => void;
 }) {
   return (
-    <div className="flex items-center gap-0.5" role="group">
-      {options.map((o) => {
-        const on = o.value === value;
-        return (
-          <button
-            key={o.value}
-            type="button"
-            title={o.title}
-            aria-pressed={on}
-            onClick={() => onChange(o.value)}
-            className={`px-2.5 py-1 text-[12.5px] transition-colors ${
-              on
-                ? "bg-text-primary font-medium text-bg-white"
-                : "text-text-secondary hover:bg-bg-surface hover:text-text-primary"
-            }`}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
+    <SegmentedControl aria-label="View" selectedKeys={new Set([value])}
+                      onSelectionChange={(keys) => { const k = [...keys][0]; if (k !== undefined) onChange(String(k)); }}>
+      {options.map((o) => (
+        // title is not in React Aria's props but reaches the button, and the hints are worth keeping.
+        <SegmentedControlItem key={o.value} id={o.value} {...({ title: o.title } as object)}>{o.label}</SegmentedControlItem>
+      ))}
+    </SegmentedControl>
   );
 }
 
-/* ── band 2: filters, as labelled cells on one rule ──────────────── */
 
 export function FilterRule({
   children,
@@ -141,47 +126,21 @@ export function FilterRule({
      it wins. The bar carries a border and NO shadow, so the one rule
      the brief is unambiguous about still holds. */
   return (
-    <div className="flex flex-col">
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border-primary bg-bg-white px-3.5 py-2.5">
+    <Frame spacing="xs">
+      <FramePanel className="flex flex-wrap items-center gap-2">
         {children}
         {extra && (
-          <button
-            type="button"
-            onClick={() => setOpen((v) => !v)}
-            aria-expanded={open}
-            className={`flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-[13px] transition-colors ${
-              extraCount > 0
-                ? "border-accent-yellow bg-accent-yellow-bg font-medium text-accent-yellow"
-                : "border-border-primary bg-bg-white text-text-secondary hover:text-text-primary"
-            }`}
-          >
+          <Button variant="secondary" size="small" trailingIcon={RiArrowDownSLine} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
             More filters{extraCount > 0 ? ` · ${extraCount}` : ""}
-            <span className={`transition-transform ${open ? "rotate-180" : ""}`}>
-              <MarkChevron size={11} />
-            </span>
-          </button>
+          </Button>
         )}
         {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
-      </div>
-      {extra && open && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-border-primary bg-bg-white px-3.5 py-2.5">{extra}</div>
-      )}
-    </div>
+      </FramePanel>
+      {extra && open && <FramePanel className="flex flex-wrap items-center gap-2">{extra}</FramePanel>}
+    </Frame>
   );
 }
 
-/** One labelled filter cell. The label sits above the control; the cell
- *  itself has no border -- the rule under the row is the only structure.
- *
- *  A DIV, not a LABEL. Wrapping the children in a <label> looks tidier
- *  and breaks the cells that hold a button: a label forwards its clicks
- *  to the control it labels, so the date picker's trigger stopped
- *  opening and the account select stopped being reachable. The filter
- *  harness caught both. The cell this replaces was a div with a caption
- *  div, so this is the prior behaviour, not a concession.
- *
- *  Pass `htmlFor` with a matching `id` on the control to get the
- *  association back where the cell holds exactly one labelable field. */
 export function FilterCell({
   label,
   children,
@@ -203,9 +162,9 @@ export function FilterCell({
      account select unreachable. The filter harness caught it. */
   return (
     <div
-      className={`flex min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-border-primary bg-bg-white px-3 py-1.5 ${className}`}
+      className={`flex h-8 min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border-button-default bg-background-primary-default px-2.5 hover:border-border-button-hover ${className}`}
     >
-      <label htmlFor={htmlFor} className="shrink-0 text-[12px] text-text-tertiary">
+      <label htmlFor={htmlFor} className="shrink-0 text-body-2-medium text-text-tertiary">
         {label}
       </label>
       {children}
@@ -255,75 +214,32 @@ const FIGURE_COLUMNS: Record<number, string> = {
   6: "lg:grid-cols-6",
 };
 
+/** The headline figures, as BoardUI's stat row: one bordered card, a cell per figure. */
 export function FigureBand({
   figures,
   className = "",
   compact = false,
-  singleRow = false,
 }: {
   figures: Figure[];
   className?: string;
   compact?: boolean;
-  /** Lay the figures out as equal columns on one row instead of letting
-   *  them wrap.
-   *
-   *  The default is flex-wrap, where each figure is as wide as its own
-   *  content — fine for three or four, but a long `basis` line makes one
-   *  figure wide enough to push the rest onto a second row. Opt in where
-   *  the set is meant to be read across, and keep the default for the
-   *  nine other sections that rely on wrapping.
-   *
-   *  Still wraps at phone width: the columns collapse to two, because
-   *  five 26px figures on a 400px screen would be unreadable. */
   singleRow?: boolean;
 }) {
-  if (singleRow) {
-    return (
-      <div
-        className={`grid grid-cols-2 items-start border-b border-border-primary sm:grid-cols-3 ${
-          FIGURE_COLUMNS[figures.length] ?? "lg:grid-cols-4"
-        } ${compact ? "gap-x-6 gap-y-4 pb-3" : "gap-x-8 gap-y-5 pb-4"} ${className}`}
-      >
-        {figures.map((f) => (
-          <div key={f.label} className="min-w-0" title={f.title}>
-            <FieldLabel>{f.label}</FieldLabel>
-            <div
-              className={`mt-1 font-medium leading-none tracking-[-0.02em] text-text-primary tabular-nums ${
-                compact ? "text-[20px]" : "text-[26px]"
-              }`}
-            >
-              {f.value}
-            </div>
-            {f.basis && <div className="mt-1.5 text-[11.5px] text-text-tertiary">{f.basis}</div>}
-          </div>
-        ))}
-      </div>
-    );
-  }
   return (
-    <div
-      className={`flex flex-wrap items-start border-b border-border-primary ${
-        compact ? "gap-x-8 gap-y-4 pb-3" : "gap-x-10 gap-y-5 pb-4"
-      } ${className}`}
-    >
+    <div className={`grid w-full grid-cols-2 overflow-hidden rounded-2xl border border-border-table sm:grid-cols-3 ${
+      FIGURE_COLUMNS[figures.length] ?? "lg:grid-cols-4"} ${className}`}>
       {figures.map((f) => (
-        <div key={f.label} className="min-w-0" title={f.title}>
-          <FieldLabel>{f.label}</FieldLabel>
-          <div
-            className={`mt-1 font-medium leading-none tracking-[-0.02em] text-text-primary tabular-nums ${
-              compact ? "text-[20px]" : "text-[26px]"
-            }`}
-          >
-            {f.value}
-          </div>
-          {f.basis && <div className="mt-1.5 text-[11.5px] text-text-tertiary">{f.basis}</div>}
-        </div>
+        <section key={f.label} title={f.title}
+                 className={`-mb-px -me-px flex min-w-0 flex-col gap-0.5 border-b border-e border-separator-border ${compact ? "p-3" : "p-4"}`}>
+          <FieldLabel className="truncate">{f.label}</FieldLabel>
+          <div className={`whitespace-nowrap text-text-primary tabular-nums ${compact ? "text-headline-medium" : "text-title-2-medium"}`}>{f.value}</div>
+          {f.basis && <div className="text-body-2-medium text-text-tertiary tabular-nums">{f.basis}</div>}
+        </section>
       ))}
     </div>
   );
 }
 
-/* ── the verdict band ────────────────────────────────────────────── */
 
 export interface Verdict {
   key: string;
@@ -348,7 +264,7 @@ const TONE: Record<Verdict["tone"], string> = {
 export function VerdictBand({ verdicts }: { verdicts: Verdict[] }) {
   const total = verdicts.reduce((n, v) => n + v.count, 0) || 1;
   return (
-    <div className="flex w-full flex-wrap border-b border-border-primary">
+    <div className="flex w-full flex-wrap overflow-hidden rounded-2xl border border-border-table">
       {verdicts.map((v) => {
         const body = (
           <>
@@ -416,9 +332,9 @@ export function RankedList({ rows, labelWidth = 150 }: { rows: RankedRow[]; labe
             <div className="shrink-0 truncate text-[13px] text-text-primary" style={{ width: labelWidth }}>
               {r.label}
             </div>
-            <div className="h-1.5 min-w-[40px] flex-1 bg-bg-muted">
+            <div className="h-1.5 min-w-[40px] flex-1 overflow-hidden rounded-full bg-bg-muted">
               <div
-                className="h-full bg-text-primary"
+                className="h-full rounded-full bg-text-primary"
                 style={{ width: `${Math.max(Math.min(r.fraction, 1), 0) * 100}%`, opacity: 1 - Math.min(i, 5) * 0.13 }}
               />
             </div>
@@ -452,15 +368,12 @@ export function RankedList({ rows, labelWidth = 150 }: { rows: RankedRow[]; labe
  * container -- the brief's first viewport, exactly. Horizontal scroll
  * lives here so a 74-column table never widens the page.
  */
+/** A table in ReUI's Frame: the table scrolls inside the panel, the footer sits below it. */
 export function TableFrame({ children, footer }: { children: React.ReactNode; footer?: React.ReactNode }) {
   return (
-    <div className="flex flex-col">
-      <div className="-mx-1 overflow-x-auto px-1">{children}</div>
-      {footer && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-primary pt-2.5">
-          {footer}
-        </div>
-      )}
-    </div>
+    <Frame spacing="xs">
+      <FramePanel className="overflow-x-auto p-0">{children}</FramePanel>
+      {footer && <FrameFooter className="flex flex-wrap items-center justify-between gap-3">{footer}</FrameFooter>}
+    </Frame>
   );
 }

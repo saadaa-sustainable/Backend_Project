@@ -54,8 +54,8 @@ export function StatTile({
       onClick={onClick}
       title={title}
       className={
-        "relative overflow-hidden rounded-lg border bg-white px-3 py-2.5 text-left shadow-sm " +
-        (onClick ? "transition-shadow hover:shadow-md " : "") +
+        "relative overflow-hidden rounded-2xl border bg-background-primary-default px-4 py-3 text-left " +
+        (onClick ? "cursor-pointer transition-colors hover:bg-background-primary-hover " : "") +
         (dim ? "opacity-55 " : "")
       }
       style={{
@@ -66,7 +66,7 @@ export function StatTile({
       <span className="absolute inset-x-0 top-0 h-[3px]" style={{ backgroundColor: color }} />
       {eyebrow && (
         <div
-          className="mt-0.5 text-[9px] font-semibold uppercase tracking-wider"
+          className="mt-0.5 text-caption-1-medium"
           style={{ color }}
         >
           {eyebrow}
@@ -74,14 +74,14 @@ export function StatTile({
       )}
       <div className={"flex items-center justify-between gap-2" + (eyebrow ? "" : " mt-0.5")}>
         <span
-          className="truncate text-[10px] font-semibold uppercase tracking-wider text-text-secondary"
+          className="truncate text-body-2-medium text-text-secondary"
           title={label}
         >
           {label}
         </span>
         {badge && (
           <span
-            className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums"
+            className="shrink-0 rounded-full px-2 py-0.5 text-caption-1-medium tabular-nums"
             // 8-digit hex: the accent at ~10% alpha.
             style={{ backgroundColor: `${color}1A`, color }}
           >
@@ -89,8 +89,8 @@ export function StatTile({
           </span>
         )}
       </div>
-      <div className="mt-1 text-xl font-semibold tabular-nums leading-none">{value}</div>
-      {sub && <div className="mt-1 text-[11px] tabular-nums text-text-tertiary">{sub}</div>}
+      <div className="mt-1 text-title-2-medium tabular-nums">{value}</div>
+      {sub && <div className="mt-0.5 text-body-2-medium tabular-nums text-text-tertiary">{sub}</div>}
     </Tag>
   );
 }

@@ -567,3 +567,9 @@ body {
 /* Figures in the interface face, aligned by tabular numerals, not a mono face. */
 .tabular-nums { font-family: inherit; font-variant-numeric: tabular-nums; }
 body { font-variant-numeric: tabular-nums; }
+
+/* Raw tables inside a section read like ReUI's data grid. :where() keeps the
+ * specificity at zero, so any class a section puts on a cell still wins. */
+main :where(table) { border-collapse: separate; border-spacing: 0; }
+main :where(thead th) { background: var(--bg-surface); color: var(--text-secondary); font-weight: 500; }
+main :where(tbody tr:hover > td) { background-color: color-mix(in srgb, var(--bg-surface) 70%, transparent); }
