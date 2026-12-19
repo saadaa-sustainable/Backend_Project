@@ -44,7 +44,11 @@ function Row({ r, kind }: { r: ProductLandingRow; kind: "total" | "group" | "pag
   const cpa = div(r.spend, r.purchases), roas = div(r.value, r.spend);
   return (
     <tr className={`border-b border-border-soft ${kind === "total" ? "bg-bg-surface font-semibold" : kind === "group" ? "bg-bg-base font-semibold" : kind === "exception" ? "text-text-tertiary" : ""}`}>
-      <td className={`min-w-[320px] max-w-[440px] py-2.5 pr-4 text-left text-[12px] ${kind === "page" ? "pl-8" : "pl-4"}`}>
+      <td className="whitespace-nowrap py-2.5 pl-4 pr-1 text-left font-mono text-[12px] tabular-nums"
+          title={kind === "page" && !r.rank ? "Not ranked: under the landing page views or purchases a page needs" : undefined}>
+        {kind !== "page" ? "" : r.rank ? <span className={r.rank === 1 ? "font-semibold text-text-primary" : "text-text-secondary"}>#{r.rank}</span> : <span className="text-text-tertiary">—</span>}
+      </td>
+      <td className={`min-w-[320px] max-w-[440px] py-2.5 pr-4 text-left text-[12px] ${kind === "page" ? "pl-4" : "pl-2"}`}>
         {kind === "page"
           ? <a href={`https://saadaa.in${r.page}`} target="_blank" rel="noreferrer" className="break-all font-mono underline decoration-border-primary underline-offset-2 hover:decoration-text-primary">{r.page}</a>
           : <span>{kind === "total" ? `${r.page} · all ads` : r.page}</span>}
@@ -149,7 +153,8 @@ export function CpisLandingPages({ masterSku }: { masterSku: string }) {
         <table className="w-full min-w-[1320px] text-left text-sm">
           <thead>
             <tr className="border-b border-border-primary bg-bg-base text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
-              <th className="sticky top-0 bg-bg-base px-4 py-3">Landing page</th>
+              <th className="sticky top-0 bg-bg-base py-3 pl-4 pr-1" title="1 = lowest cost per purchase, among pages with enough data to compare">Rank</th>
+              <th className="sticky top-0 bg-bg-base px-2 py-3">Landing page</th>
               <th className={th}>Ads</th><th className={th}>Spend</th><th className={th}>Outbound clicks</th>
               <th className={th}>Landing page views</th><th className={th}>Adds to cart</th><th className={th}>Checkout starts</th>
               <th className={th}>Purchases</th>
@@ -170,6 +175,7 @@ export function CpisLandingPages({ masterSku }: { masterSku: string }) {
         </table>
         {data.pages.length === 0 && <p className="p-6 text-center text-sm text-text-secondary">No ad of this product ran to a known website page in this period.</p>}
         <p className="px-5 py-3 text-[11px] leading-relaxed text-text-tertiary">
+          Rank 1 is the page with the lowest cost per purchase; a dash means the page has too little data to be ranked.
           A page is compared once it has {rules.min_lpv.toLocaleString("en-IN")} landing page views and {rules.min_purchases} purchases, and at least{" "}
           {rules.min_coverage * 100}% of the product&apos;s spend sits on known pages. The leader is recommended when its cost per purchase is at least{" "}
           {rules.min_cpa_lead * 100}% lower than the next page and it keeps {rules.min_roas_share * 100}% of that page&apos;s ROAS.

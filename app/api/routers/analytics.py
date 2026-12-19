@@ -17747,6 +17747,9 @@ class ProductLandingRow(BaseModel):
     value: float
     #: "Leader", "Runner-up", "Below the volume needed" or "".
     standing: str = ""
+    #: 1 = lowest cost per purchase among the pages with enough data to be
+    #: compared; None for a page below that volume, the total and exceptions.
+    rank: int | None = None
 
 
 class ProductLandingDecision(BaseModel):
@@ -17824,6 +17827,11 @@ async def get_cpis_landing_pages(
         # "too few views" would be the wrong thing to say.
         decision = {"status": "Insufficient data", "page": None, "runner_up": None, "cpa_lead": None,
                     "reason": "Meta's landing page views are not loaded for this period yet, so pages cannot be compared."}
+    # The brief's order: eligible pages by lowest pooled purchase CPA.
+    ranked = sorted((p for p in page_rows if landing_decision.is_eligible(p)), key=lambda p: p["spend"] / p["purchases"])
+    for i, p in enumerate(ranked, 1):
+        p["rank"] = i
+    page_rows = ranked + [p for p in page_rows if "rank" not in p]
     for p in page_rows:
         p["standing"] = ("Leader" if p["page"] == decision["page"] and decision["status"] == "Recommended"
                          else "Runner-up" if p["page"] == decision["runner_up"] and decision["status"] == "Recommended"

@@ -4195,6 +4195,8 @@ export interface ProductLandingRow {
   page: string; ads: number; spend: number; impressions: number; outbound_clicks: number;
   /** null until Meta's landing page views are loaded for the period. */
   lpv: number | null; atc: number; checkouts: number; purchases: number; value: number; standing: string;
+  /** 1 = lowest cost per purchase among pages with enough data; null when not ranked. */
+  rank?: number | null;
 }
 export interface ProductLandingResponse {
   master_sku: string; from_date: string; to_date: string;
