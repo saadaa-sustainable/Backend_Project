@@ -22,5 +22,5 @@ def test_a_close_result_and_a_roas_reversal_are_not_called():
 def test_thin_data_low_coverage_and_a_single_page():
     assert decide([P("/a", 100_000, 4000, 200, 300_000), P("/b", 9_000, 400, 29, 30_000)], 1.0)["status"] == "Insufficient data"
     assert decide([P("/a", 100_000, 4000, 200, 320_000), P("/b", 100_000, 4000, 150, 300_000)], 0.9)["status"] == "Insufficient data"
-    assert decide([P("/a", 100_000, 4000, 200, 300_000)], 1.0)["status"] == "One destination"
+    assert decide([P("/a", 100_000, 4000, 200, 300_000)], 1.0)["status"] == "Insufficient data"
     assert decide([], None)["status"] == "Insufficient data"

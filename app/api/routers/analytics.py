@@ -17724,12 +17724,20 @@ w AS (
    WHERE i.day BETWEEN :from_date AND :to_date AND i.ad_id IN (SELECT ad_id FROM mine)
    GROUP BY 1
 )
-SELECT w.*, (w.ad_id IN (SELECT ad_id FROM multi)) AS is_multi, lm.landing_page_url
+SELECT w.*, (w.ad_id IN (SELECT ad_id FROM multi)) AS is_multi, lm.landing_page_url,
+       (SELECT ad_name FROM mine WHERE mine.ad_id = w.ad_id) AS ad_name
   FROM w LEFT JOIN public.ad_landing_map lm ON lm.ad_id = w.ad_id
  WHERE COALESCE(w.spend, 0) > 0 OR COALESCE(w.impressions, 0) > 0
 """
 
 _LANDING_SUMS = ("spend", "impressions", "outbound_clicks", "lpv", "atc", "checkouts", "purchases", "value")
+
+
+class ProductLandingAd(BaseModel):
+    ad_id: str
+    ad_name: str | None
+    spend: float
+    purchases: float
 
 
 class ProductLandingRow(BaseModel):
@@ -17747,6 +17755,11 @@ class ProductLandingRow(BaseModel):
     value: float
     #: "Leader", "Runner-up", "Below the volume needed" or "".
     standing: str = ""
+    #: The ads behind a page or exception row, highest spend first.
+    ad_list: list[ProductLandingAd] = Field(default_factory=list)
+    #: 1 = lowest cost per purchase among the pages with enough data to be
+    #: compared; None for a page below that volume, the total and exceptions.
+    rank: int | None = None
 
 
 class ProductLandingDecision(BaseModel):
@@ -17808,6 +17821,8 @@ async def get_cpis_landing_pages(
             bucket = exceptions.setdefault("offsite", blank("Sent somewhere other than the website"))
         else:
             bucket = pages.setdefault(key, blank(key))
+        bucket.setdefault("_ads", []).append({"ad_id": r["ad_id"], "ad_name": r["ad_name"],
+                                              "spend": float(r["spend"] or 0), "purchases": float(r["purchases"] or 0)})
         for b in (bucket, total):
             b["ads"] += 1
             for k in _LANDING_SUMS:
@@ -17824,14 +17839,22 @@ async def get_cpis_landing_pages(
         # "too few views" would be the wrong thing to say.
         decision = {"status": "Insufficient data", "page": None, "runner_up": None, "cpa_lead": None,
                     "reason": "Meta's landing page views are not loaded for this period yet, so pages cannot be compared."}
+    # The brief's order: eligible pages by lowest pooled purchase CPA.
+    ranked = sorted((p for p in page_rows if landing_decision.is_eligible(p)), key=lambda p: p["spend"] / p["purchases"])
+    for i, p in enumerate(ranked, 1):
+        p["rank"] = i
+    page_rows = ranked + [p for p in page_rows if "rank" not in p]
     for p in page_rows:
-        p["standing"] = ("Leader" if p["page"] == decision["page"] and decision["status"] == "Recommended"
-                         else "Runner-up" if p["page"] == decision["runner_up"] and decision["status"] == "Recommended"
-                         else "" if landing_decision.is_eligible(p) else "Below the volume needed")
+        # The sample's four row labels.
+        won = decision["status"] == "Recommended"
+        p["standing"] = ("Low volume" if not landing_decision.is_eligible(p)
+                         else "Recommended" if won and p["page"] == decision["page"]
+                         else "Runner-up" if won else "Eligible")
 
     def row(b: dict) -> ProductLandingRow:
-        return ProductLandingRow(**{k: v for k, v in b.items() if k not in ("lpv", "_lpv_seen")},
-                                 lpv=b["lpv"] if b["_lpv_seen"] else None)
+        return ProductLandingRow(**{k: v for k, v in b.items() if k not in ("lpv", "_lpv_seen", "_ads")},
+                                 lpv=b["lpv"] if b["_lpv_seen"] else None,
+                                 ad_list=sorted(b.get("_ads", []), key=lambda a: -a["spend"]))
 
     return ProductLandingResponse(
         master_sku=master_sku, from_date=from_date, to_date=to_date,

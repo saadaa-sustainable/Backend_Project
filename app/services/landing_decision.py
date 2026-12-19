@@ -68,8 +68,9 @@ def decide(pages: list[dict], coverage: float | None) -> dict:
                                  f"{100 * MIN_COVERAGE:.0f}% is needed before pages are compared."}
     eligible = sorted((p for p in pages if is_eligible(p)), key=_cpa)
     if len(pages) == 1:
-        return {**out, "status": "One destination", "page": pages[0]["page"],
-                "reason": "There is no second page to compare it with. Point a few ads at another page to test one."}
+        # The sample has three outcomes only; one page is simply not yet a comparison.
+        return {**out, "reason": "Every ad of this product goes to one page, so there is nothing to compare it with. "
+                                 "Point a few ads at a second page to test one."}
     if len(eligible) < 2:
         return {**out, "reason": f"Only {len(eligible)} of {len(pages)} pages {'has' if len(eligible) == 1 else 'have'} had enough traffic to judge: a page needs "
                                  f"{MIN_LPV} landing page views and {MIN_PURCHASES} purchases, and two such pages are needed to compare."}
