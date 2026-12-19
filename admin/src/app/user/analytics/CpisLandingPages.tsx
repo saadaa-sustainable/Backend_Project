@@ -78,7 +78,7 @@ function Row({ r, kind }: { r: ProductLandingRow; kind: "total" | "group" | "pag
       <tr className="border-b border-border-soft bg-bg-base">
         <td />
         <td colSpan={12} className="px-4 py-3 text-[12px]">
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <div className="grid max-w-[1040px] gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
             <div>
               <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.07em] text-text-tertiary">Contributing ads · {ads.length}</div>
               <ul className="max-h-56 overflow-auto">
