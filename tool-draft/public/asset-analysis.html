@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asset Analysis — prototype</title>
+<!--
+  STANDALONE PROTOTYPE. Not wired into the dashboard: the section
+  rebuild is in flight and this must not collide with it. A plain file
+  in admin/public, so the dev server already serves it at
+  /asset-analysis.html and nothing in the app imports it.
+
+  TWO RESULTS PER ASSET. An asset runs as a series of ads — iterations.
+  ad_asset_map carries asset_id, ad_created_date and category per ad, so
+  both results come out of one pass over it:
+
+      current result  = the category of the newest iteration
+      first win       = the FIRST iteration that reached Winner or
+                        Incremental Winner, if any
+
+  An asset that won at ITE 4 and is Discarded at ITE 6 therefore keeps
+  its win, which is the whole point: SIF-2441-P1 won at ITE 4 of 6 and
+  reads "Discarded" everywhere today.
+
+  Lanes follow from that: a win at ITE 1 is a first-time winner, a win
+  at ITE 2+ is a retesting winner, and the winner lanes take precedence
+  over the current result. Everything that never won sits in the lane of
+  its current result.
+
+  Data: asset-analysis-data.json contains the top 500 assets by spend
+  plus every active mapped asset (including assets outside that top 500),
+  cut from ad_asset_map. When the shape is agreed this becomes an endpoint
+  plus AssetAnalysis.tsx on the shared SectionChrome primitives.
+
+  Per-ad detail: asset-analysis-detail.json contains every mapped ad
+  for those assets. Shopify fields and adset_name were enriched by
+  ad_id from ad_performance_summary on 2026-10-14 (read-only lookup).
+  Keep its stored Shopify ROAS: that summary already resolves the
+  external/source attribution precedence used by Ads Analyse. The
+  existing roas field is Meta ROAS. All metrics retain lifetime scope;
+  gold_refreshed_at records the Shopify summary's refresh time.
+  Active coverage was checked against all mapped ads in ad_lifecycle on
+  2026-10-14: 604 assets, 842 ACTIVE ads. An asset is active if ANY mapped
+  ad has effective status ACTIVE, irrespective of spend or iteration.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+  :root {
+    --bg-base:#F9F8F6; --bg-surface:#F2F0EB; --bg-white:#FFF; --bg-muted:#EFEDE7;
+    --ink:#14120E; --ink-2:#57534A; --ink-3:#716D64;
+    --rule:#E0DCD2; --rule-soft:#EBE8E0;
+    --accent:#1D4E89; --accent-bg:#E7EDF5;
+    --ok:#2F6B3A; --ok-bg:#E7EDE2; --ok-mid:#16A34A;
+    --warn:#7A5206; --warn-bg:#F4EBD8;
+    --bad:#9E0C24; --bad-bg:#F6E3E4;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg-base); color:var(--ink);
+         font-family:"IBM Plex Sans",system-ui,sans-serif;
+         font-variant-numeric:tabular-nums slashed-zero; }
+  .mono { font-family:"IBM Plex Mono",ui-monospace,monospace; }
+  .wrap { padding:24px 32px 56px; }
+  .lbl { font-size:10px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-3); }
+
+  .head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+          gap:12px; border-bottom:1px solid var(--rule); padding-bottom:10px; }
+  h1 { margin:0; font-size:18px; font-weight:600; letter-spacing:-.02em; }
+  .proto { font-size:10px; font-weight:600; letter-spacing:.08em; text-transform:uppercase;
+           color:var(--accent); background:var(--accent-bg); padding:3px 8px; }
+
+  .filters { display:flex; flex-wrap:wrap; align-items:flex-end; gap:0 26px;
+             border-bottom:1px solid var(--rule); padding:13px 0 9px; }
+  .cell { display:flex; flex-direction:column; gap:4px; }
+  .cell select, .cell input { font:inherit; font-size:13px; color:var(--ink); background:transparent;
+    border:0; border-bottom:1px solid var(--rule); padding:4px 0; outline:none; min-width:120px; }
+  .cell select:focus, .cell input:focus { border-color:var(--accent); }
+  .spacer { flex:1; }
+  .act { font:inherit; font-size:12.5px; color:var(--ink-2); background:none; border:0; cursor:pointer; }
+  .act:hover { color:var(--ink); }
+  .filter-note { margin:8px 0 0; font-size:12px; line-height:1.5; color:var(--ink-2); }
+  .activity-filter .lbl { font-size:11px; }
+  .cell select:disabled { cursor:wait; color:var(--ink-3); }
+
+  .figs { display:flex; flex-wrap:wrap; gap:14px 40px; border-bottom:1px solid var(--rule); padding:14px 0 12px; }
+  .fig .v { font-family:"IBM Plex Mono",monospace; font-size:24px; font-weight:500;
+            letter-spacing:-.02em; line-height:1; margin-top:5px; }
+  .fig .b { font-size:11.5px; color:var(--ink-3); margin-top:5px; }
+
+  /* lanes */
+  .board { display:flex; gap:14px; align-items:flex-start; margin-top:18px;
+           overflow-x:auto; padding-bottom:10px; }
+  .lane { flex:0 0 332px; display:flex; flex-direction:column; min-width:0; }
+  .lane.collapsed { flex:0 0 46px; }
+  .lane-head { display:flex; align-items:center; gap:8px; padding:0 0 9px;
+               border-bottom:2px solid var(--ink); }
+  .lane-head .nm { font-size:11px; font-weight:600; letter-spacing:.07em; text-transform:uppercase; flex:1; min-width:0; }
+  .lane-head .ct { font-family:"IBM Plex Mono",monospace; font-size:12px; color:var(--ink-3); }
+  .lane-head button { background:none; border:0; cursor:pointer; color:var(--ink-3); font:inherit; font-size:13px; padding:0 2px; }
+  .lane-head button:hover { color:var(--ink); }
+  .lane.win  .lane-head { border-color:var(--ok-mid); }
+  .lane.bad  .lane-head { border-color:var(--bad); }
+  .lane.warn .lane-head { border-color:var(--warn); }
+  .lane-body { display:flex; flex-direction:column; gap:10px; padding-top:10px;
+               max-height:1400px; overflow-y:auto; }
+  .rail { writing-mode:vertical-rl; transform:rotate(180deg); padding:12px 4px;
+          display:flex; align-items:center; gap:10px; cursor:pointer;
+          font-size:11px; font-weight:600; letter-spacing:.07em; text-transform:uppercase;
+          border-right:2px solid var(--rule); color:var(--ink-2); background:none; border-top:0; border-bottom:0; border-left:0; }
+  .rail .ct { font-family:"IBM Plex Mono",monospace; color:var(--ink-3); }
+
+  /* card */
+  .card { background:var(--bg-white); border:1px solid var(--rule); }
+  .card .top { display:flex; gap:11px; padding:11px 12px 0; }
+  .thumb { width:56px; height:72px; flex:0 0 auto; background:var(--bg-surface);
+           border:1px solid var(--rule); display:flex; align-items:center; justify-content:center;
+           color:var(--ink-3); font-size:9px; }
+  .card .id { font-family:"IBM Plex Mono",monospace; font-size:12.5px; font-weight:600; }
+  .chips { display:flex; flex-wrap:wrap; gap:4px; margin-top:5px; }
+  .chip { font-size:9.5px; font-weight:600; letter-spacing:.05em; text-transform:uppercase; padding:3px 6px; white-space:nowrap; }
+  .c-ok{background:var(--ok-bg);color:var(--ok)} .c-bad{background:var(--bad-bg);color:var(--bad)}
+  .c-warn{background:var(--warn-bg);color:var(--warn)} .c-mute{background:var(--bg-muted);color:var(--ink-2)}
+  .chip.first { background:transparent; border:1px dashed var(--ok); color:var(--ok); }
+  .chip.iter  { background:transparent; border:1px solid var(--warn); color:var(--warn); }
+  .adname { font-family:"IBM Plex Mono",monospace; font-size:11.5px; line-height:1.4;
+            margin-top:7px; word-break:break-word; }
+  .meta { font-size:11px; color:var(--ink-3); margin-top:3px; }
+  .three { display:grid; grid-template-columns:repeat(3,1fr); margin:10px 0 0;
+           border-top:1px solid var(--rule-soft); }
+  .three > div { padding:8px 12px; }
+  .three > div + div { border-left:1px solid var(--rule-soft); }
+  .three .k { font-size:9px; font-weight:600; letter-spacing:.07em; text-transform:uppercase; color:var(--ink-3); }
+  .three .v { font-family:"IBM Plex Mono",monospace; font-size:14px; margin-top:3px; }
+  .ran { font-size:11px; color:var(--ink-3); padding:9px 12px 0; line-height:1.5; }
+  .won { margin:9px 12px 0; padding:7px 9px; background:var(--ok-bg); color:var(--ok); font-size:11.5px; line-height:1.45; }
+  .foot { display:flex; gap:14px; padding:10px 12px 11px; margin-top:9px; border-top:1px solid var(--rule-soft); }
+  .foot button { font:inherit; font-size:12px; background:none; border:0; cursor:pointer; color:var(--ink-2); padding:0; }
+  .foot button:hover { color:var(--ink); }
+  .msg { padding:30px 0; color:var(--ink-3); font-size:14px; }
+  .card { cursor:pointer; }
+  .card:hover { border-color:var(--ink-3); }
+
+  /* detail drawer — opens on a card click */
+  .scrim { position:fixed; inset:0; background:rgba(20,18,14,.28); z-index:40; display:flex; justify-content:flex-end; }
+  .drawer { width:min(1060px,96vw); height:100%; background:var(--bg-white);
+            border-left:1px solid var(--rule); overflow-y:auto; padding:22px 26px 48px; }
+  .drawer h2 { margin:0; font-size:20px; font-weight:600; letter-spacing:-.02em; }
+  .dh { display:flex; align-items:flex-start; justify-content:space-between; gap:14px;
+        border-bottom:1px solid var(--rule); padding-bottom:12px; }
+  .close { background:none; border:0; font:inherit; font-size:13px; color:var(--ink-2); cursor:pointer; }
+  .close:hover { color:var(--ink); }
+  .dfigs { display:flex; flex-wrap:wrap; gap:12px 34px; border-bottom:1px solid var(--rule); padding:14px 0 12px; }
+  .dfigs .v { font-family:"IBM Plex Mono",monospace; font-size:20px; font-weight:500; line-height:1; margin-top:4px; }
+  .dfigs .b { font-size:11px; color:var(--ink-3); margin-top:4px; }
+  .sec { margin-top:20px; }
+  .sec > .lbl { display:block; border-bottom:1px solid var(--rule); padding-bottom:7px; margin-bottom:2px; }
+
+  /* the iteration timeline — where the two results come from */
+  .ite { display:flex; gap:12px; padding:11px 0; border-bottom:1px solid var(--rule-soft); }
+  .ite .no { width:52px; flex:0 0 auto; font-family:"IBM Plex Mono",monospace; font-size:11px;
+             color:var(--ink-3); padding-top:2px; }
+  .ite .main { flex:1; min-width:0; }
+  .ite .nm { font-family:"IBM Plex Mono",monospace; font-size:11.5px; line-height:1.4; word-break:break-word; }
+  .ite .sub { font-size:11px; color:var(--ink-3); margin-top:3px; }
+  .ite .fig { width:92px; flex:0 0 auto; text-align:right; font-family:"IBM Plex Mono",monospace; font-size:12px; }
+  .ite.win { background:var(--ok-bg); margin:0 -8px; padding-left:8px; padding-right:8px; }
+  .ite.now { box-shadow:inset 2px 0 0 var(--accent); margin:0 -8px; padding-left:8px; padding-right:8px; }
+  table.k { width:100%; border-collapse:collapse; }
+  table.k td { font-size:12.5px; padding:6px 0; border-bottom:1px solid var(--rule-soft); vertical-align:top; }
+  table.k td:first-child { color:var(--ink-3); width:190px; }
+
+  /* Every mapped ad keeps its own metrics and attribution sources. */
+  :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+  .drawer h3 { margin:0; font-size:15px; font-weight:600; }
+  .detail-note { margin:8px 0 0; color:var(--ink-2); font-size:12px; line-height:1.6; }
+  .mapped-heading { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding-bottom:8px;
+                    border-bottom:1px solid var(--rule); }
+  .mapped-heading .count { color:var(--ink-3); font-size:12px; }
+  .ad-status-filter { display:flex; gap:4px; margin-left:auto; }
+  .ad-status-filter button { font:inherit; font-size:12px; min-height:34px; padding:6px 12px;
+    border:1px solid var(--rule); background:var(--bg-white); color:var(--ink-2); cursor:pointer; }
+  .ad-status-filter button:hover { border-color:var(--accent); color:var(--accent); }
+  .ad-status-filter button[aria-pressed="true"] { background:var(--accent-bg); border-color:var(--accent); color:var(--accent); }
+  .ad-status-filter button:disabled { cursor:wait; color:var(--ink-3); border-color:var(--rule); background:var(--bg-surface); }
+  .ad-detail { padding:18px 0; border-bottom:1px solid var(--rule); }
+  .ad-heading { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; }
+  .ad-heading .chips { margin:0; }
+  .ad-iteration, .ad-date { font-size:12px; color:var(--ink-2); }
+  .ad-date { margin-left:auto; }
+  .ad-title { margin:9px 0 5px; font-size:13px; font-weight:500; line-height:1.5; overflow-wrap:anywhere; }
+  .ad-context { margin:0; color:var(--ink-2); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+  .ad-metrics { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:14px 18px; margin:14px 0; }
+  .ad-metrics dt { font-size:11px; color:var(--ink-2); line-height:1.5; }
+  .ad-metrics dd { margin:4px 0 0; font-family:"IBM Plex Mono",ui-monospace,monospace; font-size:14px; }
+  .ad-more summary { width:fit-content; cursor:pointer; font-size:12px; color:var(--accent); padding:5px 0; }
+  .ad-more[open] summary { margin-bottom:6px; }
+  .ad-more .ad-metrics { padding:12px; background:var(--bg-base); margin:8px 0; }
+  .ad-facts { display:grid; grid-template-columns:100px minmax(0,1fr); gap:5px 12px; margin:12px 0 0; font-size:12px; line-height:1.5; }
+  .ad-facts dt { color:var(--ink-2); }
+  .ad-facts dd { margin:0; overflow-wrap:anywhere; }
+  .detail-error { color:var(--bad); }
+  .drawer .close { padding:6px; flex:0 0 auto; }
+  .drawer .chip, .drawer .lbl { font-size:11px; }
+  @media (max-width:800px) {
+    .ad-metrics { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  }
+  @media (max-width:520px) {
+    .drawer { width:100%; padding:18px 16px 32px; }
+    .drawer h2 { font-size:18px; overflow-wrap:anywhere; }
+    .ad-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .ad-date { margin-left:0; flex-basis:100%; }
+    .ad-status-filter { margin-left:0; flex-basis:100%; }
+    .ad-status-filter button { min-height:40px; }
+    .dfigs { gap:16px 24px; }
+    table.k td:first-child { width:42%; }
+    table.k td { overflow-wrap:anywhere; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="head">
+    <div style="display:flex;align-items:center;gap:10px">
+      <h1>Asset Analysis</h1><span class="proto">prototype</span>
+    </div>
+    <div class="lbl" id="scope">top 500 by spend + all active assets · lifetime</div>
+  </div>
+
+  <div class="filters">
+    <label class="cell"><span class="lbl">Media</span>
+      <select id="media"><option value="">All media</option><option value="video">Video</option><option value="graphic">Graphic</option><option value="influencer">Influencer</option></select></label>
+    <label class="cell"><span class="lbl">Account</span>
+      <select id="account"><option value="">All accounts</option></select></label>
+    <label class="cell activity-filter"><span class="lbl">Status</span>
+      <select id="status" aria-describedby="activity-note" disabled><option value="">All assets</option><option value="active">Active assets</option></select></label>
+    <label class="cell"><span class="lbl">Asset</span><input id="search" placeholder="Search…"></label>
+    <label class="cell"><span class="lbl">Sort by</span>
+      <select id="sort"><option value="spend">Spend</option><option value="roas">ROAS</option>
+        <option value="iterations">Iterations</option><option value="last_tested">Last tested</option></select></label>
+    <label class="cell"><span class="lbl">Show</span>
+      <select id="only"><option value="">Every asset</option>
+        <option value="won_fell">Won, then fell</option>
+        <option value="ever_won">Ever won</option>
+        <option value="never">Never won</option></select></label>
+    <span class="spacer"></span>
+    <button class="act" id="clear">Clear filters</button>
+  </div>
+  <p class="filter-note" id="activity-note" role="status">Loading ad statuses…</p>
+
+  <div class="figs" id="figs"></div>
+  <div class="board" id="board"><div class="msg">Loading…</div></div>
+</div>
+
+<!-- Detail drawer. Empty until a card is clicked. -->
+<div id="detail"></div>
+
+<script>
+// Lanes, in the order the reference board shows them. The three winner
+// lanes come first and take precedence over an asset's current result:
+// a win is kept however the asset is doing now.
+const LANES = [
+  { key:"Incremental Winners",   tone:"win"  },
+  { key:"First Time Ad Winners", tone:"win"  },
+  { key:"Retesting Winners",     tone:"win"  },
+  { key:"P0 analysis",           tone:""     },
+  { key:"P1 analysis",           tone:""     },
+  { key:"P2 analysis",           tone:""     },
+  { key:"Result Awaited",        tone:"warn" },
+  { key:"Discarded",             tone:"bad"  },
+];
+const TONE = { "Incremental Winner":"c-ok", "Winner":"c-ok", "P0 analysis":"c-mute",
+  "P1 analysis":"c-mute", "P2 analysis":"c-mute", "Result Awaited":"c-warn", "Discarded":"c-bad" };
+
+let ALL = [], collapsed = new Set(["P0 analysis","P1 analysis","P2 analysis","Result Awaited","Discarded"]);
+const state = { media:"", account:"", status:"", search:"", sort:"spend", only:"" };
+
+const inr = n => n==null ? "—" : "₹" + Math.round(n).toLocaleString("en-IN");
+const money = n => n==null ? "—" : n>=1e7 ? "₹"+(n/1e7).toFixed(2)+"Cr"
+  : n>=1e5 ? "₹"+(n/1e5).toFixed(2)+"L" : inr(n);
+const num = n => n==null ? "—" : Math.round(n).toLocaleString("en-IN");
+const day = s => s ? new Date(s+"T00:00:00").toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric"}) : "—";
+const span = (a,b) => (a&&b) ? Math.round((new Date(b)-new Date(a))/86400000) : null;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ratio = n => n==null || !Number.isFinite(Number(n)) ? "—" : Number(n).toFixed(2)+"x";
+const unitCost = n => n==null ? "—" : "₹"+Number(n).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
+const divide = (n,d,m=1) => n!=null && d>0 ? n/d*m : null;
+const refreshed = s => s ? new Date(s).toLocaleString("en-GB",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kolkata"})+" IST" : "—";
+
+let DETAIL = {};
+let activeAdsByAsset = new Map();
+const isActiveAd = ad => String(ad.ad_effective_status || "").trim().toUpperCase() === "ACTIVE";
+let detailStatus = "loading", activeAsset = null, returnFocus = null;
+let detailAdFilter = "all";
+// One shared load. Cards opened before it completes update when it settles.
+fetch("asset-analysis-detail.json").then(r=>{
+  if (!r.ok) throw new Error("Ad details returned HTTP "+r.status);
+  return r.json();
+}).then(d=>{
+  DETAIL = d; detailStatus = "ready";
+  activeAdsByAsset = new Map(Object.entries(d).map(([id,ads])=>[id,ads.filter(isActiveAd)]));
+  document.getElementById("status").disabled = false;
+  document.getElementById("activity-note").textContent = "Active assets have at least one active mapped ad, including older iterations and zero-spend ads. Status snapshot: 14 Oct 2026.";
+}).catch(()=>{
+  detailStatus = "error";
+  document.getElementById("activity-note").textContent = "Ad statuses could not load. Reload the page to use the Active assets filter.";
+}).finally(()=>{
+  if (ALL.length) render();
+  if (activeAsset) renderDetail(activeAsset);
+});
+
+fetch("asset-analysis-data.json").then(r=>r.json()).then(d=>{
+  ALL = d;
+  const accs = [...new Set(d.map(r=>r.account_name).filter(Boolean))].sort();
+  const sel = document.getElementById("account");
+  accs.forEach(a=>{ const o=document.createElement("option"); o.value=a; o.textContent=a; sel.appendChild(o); });
+  render();
+}).catch(e=>{ document.getElementById("board").innerHTML =
+  '<div class="msg">Could not load asset-analysis-data.json — '+e+'</div>'; });
+
+function visible() {
+  return ALL.filter(r => {
+    if (state.media && r.media !== state.media) return false;
+    if (state.status === "active") {
+      const activeAds = activeAdsByAsset.get(r.asset_id) || [];
+      if (!activeAds.some(ad => !state.account || ad.account_name === state.account)) return false;
+    } else if (state.account && r.account_name !== state.account) return false;
+    if (state.search && !(r.asset_id||"").toLowerCase().includes(state.search.toLowerCase())
+        && !(r.latest_ad_name||"").toLowerCase().includes(state.search.toLowerCase())) return false;
+    const won = r.first_win_iter != null;
+    const winnerNow = r.current_result === "Winner" || r.current_result === "Incremental Winner";
+    if (state.only === "won_fell" && !(won && !winnerNow)) return false;
+    if (state.only === "ever_won" && !won) return false;
+    if (state.only === "never" && won) return false;
+    return true;
+  }).sort((a,b) => {
+    const k = state.sort;
+    if (k === "last_tested") return (b.last_tested||"").localeCompare(a.last_tested||"");
+    return (b[k]||0) - (a[k]||0);
+  });
+}
+
+function render() {
+  const rows = visible();
+  const won = rows.filter(r=>r.first_win_iter!=null);
+  const fell = won.filter(r=>!["Winner","Incremental Winner"].includes(r.current_result));
+  document.getElementById("figs").innerHTML = [
+    ["Assets", num(rows.length), "unique, after filters"],
+    ["Ever won", num(won.length), "reached winner at some iteration"],
+    ["Won, then fell", num(fell.length), "a win the current result hides"],
+    ["Spend", money(rows.reduce((s,r)=>s+(r.spend||0),0)), "across these assets"],
+    ["Median iterations", num(median(rows.map(r=>r.iterations))), "ads per asset"],
+  ].map(([k,v,b])=>`<div class="fig"><div class="lbl">${k}</div><div class="v">${v}</div><div class="b">${b}</div></div>`).join("");
+
+  const byLane = {};
+  LANES.forEach(l=>byLane[l.key]=[]);
+  rows.forEach(r => { (byLane[r.lane] = byLane[r.lane] || []).push(r); });
+
+  document.getElementById("board").innerHTML = LANES.map(l => {
+    const items = byLane[l.key] || [];
+    if (collapsed.has(l.key)) {
+      return `<div class="lane collapsed ${l.tone}">
+        <button class="rail" data-lane="${l.key}">${l.key}<span class="ct">${items.length}</span></button></div>`;
+    }
+    return `<div class="lane ${l.tone}">
+      <div class="lane-head">
+        <span class="nm">${l.key}</span><span class="ct">${items.length}</span>
+        <button data-lane="${l.key}" title="Collapse">‹</button>
+      </div>
+      <div class="lane-body">${items.length ? items.map(card).join("") : '<div class="msg" style="padding:14px 0;font-size:12.5px">None</div>'}</div>
+    </div>`;
+  }).join("");
+}
+
+function median(a){ if(!a.length) return 0; const s=[...a].sort((x,y)=>x-y); return s[Math.floor(s.length/2)]; }
+
+function card(r) {
+  const days = span(r.first_tested, r.last_tested);
+  const winnerNow = r.current_result === "Winner" || r.current_result === "Incremental Winner";
+  const chips = [];
+  // Current result always shows.
+  chips.push(`<span class="chip ${TONE[r.current_result]||"c-mute"}">${r.current_result}</span>`);
+  // The first win, kept whatever the current result says.
+  if (r.first_win_iter != null) {
+    chips.push(`<span class="chip first" title="First reached winner at iteration ${r.first_win_iter} of ${r.iterations}, on ${day(r.first_win_date)}">
+      ★ Won ITE ${r.first_win_iter}</span>`);
+  }
+  if (r.iterations > 1) chips.push(`<span class="chip iter">ITER ×${r.iterations}</span>`);
+
+  return `<article class="card" data-asset="${esc(r.asset_id)}" tabindex="0" aria-label="Open asset ${esc(r.asset_id)}">
+    <div class="top">
+      <div class="thumb">${r.media === "video" ? "video" : "graphic"}</div>
+      <div style="min-width:0;flex:1">
+        <div class="id">${r.asset_id}</div>
+        <div class="chips">${chips.join("")}</div>
+      </div>
+    </div>
+    <div style="padding:0 12px">
+      <div class="adname">${r.latest_ad_name || "—"}</div>
+      <div class="meta">${r.account_name || "—"}</div>
+    </div>
+    <div class="three">
+      <div><div class="k">Spend</div><div class="v">${money(r.spend)}</div></div>
+      <div><div class="k">ROAS</div><div class="v">${r.roas==null?"—":r.roas.toFixed(2)+"x"}</div></div>
+      <div><div class="k">Ads</div><div class="v">${num(r.ads)}</div></div>
+    </div>
+    <div class="ran">First tested ${day(r.first_tested)} · last tested ${day(r.last_tested)}${days!=null?` · ran ${days} days`:""}</div>
+    ${r.first_win_iter != null && !winnerNow
+      ? `<div class="won">Won at iteration ${r.first_win_iter} of ${r.iterations}, on ${day(r.first_win_date)} — the current result does not show it.</div>` : ""}
+    <div class="foot"><button>Overview</button><button>Assign iteration</button></div>
+  </article>`;
+}
+
+document.getElementById("board").addEventListener("click", e => {
+  const lane = e.target.closest("[data-lane]");
+  if (lane) {
+    const k = lane.dataset.lane;
+    collapsed.has(k) ? collapsed.delete(k) : collapsed.add(k);
+    render();
+    return;
+  }
+  const c = e.target.closest("article.card[data-asset]");
+  if (c) openDetail(c.dataset.asset);
+});
+
+// Each record is one mapped ad, including paused and zero-spend ads.
+function adDetail(i, latestIteration) {
+  const won = ["Winner","Incremental Winner"].includes(i.category);
+  const ctr = divide(i.link_clicks, i.impressions, 100);
+  const metrics = entries => entries.map(([label,value]) =>
+    `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("");
+  return `<article class="ad-detail" data-ad-id="${esc(i.ad_id)}">
+    <div class="ad-heading">
+      <span class="ad-iteration mono">ITE ${esc(i.iter_no)}</span>
+      <div class="chips">
+        <span class="chip ${TONE[i.category]||"c-mute"}">${esc(i.category||"Unrated")}</span>
+        ${won ? '<span class="chip first">Won here</span>' : ""}
+        ${i.iter_no === latestIteration ? '<span class="chip c-mute">Latest iteration</span>' : ""}
+      </div>
+      <span class="ad-date">Created ${day(i.ad_created_date)}</span>
+    </div>
+    <h4 class="ad-title mono">${esc(i.ad_name || i.ad_id)}</h4>
+    <p class="ad-context">${esc(i.account_name || "Account unavailable")} · ${esc(i.ad_effective_status || "Status unavailable")}</p>
+    <dl class="ad-metrics">
+      ${metrics([["Spend",inr(i.spend)],["Impressions",num(i.impressions)],
+        ["Shopify ROAS",ratio(i.shopify_roas)],["Meta ROAS",ratio(i.roas)],
+        ["Shopify orders",num(i.shopify_orders)],["Meta purchases",num(i.purchases)]])}
+    </dl>
+    <details class="ad-more">
+      <summary>More metrics and ad details</summary>
+      <dl class="ad-metrics">
+        ${metrics([["Shopify revenue",inr(i.shopify_revenue)],["Meta conversion value",inr(i.conv_value)],
+          ["Link clicks",num(i.link_clicks)],["Link CTR",ctr==null?"—":ctr.toFixed(2)+"%"],
+          ["Cost / link click",unitCost(divide(i.spend,i.link_clicks))],
+          ["CPM",unitCost(divide(i.spend,i.impressions,1000))],
+          ["New customer purchases",num(i.ncp)],["Cost / NCP",inr(i.cost_per_ncp)],
+          ["First-time engaged visitors",num(i.ftewv)],
+          ["Cost / engaged visitor",unitCost(divide(i.spend,i.ftewv))],
+          ["Cost / Shopify order",unitCost(divide(i.spend,i.shopify_orders))],
+          ["Cost / Meta purchase",unitCost(divide(i.spend,i.purchases))]])}
+      </dl>
+      <dl class="ad-facts">
+        <dt>Asset</dt><dd class="mono">${esc(activeAsset)}</dd>
+        <dt>Ad ID</dt><dd class="mono">${esc(i.ad_id)}</dd>
+        <dt>Campaign</dt><dd>${esc(i.campaign_name || "—")}</dd>
+        <dt>Ad set</dt><dd>${esc(i.adset_name || "—")}</dd>
+        <dt>Match source</dt><dd>${esc(i.match_source || "—")}</dd>
+        <dt>Name conflict</dt><dd>${i.name_conflict == null ? "—" : i.name_conflict ? "Yes" : "No"}</dd>
+        <dt>Shopify refreshed</dt><dd>${refreshed(i.gold_refreshed_at)}</dd>
+      </dl>
+    </details>
+  </article>`;
+}
+
+function openDetail(id) {
+  if (!ALL.some(x => x.asset_id === id)) return;
+  if (!activeAsset) returnFocus = document.activeElement;
+  if (activeAsset !== id) detailAdFilter = "all";
+  activeAsset = id;
+  renderDetail(id);
+  document.querySelector(".drawer .close").focus({preventScroll:true});
+}
+
+function renderDetail(id) {
+  const r = ALL.find(x => x.asset_id === id);
+  if (!r) return;
+  const its = (DETAIL[id] || []).slice().sort((a,b)=>(a.iter_no||0)-(b.iter_no||0));
+  const winnerNow = ["Winner","Incremental Winner"].includes(r.current_result);
+  const days = span(r.first_tested, r.last_tested);
+  const complete = detailStatus === "ready" && its.length > 0 && its.length === r.ads;
+  const sum = key => complete && its.every(i=>i[key]!=null)
+    ? its.reduce((total,i)=>total+Number(i[key]),0) : null;
+  const live = complete ? its.filter(isActiveAd).length : null;
+  const shownAds = detailAdFilter === "active" ? its.filter(isActiveAd) : its;
+  const latestIteration = Math.max(0,...its.map(i=>i.iter_no||0));
+  const focusWasInDrawer = !!document.activeElement?.closest(".drawer");
+
+  document.getElementById("detail").innerHTML = `
+  <div class="scrim" data-close="1">
+    <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="asset-detail-title" tabindex="-1">
+      <div class="dh">
+        <div>
+          <h2 class="mono" id="asset-detail-title">${esc(r.asset_id)}</h2>
+          <div class="chips" style="margin-top:7px">
+            <span class="chip ${TONE[r.current_result]||"c-mute"}">Now · ${esc(r.current_result)}</span>
+            ${r.first_win_iter!=null ? `<span class="chip first">★ First won ITE ${r.first_win_iter} · ${day(r.first_win_date)}</span>` : ""}
+            <span class="chip iter">ITER ×${r.iterations}</span>
+          </div>
+          <div class="meta" style="margin-top:7px">${esc(r.media||"—")} · ${esc(r.account_name||"—")}</div>
+        </div>
+        <button class="close" data-close="1">Close ✕</button>
+      </div>
+
+      <div class="dfigs">
+        ${[["Lifetime spend",money(r.spend)],["Meta ROAS",ratio(r.roas)],
+           ["NCP",num(r.ncp)],["Cost / NCP",inr(r.cost_per_ncp)],
+           ["Mapped ads",num(r.ads)],["Active ads",num(live)]]
+          .map(([k,v])=>`<div><div class="lbl">${k}</div><div class="v">${v}</div></div>`).join("")}
+      </div>
+
+      ${r.first_win_iter!=null && !winnerNow ? `<div class="won" style="margin:14px 0 0">
+        Won at iteration ${r.first_win_iter} of ${r.iterations}, on ${day(r.first_win_date)}.
+        Current result: ${esc(r.current_result)}.</div>` : ""}
+
+      <section class="sec" aria-labelledby="mapped-ads-title" aria-busy="${detailStatus === "loading"}">
+        <div class="mapped-heading"><h3 id="mapped-ads-title">Mapped ads</h3>
+          <span class="count" role="status">${detailStatus === "ready" ? `${num(shownAds.length)} ${detailAdFilter === "active" ? "active ads" : "ads"} of ${num(r.ads)} mapped` : `${num(r.ads)} ads expected`}</span>
+          <div class="ad-status-filter" role="group" aria-label="Ad status">
+            <button type="button" data-ad-filter="all" aria-pressed="${detailAdFilter === "all"}" ${detailStatus !== "ready" ? "disabled" : ""}>All ads</button>
+            <button type="button" data-ad-filter="active" aria-pressed="${detailAdFilter === "active"}" ${detailStatus !== "ready" ? "disabled" : ""}>Active ads</button>
+          </div>
+        </div>
+        <p class="detail-note">Lifetime metrics · oldest ad first · ${detailAdFilter === "active" ? "active ads, including older iterations and zero-spend ads" : "includes paused and zero-spend ads"}.<br>
+          Asset totals above and below include all mapped ads. Status snapshot: 14 Oct 2026.<br>
+          Meta ROAS uses Meta conversion value; Shopify ROAS uses the existing Shopify attribution summary.
+          Saved snapshot; missing values appear as —.</p>
+        ${detailStatus === "loading" ? '<p class="msg" role="status">Loading mapped ad details…</p>'
+          : detailStatus === "error" ? '<p class="msg detail-error" role="alert">Could not load mapped ad details. Reload this page to try again.</p>'
+          : its.length ? `${!complete ? '<p class="detail-note detail-error" role="status">Some mapped ads are missing from this snapshot.</p>' : ""}${shownAds.length ? shownAds.map(i=>adDetail(i,latestIteration)).join("") : `<p class="msg" role="status">${complete ? "No active ads for this asset in this snapshot." : "No active ads in the available details for this asset."} Select All ads to view its mapped ads.</p>`}`
+          : '<p class="msg" role="status">No mapped ad details are available in this snapshot.</p>'}
+      </section>
+
+      <div class="sec">
+        <span class="lbl">Asset details</span>
+        <table class="k">
+          <tr><td>Latest ad</td><td class="mono">${esc(r.latest_ad_name||"—")}</td></tr>
+          <tr><td>First tested</td><td>${day(r.first_tested)}</td></tr>
+          <tr><td>Last tested</td><td>${day(r.last_tested)}${days!=null?` · ran ${days} days`:""}</td></tr>
+          <tr><td>First won</td><td>${r.first_win_iter!=null?`iteration ${r.first_win_iter} on ${day(r.first_win_date)}`:"never reached winner"}</td></tr>
+          <tr><td>Impressions</td><td>${num(sum("impressions"))}</td></tr>
+          <tr><td>Link clicks</td><td>${num(sum("link_clicks"))}</td></tr>
+          <tr><td>Meta purchases</td><td>${num(sum("purchases"))}</td></tr>
+          <tr><td>Shopify orders</td><td>${num(sum("shopify_orders"))}</td></tr>
+          <tr><td>Shopify revenue</td><td>${inr(sum("shopify_revenue"))}</td></tr>
+          <tr><td>New customer purchases</td><td>${num(sum("ncp"))}</td></tr>
+          <tr><td>First-time engaged visitors</td><td>${num(sum("ftewv"))}</td></tr>
+          <tr><td>Meta conversion value</td><td>${money(r.conv_value)}</td></tr>
+          <tr><td>Lane</td><td>${esc(r.lane)}</td></tr>
+        </table>
+      </div>
+
+      <div class="foot" style="border-top:1px solid var(--rule); margin-top:18px">
+        <button>Assign iteration</button><button>Mark not to be tested</button>
+      </div>
+    </aside>
+  </div>`;
+  document.body.style.overflow = "hidden";
+  document.querySelector(".wrap").inert = true;
+  if (focusWasInDrawer) document.querySelector(".drawer .close").focus({preventScroll:true});
+}
+
+function closeDetail() {
+  if (!activeAsset) return;
+  activeAsset = null;
+  document.getElementById("detail").innerHTML = "";
+  document.body.style.overflow = "";
+  document.querySelector(".wrap").inert = false;
+  if (returnFocus?.isConnected) returnFocus.focus({preventScroll:true});
+  returnFocus = null;
+}
+document.getElementById("detail").addEventListener("click", e => {
+  const filter = e.target.closest("button[data-ad-filter]");
+  if (filter && activeAsset && detailStatus === "ready") {
+    const nextFilter = filter.dataset.adFilter;
+    if (nextFilter === detailAdFilter) return;
+    const scrollTop = document.querySelector(".drawer").scrollTop;
+    detailAdFilter = nextFilter;
+    renderDetail(activeAsset);
+    document.querySelector(".drawer").scrollTop = scrollTop;
+    document.querySelector(`[data-ad-filter="${detailAdFilter}"]`).focus({preventScroll:true});
+    return;
+  }
+  if (e.target.closest("[data-close]") && !e.target.closest(".drawer")
+      || e.target.closest("button[data-close]")) closeDetail();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") closeDetail();
+  if (e.key !== "Tab" || !activeAsset) return;
+  const stops = [...document.querySelectorAll(".drawer button:not(:disabled), .drawer summary")];
+  const first = stops[0], last = stops[stops.length-1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
+document.getElementById("board").addEventListener("keydown", e => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches("article.card[data-asset]")) {
+    e.preventDefault(); openDetail(e.target.dataset.asset);
+  }
+});
+["media","account","status","sort","only"].forEach(id =>
+  document.getElementById(id).addEventListener("change", e => { state[id] = e.target.value; render(); }));
+let t; document.getElementById("search").addEventListener("input", e => {
+  clearTimeout(t); t = setTimeout(() => { state.search = e.target.value.trim(); render(); }, 250);
+});
+document.getElementById("clear").addEventListener("click", () => {
+  clearTimeout(t);
+  Object.assign(state, { media:"", account:"", status:"", search:"", sort:"spend", only:"" });
+  ["media","account","status","sort","only"].forEach(id => document.getElementById(id).value = state[id]);
+  document.getElementById("search").value = "";
+  render();
+});
+</script>
+</body>
+</html>

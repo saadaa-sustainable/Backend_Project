@@ -1,0 +1,575 @@
+/* The current dashboard's stylesheet, copied from admin/src/app/globals.css
+ * so every section it styles (.cat-badge, .ae-table, .lpa-table ...) looks
+ * right here. Only the token VALUES change, in the block at the very end:
+ * the sections re-theme from those alone, as that file was built to allow. */
+
+/* Professional data-platform palette (Snowflake/Databricks-inspired):
+   cool neutral gray/white base, a dark slate sidebar, one crisp blue
+   accent for every interactive/primary element, and standard-shade
+   status tokens (success/warning/error/info). Replaces the first pass's
+   warm-ecru legacy-dashboard port (2026-08-27) -- kept the SAME token
+   names (bg-base, text-primary, accent-yellow -> now "primary", etc.) so
+   every component already wired to this token system (the whole
+   Analytics section) picks up the new look from this file alone, no
+   per-component edits needed. `--accent-yellow`/`--color-accent-yellow`
+   is intentionally still called that (not renamed to `primary`) to avoid
+   a second mechanical rename pass across every file that references it --
+   its value is the primary blue now, not yellow. */
+:root {
+  /* THE VIENNA METHOD -- Isotype, Otto Neurath and Gerd Arntz, 1925-34.
+     Chosen 2026-09-26 as the analytics surface's visual world; the
+     direction contract lives in .impeccable/surfaces/.
+
+     The grammar: one mark, one unit. Rules, never boxes. Flat colour
+     fields that carry a count, not badges scattered for decoration.
+     Nothing on this surface wears a border AND a shadow.
+
+     SIGNAL RED IS RESERVED BY LAW. --error-* carries it, and nothing
+     decorative may use it, so red appearing anywhere on the surface is
+     information: a rule fired. The moment red becomes a hover state or
+     a chart series, the reservation is gone and so is the meaning.
+
+     Token NAMES are unchanged from the previous two passes (the
+     kwikengage port, and the Snowflake/Databricks one before it) so the
+     whole Analytics section re-themes from this file alone.
+     `--accent-yellow` is historical and has been neither yellow nor
+     renamed since 2026-08-27; it is the primary accent, now Vienna blue.
+
+     GROUND: #F9F8F6, not the darker paper the world suggests. The
+     project's categorical chart palette was CVD-validated against a
+     #F8FAFC canvas on a lightness band, so every ink sits at a similar
+     luminance by design. A warmer, darker ground pushed #16A34A to
+     2.89:1 -- under the 3:1 floor -- and darkening that green to
+     compensate would have moved it off the band the validation rests
+     on. The ground was mine to choose and the palette was not, so the
+     ground moved. Weakest ink now clears at 3.11:1, palette untouched. */
+
+  --background: #F9F8F6;
+  --foreground: #14120E;
+
+  /* Paper, and the recessed field a verdict band is printed onto. */
+  --bg-base: #F9F8F6;
+  --bg-surface: #F2F0EB;
+  --bg-white: #FFFFFF;
+  --bg-muted: #EFEDE7;
+
+  --text-primary: #14120E;
+  --text-secondary: #57534A;
+  --text-tertiary: #716D64;
+  --text-link: #1D4E89;
+
+  /* Hairlines. The only structure this surface has. */
+  --border-primary: #E0DCD2;
+  --border-soft: #EBE8E0;
+  --border-mid: #C9C3B5;
+
+  /* Vienna blue: interactive, current selection, state indicator. Never
+     decoration. (Name is historical -- see the note above.) */
+  --accent-yellow: #1D4E89;
+  --accent-yellow-hover: #16406F;
+  --accent-yellow-bg: #E7EDF5;
+  --accent-amber: #8E6608;
+
+  /* Flat fields, mixed toward the paper rather than toward white, so a
+     band reads as printed on the sheet instead of floating over it.
+     Every pair below is >= 4.5:1 on its own field. */
+  --success-text: #2F6B3A;
+  --success-mid: #16A34A;
+  --success-bg: #E7EDE2;
+  --warning-text: #7A5206;
+  --warning-mid: #B45309;
+  --warning-bg: #F4EBD8;
+  --warning-border: #E0CFA6;
+  --error-text: #9E0C24;
+  --error-mid: #C8102E;
+  --error-bg: #F6E3E4;
+  --info-text: #1D4E89;
+  --info-mid: #2563EB;
+  --info-bg: #E4EAF2;
+
+  --accent-purple: #7C3AED;
+  --accent-purple-bg: #EEE9F7;
+  --accent-pink: #B02A6B;
+  --accent-pink-bg: #F5E4EC;
+  --accent-indigo: #3F3BB0;
+  --accent-indigo-bg: #E6E5F2;
+
+  /* The ink panel. Warm black, not navy -- printer's ink on the same
+     sheet, not a different material. Active state is ochre because red
+     is spent on the fired rule. */
+  --sb-bg: #1C1A16;
+  --sb-surface: #2A2721;
+  --sb-text: #E4E0D7;
+  --sb-text-muted: #A39D91;
+  --sb-section: #8C8675;
+  --sb-active: #D9A33A;
+  --sb-active-bg: #2A2721;
+  --sb-border: #322E27;
+}
+
+@theme inline {
+
+  --color-bg-base: var(--bg-base);
+  --color-bg-surface: var(--bg-surface);
+  --color-bg-white: var(--bg-white);
+  --color-bg-muted: var(--bg-muted);
+
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-tertiary: var(--text-tertiary);
+  --color-text-link: var(--text-link);
+
+  --color-border-primary: var(--border-primary);
+  --color-border-soft: var(--border-soft);
+  --color-border-mid: var(--border-mid);
+
+  --color-accent-yellow: var(--accent-yellow);
+  --color-accent-yellow-hover: var(--accent-yellow-hover);
+  --color-accent-yellow-bg: var(--accent-yellow-bg);
+  --color-accent-amber: var(--accent-amber);
+
+  --color-success-text: var(--success-text);
+  --color-success-mid: var(--success-mid);
+  --color-success-bg: var(--success-bg);
+  --color-warning-text: var(--warning-text);
+  --color-warning-mid: var(--warning-mid);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-border: var(--warning-border);
+  --color-error-text: var(--error-text);
+  --color-error-mid: var(--error-mid);
+  --color-error-bg: var(--error-bg);
+  --color-info-text: var(--info-text);
+  --color-info-mid: var(--info-mid);
+  --color-info-bg: var(--info-bg);
+
+  --color-accent-purple: var(--accent-purple);
+  --color-accent-purple-bg: var(--accent-purple-bg);
+  --color-accent-pink: var(--accent-pink);
+  --color-accent-pink-bg: var(--accent-pink-bg);
+  --color-accent-indigo: var(--accent-indigo);
+  --color-accent-indigo-bg: var(--accent-indigo-bg);
+
+  --color-sb-bg: var(--sb-bg);
+  --color-sb-surface: var(--sb-surface);
+  --color-sb-text: var(--sb-text);
+  --color-sb-text-muted: var(--sb-text-muted);
+  --color-sb-section: var(--sb-section);
+  --color-sb-active: var(--sb-active);
+  --color-sb-active-bg: var(--sb-active-bg);
+  --color-sb-border: var(--sb-border);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  /* IBM Plex Sans, per the approved foundations board. The previous
+     face was Geist, and `font-feature-settings: "cv11", "ss01"` went
+     with it -- those are Geist/Inter character variants that Plex does
+     not register, so leaving them declared would have been a lie in
+     the stylesheet rather than a setting. */
+  font-family: var(--font-sans), "Segoe UI", Arial, Helvetica, sans-serif;
+}
+
+/* ---------------------------------------------------------------------
+   Browser surfaces.
+
+   The parts nobody draws still carry the design. Selection, caret, focus
+   ring, scrollbars and the numerals in a data cell all ship with browser
+   defaults that belong to no design system, and on a paper ground the
+   stock blue selection and blue focus ring are the two loudest things on
+   screen -- both of them arriving from Chrome rather than from here.
+   --------------------------------------------------------------------- */
+
+::selection {
+  background: var(--accent-yellow-bg);
+  color: var(--text-primary);
+}
+
+:root {
+  caret-color: var(--accent-yellow);
+  accent-color: var(--accent-yellow);
+  /* Firefox */
+  scrollbar-color: var(--border-mid) transparent;
+  scrollbar-width: thin;
+}
+
+/* WebKit. A scrollbar on a paper ground should read as a printed rule
+   that happens to move, not as a floating grey capsule. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--border-mid);
+  border: 3px solid var(--bg-base);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--text-tertiary); }
+::-webkit-scrollbar-corner { background: transparent; }
+
+/* One focus ring for the whole surface, offset so it never sits on the
+   hairline it is marking. :focus-visible only -- a mouse click on a
+   table row should not ring. */
+:focus-visible {
+  outline: 2px solid var(--accent-yellow);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* Isotype's rule: a figure is a measured thing. Every numeral on this
+   surface is tabular and slashed-zero by default, so columns align
+   without each component remembering to ask. */
+body {
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+/* ...and a figure is set in IBM Plex Mono, which is the board's whole
+   point about numerals: the sans sets the interface, the mono sets the
+   measurements. `.tabular-nums` is already on every element that holds
+   a figure -- the figure band, the verdict counts, the ranked-list
+   values, every right-aligned table cell -- so declaring the face here
+   puts Plex Mono on every number on the surface from one rule, instead
+   of threading `font-mono` through forty components. Tailwind emits
+   its own `.tabular-nums`; this one is later in the sheet at equal
+   specificity, so it wins. */
+.tabular-nums {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+/* Indeterminate progress bar -- used while a fetch source is "running" and
+   we genuinely don't know a total count to compute a real percentage
+   against, so an honest animated sweep is used instead of a fake number. */
+@keyframes progress-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+.animate-progress-indeterminate {
+  animation: progress-indeterminate 1.1s ease-in-out infinite;
+}
+
+/* --------------------------------------------------------------------
+   Ads Analyse (Creative Testing) — port of CTD dashboard.js class names
+   so category / flag / status / landing-page badges render with the
+   same colors users are used to. Palette matches CTD's:
+     Incremental Winner / Winner  -> green
+     P0 analysis                  -> yellow
+     P1 / P2 analysis             -> blue
+     Result Awaited               -> gray
+     Discarded                    -> red
+   Ad status "ACTIVE" gets the green pill; every other status is neutral.
+   F1..F4 flag pass -> green, fail -> red.
+   Landing-page badges match CTD's URL-type coloring (collection / product /
+   page / homepage / blog / other).
+   -------------------------------------------------------------------- */
+
+.cat-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.cat-iw       { background: var(--success-bg); color: var(--success-text); }
+.cat-winner   { background: var(--success-bg); color: var(--success-text); }
+.cat-priority { background: var(--warning-bg); color: var(--warning-text); }
+.cat-a1       { background: var(--info-bg);    color: var(--info-text); }
+.cat-a2       { background: var(--info-bg);    color: var(--info-text); }
+.cat-ra       { background: var(--bg-muted);   color: var(--text-secondary); }
+.cat-disc     { background: var(--error-bg);   color: var(--error-text); }
+
+.cat-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  /* One hairline, on the baseline the tiles sit along. Elevation is
+     declared once, and it is a rule -- never a rule plus a shadow. */
+  border-bottom: 1px solid var(--border-primary);
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+  background: transparent;
+  text-align: left;
+}
+.cat-tile:hover { background: var(--bg-surface); }
+/* Selected is a heavier rule in ink, not a box and not a shadow. */
+.cat-tile-selected {
+  background: var(--bg-surface);
+  border-bottom-color: var(--text-primary);
+  box-shadow: inset 0 -2px 0 0 var(--text-primary);
+}
+/* The category's colour rides as a short rule under the label rather
+   than a 3px bar down the side: same information, and it stops every
+   tile from wearing a coloured spine. */
+.cat-tile-iw       { box-shadow: inset 0 -2px 0 0 var(--success-mid); }
+.cat-tile-winner   { box-shadow: inset 0 -2px 0 0 var(--success-mid); }
+.cat-tile-priority { box-shadow: inset 0 -2px 0 0 var(--warning-mid); }
+.cat-tile-a1       { box-shadow: inset 0 -2px 0 0 var(--info-mid); }
+.cat-tile-a2       { box-shadow: inset 0 -2px 0 0 var(--info-mid); }
+.cat-tile-ra       { box-shadow: inset 0 -2px 0 0 var(--border-mid); }
+.cat-tile-disc     { box-shadow: inset 0 -2px 0 0 var(--error-mid); }
+
+.ae-flag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.2rem;
+  height: 1.2rem;
+  border-radius: 0.25rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.ae-flag.y { background: var(--success-bg); color: var(--success-text); }
+.ae-flag.n { background: var(--error-bg); color: var(--error-text); }
+.ae-flag.u { background: var(--bg-muted); color: var(--text-tertiary); }
+
+.ae-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.45rem;
+  border-radius: 0.25rem;
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+.ae-status.active { background: var(--success-bg); color: var(--success-text); }
+
+.lp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.05rem 0.4rem;
+  border-radius: 0.25rem;
+  font-size: 0.65rem;
+  font-weight: 600;
+  margin-right: 0.35rem;
+}
+.lp-coll  { background: var(--accent-purple-bg); color: var(--accent-purple); }
+.lp-prod  { background: var(--accent-purple-bg); color: var(--accent-purple); }
+.lp-page  { background: var(--info-bg); color: var(--info-text); }
+.lp-home  { background: var(--success-bg); color: var(--success-text); }
+.lp-blog  { background: var(--warning-bg); color: var(--warning-text); }
+.lp-other { background: var(--bg-muted); color: var(--text-secondary); }
+
+/* ── Landing Page Analysis: source colour coding ───────────────────
+ *
+ * Eighteen columns from three sources read as one undifferentiated
+ * wall without this. The group header row names the source, but a
+ * reader scanning a row mid-table has scrolled that row off the top --
+ * the fill is what tells them, at the point of reading, whether the
+ * figure under the cursor came from Shopify or from GA4.
+ *
+ * Green Shopify, blue GA4, amber the gap between them -- the same
+ * assignment this table used before, now drawn from the Vienna palette
+ * rather than from stock Tailwind greens and blues. Amber lands on the
+ * delta columns because they exist to surface disagreement; the tint
+ * is on the whole band and never on an individual value, since a -29%
+ * session gap is a fact about tracking, not a good or bad outcome.
+ *
+ * The GA4 funnel ratios keep GA4's blue -- they are GA4's numbers
+ * divided by each other -- and are set apart by being a shade lighter
+ * plus the group divider, exactly as the old left-border tint did.
+ *
+ * Header fills are the palette tokens at full strength; body fills are
+ * mixed back toward the page so eighteen tinted columns stay a
+ * background and the figures keep the contrast. */
+.lpa-h-shopify { background: var(--success-bg); color: var(--success-text); }
+.lpa-h-ga4     { background: var(--info-bg);    color: var(--info-text); }
+.lpa-h-delta   { background: var(--warning-bg); color: var(--warning-text); }
+.lpa-h-ratios  { background: color-mix(in srgb, var(--info-bg) 60%, var(--bg-white));
+                 color: var(--info-text); }
+
+.lpa-c-shopify { background: color-mix(in srgb, var(--success-bg) 45%, var(--bg-white)); }
+.lpa-c-ga4     { background: color-mix(in srgb, var(--info-bg)    45%, var(--bg-white)); }
+.lpa-c-delta   { background: color-mix(in srgb, var(--warning-bg) 45%, var(--bg-white)); }
+.lpa-c-ratios  { background: color-mix(in srgb, var(--info-bg)    22%, var(--bg-white)); }
+
+/* Last click is money, and the only band the source filter moves, so
+   it gets the fourth hue rather than sharing one -- purple, the one
+   accent not already spoken for by Shopify, GA4 or the gap. */
+.lpa-h-lastclick { background: var(--accent-purple-bg); color: var(--accent-purple); }
+.lpa-c-lastclick { background: color-mix(in srgb, var(--accent-purple-bg) 45%, var(--bg-white)); }
+
+/* A tinted <td> paints over any background set on its <tr>, so the
+   row hover has to be stated per cell or it would survive only on the
+   untinted page column -- which is where the cursor is least likely
+   to be. Darkening rather than replacing keeps each cell's own band
+   legible while the row is highlighted. */
+.lpa-table tbody tr:hover > td { filter: brightness(0.962); }
+
+/* Sticky-header table for the wide Ads Analyse layout so the column
+   headers stay pinned as the user scrolls right through 68 columns. */
+.ae-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-surface);
+  z-index: 1;
+  /* Headers never wrap. The nowrap rule below only covered tbody, so
+     while every DATA cell stayed on one line the headers broke across
+     two and three ("Ad Name", "50k Imp. Date", "Reach Weight %"),
+     giving a ragged three-line header band over a one-line table. */
+  white-space: nowrap;
+  padding-left: 0.625rem;
+  padding-right: 0.625rem;
+  vertical-align: bottom;
+}
+.ae-table tbody td {
+  white-space: nowrap;
+}
+.ae-table .num {
+  text-align: right;
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+}
+
+/* One scroll surface keeps headers, values and totals aligned in both
+   directions. Separate borders remain visible on sticky table cells. */
+.ae-summary-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.ae-summary-table thead th {
+  z-index: 2;
+  border-bottom: 1px solid var(--border-primary);
+}
+.ae-summary-table tbody td {
+  border-bottom: 1px solid var(--border-soft);
+}
+.ae-summary-table tfoot th,
+.ae-summary-table tfoot td {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-primary);
+  color: var(--text-primary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------
+   Ad Intelligence (Last Click UTM) — port of CTD's channel + tier +
+   status badge classes from dashboard.js:5351-5361 (channel colors) and
+   2061-2068 / 5012-5020 (tier classes t1..t4).
+   -------------------------------------------------------------------- */
+
+.ai-channel-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-primary);
+  border-left-width: 1px;
+  background: #fff;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+  text-align: left;
+}
+.ai-channel-tile:hover { background: var(--bg-surface); }
+.ai-channel-tile.selected {
+  background: var(--bg-surface);
+  box-shadow: inset 0 0 0 1px var(--text-primary);
+}
+.ai-ch-total     { border-left-color: var(--text-primary); }
+.ai-ch-meta      { border-left-color: var(--info-mid); }
+.ai-ch-google    { border-left-color: var(--success-mid); }
+.ai-ch-ig        { border-left-color: var(--accent-pink); }
+.ai-ch-retention { border-left-color: var(--accent-purple); }
+.ai-ch-collab    { border-left-color: var(--warning-mid); }
+.ai-ch-ai        { border-left-color: var(--accent-indigo); }
+.ai-ch-direct    { border-left-color: var(--accent-yellow); }
+.ai-ch-loyalty   { border-left-color: var(--error-mid); }
+.ai-ch-other     { border-left-color: var(--text-tertiary); }
+
+/* Tier badges — Backend_Project's tier taxonomy styled with CTD's
+   color intent (ad-level → green, adset-scoped → blue, weaker → amber,
+   unmatched → gray). */
+.ai-tier {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.05rem 0.45rem;
+  border-radius: 0.25rem;
+  font-size: 0.65rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ai-tier-ad_direct      { background: var(--success-bg); color: var(--success-text); }
+.ai-tier-ad_name_match  { background: var(--success-bg); color: var(--success-text); }
+.ai-tier-adset_scoped   { background: var(--info-bg); color: var(--info-text); }
+.ai-tier-adset_only     { background: var(--warning-bg); color: var(--warning-text); }
+/* Edit Name Match: violet, deliberately distinct from the two blue
+   adset tiers -- it IS the adset branch, but resolved on a name the
+   ad no longer has, which is worth reading at a glance. */
+.ai-tier-edit_name_match{ background: var(--accent-purple-bg); color: var(--accent-purple); }
+.ai-tier-campaign_only  { background: var(--warning-bg); color: var(--warning-text); }
+.ai-tier-unmatched      { background: var(--bg-muted); color: var(--text-secondary); }
+.ai-tier-none           { background: var(--bg-muted); color: var(--text-tertiary); }
+
+.ai-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.05rem 0.35rem;
+  border-radius: 0.2rem;
+  font-size: 0.65rem;
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+}
+.ai-status.active { background: var(--success-bg); color: var(--success-text); }
+
+.ai-in-pill  { background: var(--info-bg); color: var(--info-text); }
+.ai-ex-pill  { background: var(--error-bg); color: var(--error-text); }
+
+/* Creative Testing asset inspector.
+   The table is column-driven and can carry 65 columns, so it must size
+   to its CONTENT and let the wrapper scroll. Without nowrap the browser
+   compresses cells to fit the container and every extra column squeezes
+   the rest -- asset ids wrapped across three lines and category labels
+   broke mid-phrase. Cells that hold free text set their own max-width
+   and truncate instead. */
+.ct-asset-table thead th,
+.ct-asset-table tbody td {
+  white-space: nowrap;
+}
+
+
+/* ---------------------------------------------------------------------------
+ * The draft theme. Same token names, the new look: a white ground, neutral
+ * hairlines and standard status colours. Meaning is untouched -- success is
+ * still green, a fired rule is still red -- so every badge, tile and heat
+ * cell keeps its colour coding.
+ * --------------------------------------------------------------------------- */
+:root {
+  --background: #ffffff;  --foreground: #0a0a0a;
+  --bg-base: #ffffff;     --bg-surface: #fafafa;  --bg-white: #ffffff;  --bg-muted: #f5f5f5;
+  --text-primary: #0a0a0a; --text-secondary: #525252; --text-tertiary: #737373; --text-link: #1d4ed8;
+  --border-primary: #e5e5e5; --border-soft: #f0f0f0; --border-mid: #d4d4d4;
+  --accent-yellow: #2563eb; --accent-yellow-hover: #1d4ed8; --accent-yellow-bg: #eff6ff; --accent-amber: #b45309;
+  --success-text: #15803d; --success-mid: #16a34a; --success-bg: #f0fdf4;
+  --warning-text: #a16207; --warning-mid: #d97706; --warning-bg: #fefce8; --warning-border: #fde68a;
+  --error-text: #b91c1c;   --error-mid: #dc2626;   --error-bg: #fef2f2;
+  --info-text: #1d4ed8;    --info-mid: #2563eb;    --info-bg: #eff6ff;
+  --accent-purple: #7c3aed; --accent-purple-bg: #f5f3ff;
+  --accent-pink: #be185d;   --accent-pink-bg: #fdf2f8;
+  --accent-indigo: #4338ca; --accent-indigo-bg: #eef2ff;
+}
+/* Figures in the interface face, aligned by tabular numerals, not a mono face. */
+.tabular-nums { font-family: inherit; font-variant-numeric: tabular-nums; }
+body { font-variant-numeric: tabular-nums; }
+
+/* Raw tables inside a section read like ReUI's data grid. :where() keeps the
+ * specificity at zero, so any class a section puts on a cell still wins. */
+main :where(table) { border-collapse: separate; border-spacing: 0; }
+main :where(thead th) { background: var(--bg-surface); color: var(--text-secondary); font-weight: 500; }
+main :where(tbody tr:hover > td) { background-color: color-mix(in srgb, var(--bg-surface) 70%, transparent); }
