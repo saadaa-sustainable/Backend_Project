@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Segmented } from "./SectionChrome";
 import { ApiError, fetchCpisLandingPages, type ProductLandingResponse, type ProductLandingRow } from "@/lib/api";
 
 const inr = (v: number) => `₹${Math.round(v).toLocaleString("en-IN")}`;
@@ -131,18 +132,10 @@ export function CpisLandingPages({ masterSku }: { masterSku: string }) {
       </div>
       <div className="flex flex-wrap items-center gap-2 border-b border-border-primary bg-bg-base px-5 py-2.5">
         <span className="text-[10px] font-semibold uppercase tracking-wider text-text-tertiary">Page type</span>
-        <div className="flex overflow-hidden rounded-md border border-border-primary" role="tablist" aria-label="Page type">
-          {(["All", ...byType.map((g) => g.type)] as const).map((t) => {
-            const n = t === "All" ? data.pages.length : byType.find((g) => g.type === t)!.rows.length;
-            return (
-              <button key={t} role="tab" aria-selected={only === t} onClick={() => setOnly(t)}
-                      className={`px-3 py-1 text-[12px] font-medium transition-colors ${
-                        only === t ? "bg-text-primary text-white" : "bg-white text-text-secondary hover:bg-bg-surface hover:text-text-primary"}`}>
-                {t === "All" ? "All" : `${t} pages`} ({n})
-              </button>
-            );
-          })}
-        </div>
+        <Segmented
+          options={[{ value: "All", label: `All (${data.pages.length})` },
+                    ...byType.map((g) => ({ value: g.type as string, label: `${g.type} pages (${g.rows.length})` }))]}
+          value={only} onChange={(v) => setOnly(v as "All" | PageType)} />
         <span className="text-[11px] text-text-tertiary">Collection = a list of products · Product = one product&apos;s page · Other = home page and the rest</span>
       </div>
       <div className="flex-1 overflow-auto">
