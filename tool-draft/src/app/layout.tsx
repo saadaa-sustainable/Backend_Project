@@ -3,6 +3,9 @@ import { Inter, Geist } from "next/font/google";
 import { DirectionProvider } from "@/components/foundations/direction/direction";
 import "@/styles/globals.css";
 import { cn } from "@/lib/utils";
+import { PageShell } from "@/components/PageShell";
+import { Shell } from "@/components/Shell";
+import { SelectionProvider } from "@/lib/SelectionContext";
 
 const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 
@@ -16,8 +19,12 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en-IN" dir="ltr" className={cn("h-full", "antialiased", inter.variable, "font-sans", geist.variable)}>
-      <body className="min-h-full bg-background-full">
-        <DirectionProvider locale="en-IN">{children}</DirectionProvider>
+      <body className="h-full bg-bg-base font-sans text-text-primary">
+        <DirectionProvider locale="en-IN">
+          <SelectionProvider>
+            <Shell><PageShell>{children}</PageShell></Shell>
+          </SelectionProvider>
+        </DirectionProvider>
       </body>
     </html>
   );
