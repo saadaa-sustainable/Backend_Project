@@ -13,7 +13,6 @@ const day = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("en-
 // Decision status by meaning: a call, a hold, or not enough to say.
 const STATUS: Record<string, string> = {
   Recommended: "bg-success-bg text-success-text",
-  "One destination": "bg-info-bg text-info-text",
   "No clear winner": "bg-warning-bg text-warning-text",
   "Insufficient data": "bg-bg-muted text-text-secondary",
 };
@@ -42,7 +41,10 @@ const td = "whitespace-nowrap px-3 py-2.5 text-right font-mono text-[12px] tabul
 
 function Row({ r, kind }: { r: ProductLandingRow; kind: "total" | "group" | "page" | "exception" }) {
   const cpa = div(r.spend, r.purchases), roas = div(r.value, r.spend);
+  const [open, setOpen] = useState(false);
+  const ads = r.ad_list ?? [], canOpen = kind !== "total" && kind !== "group" && ads.length > 0;
   return (
+    <>
     <tr className={`border-b border-border-soft ${kind === "total" ? "bg-bg-surface font-semibold" : kind === "group" ? "bg-bg-base font-semibold" : kind === "exception" ? "text-text-tertiary" : ""}`}>
       <td className="whitespace-nowrap py-2.5 pl-4 pr-1 text-left font-mono text-[12px] tabular-nums"
           title={kind === "page" && !r.rank ? "Not ranked: under the landing page views or purchases a page needs" : undefined}>
@@ -50,8 +52,11 @@ function Row({ r, kind }: { r: ProductLandingRow; kind: "total" | "group" | "pag
       </td>
       <td className={`min-w-[320px] max-w-[440px] py-2.5 pr-4 text-left text-[12px] ${kind === "page" ? "pl-4" : "pl-2"}`}>
         {kind === "page"
-          ? <a href={`https://saadaa.in${r.page}`} target="_blank" rel="noreferrer" className="break-all font-mono underline decoration-border-primary underline-offset-2 hover:decoration-text-primary">{r.page}</a>
-          : <span>{kind === "total" ? `${r.page} · all ads` : r.page}</span>}
+          ? <><button type="button" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} the ads for ${r.page}`} onClick={() => setOpen((v) => !v)}
+                      className="mr-1.5 inline-block w-3 text-text-secondary hover:text-text-primary">{open ? "▾" : "▸"}</button><a href={`https://saadaa.in${r.page}`} target="_blank" rel="noreferrer" className="break-all font-mono underline decoration-border-primary underline-offset-2 hover:decoration-text-primary">{r.page}</a></>
+          : canOpen
+            ? <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="text-left hover:text-text-primary">{open ? "▾" : "▸"} {r.page}</button>
+            : <span>{kind === "total" ? `${r.page} · all ads` : r.page}</span>}
       </td>
       <td className={td}>{num(r.ads)}</td>
       <td className={td}>{inr(r.spend)}</td>
@@ -64,9 +69,38 @@ function Row({ r, kind }: { r: ProductLandingRow; kind: "total" | "group" | "pag
       <td className={td}>{cpa === null ? "—" : inr(cpa)}</td>
       <td className={td}>{roas === null ? "—" : `${roas.toFixed(2)}x`}</td>
       <td className="whitespace-nowrap px-3 py-2.5 text-left text-[11px]">
-        {kind === "exception" ? "Not compared" : r.standing || (kind === "total" || kind === "group" ? "" : "Compared")}
+        {kind === "exception" ? "Not compared"
+          : r.standing === "Recommended" ? <span className="rounded-full bg-success-bg px-2 py-0.5 font-semibold text-success-text">Recommended</span>
+          : r.standing}
       </td>
     </tr>
+    {open && canOpen && (
+      <tr className="border-b border-border-soft bg-bg-base">
+        <td />
+        <td colSpan={12} className="px-4 py-3 text-[12px]">
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <div>
+              <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.07em] text-text-tertiary">Contributing ads · {ads.length}</div>
+              <ul className="max-h-56 overflow-auto">
+                {ads.map((a) => (
+                  <li key={a.ad_id} className="flex items-baseline justify-between gap-3 border-b border-border-soft py-1 last:border-b-0">
+                    <span className="min-w-0 break-all">{a.ad_name ?? "(no name)"} <span className="font-mono text-[11px] text-text-tertiary">{a.ad_id}</span></span>
+                    <span className="shrink-0 font-mono tabular-nums text-text-secondary">{inr(a.spend)} · {num(a.purchases)} purchases</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.07em] text-text-tertiary">Additional metrics</div>
+              <p className="font-mono tabular-nums text-text-secondary">{num(r.impressions)} impressions · {inr(r.value)} purchase value</p>
+              <p className="font-mono tabular-nums text-text-secondary">{pct(div(r.lpv, r.outbound_clicks))} LPV / click · {pct(div(r.atc, r.lpv))} cart / LPV</p>
+              <p className="font-mono tabular-nums text-text-secondary">{pct(div(r.checkouts, r.atc))} checkout / cart · {pct(div(r.purchases, r.checkouts))} purchase / checkout</p>
+            </div>
+          </div>
+        </td>
+      </tr>
+    )}
+    </>
   );
 }
 
@@ -99,13 +133,12 @@ export function CpisLandingPages({ masterSku }: { masterSku: string }) {
         <div className="flex min-w-0 flex-col gap-1.5">
           <span className={`w-fit rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${STATUS[d.status] ?? STATUS["Insufficient data"]}`}>{d.status}</span>
           <p className="text-[15px] font-semibold leading-snug text-text-primary">
-            {d.status === "Recommended" ? <>Send this product&apos;s ads to <span className="break-all font-mono">{d.page}</span></>
-              : d.status === "One destination" ? <>Every ad already goes to <span className="break-all font-mono">{d.page}</span></>
-              : d.status === "No clear winner" ? "No page is clearly better yet"
-              : "Not enough data to pick a page yet"}
+            {d.status === "Recommended" ? <>Use <span className="break-all font-mono">{d.page}</span> for {data.master_sku}</>
+              : d.status === "No clear winner" ? "Test the two leading landing pages"
+              : "Collect more purchase data"}
           </p>
           <p className="text-[12px] leading-relaxed text-text-secondary">{d.reason}</p>
-          {top && d.status !== "Recommended" && d.status !== "One destination" && (
+          {top && d.status !== "Recommended" && (
             <p className="text-[12px] leading-relaxed text-text-secondary">
               Most of the spend, {share(top.spend)}, goes to <span className="break-all font-mono text-text-primary">{top.page}</span>
               {top.purchases > 0 && <> at {inr(top.spend / top.purchases)} a purchase</>}.
