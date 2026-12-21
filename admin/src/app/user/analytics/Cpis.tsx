@@ -69,8 +69,11 @@ const CONTENT_COLS: [string, string, keyof ContentPipelineSku][] = [
   ["Live in ads", "Assets of this product running in an ad", "live_in_ads"],
 ];
 
+/** Columns that come before Untested Video, where the content columns go. */
+const PRE_CONTENT = 13;
+
 /** `content`: the content project's counts per product. When given, nine
- *  columns of videos, graphics and briefs are added at the end of the table. */
+ *  columns of briefs, videos and graphics are added before the untested columns. */
 export function Cpis({ content }: { content?: Record<string, ContentPipelineSku> } = {}) {
   // Single-view CPIS (2026-08-31 simplification per user direction):
   // SKU code as the base, matched against ad_name via word-boundary
@@ -839,7 +842,15 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
                     columns with a white background, so once the table
                     was scrolled it sat on top of the three labels and
                     painted them out. */}
-                <th colSpan={spendMatchMode === "ad_name" ? 28 : 27} />
+                {content ? (
+                  <>
+                    <th colSpan={PRE_CONTENT} />
+                    <th colSpan={CONTENT_COLS.length} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
+                      Content pipeline
+                    </th>
+                    <th colSpan={(spendMatchMode === "ad_name" ? 28 : 27) - PRE_CONTENT} className="border-l border-border-soft" />
+                  </>
+                ) : <th colSpan={spendMatchMode === "ad_name" ? 28 : 27} />}
                 <th colSpan={6} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
                   Whole orders
                 </th>
@@ -850,11 +861,6 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
                   Other products in those orders
                 </th>
                 <th colSpan={10} />
-                {content && (
-                  <th colSpan={CONTENT_COLS.length} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
-                    Content pipeline
-                  </th>
-                )}
               </tr>
               <tr className="whitespace-nowrap border-b border-border-primary text-[10px] font-semibold uppercase tracking-wider text-text-tertiary">
                 {/* PRODUCT group (sticky). SKU Code is pinned to a
@@ -915,6 +921,9 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
                     code) -- kept as a column so the schema stays stable
                     if we route influencer -> SKU via a different signal
                     later. */}
+                {content && CONTENT_COLS.map(([h, title], i) => (
+                  <th key={h} title={title} className={`px-3 py-3 text-right ${i === 0 ? "border-l border-border-soft" : ""}`}>{h}</th>
+                ))}
                 <th className="border-l border-border-soft px-3 py-3 text-right"
                     title="Videos briefed and produced but never run in a Meta ad. Grouped to this SKU via the planning-nomenclature prefix.">
                   Untested<br />Video
@@ -1109,9 +1118,6 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
                     above cover the "how much of the range can I sell"
                     question; per-size drill-down should live in a modal
                     if needed later. */}
-                {content && CONTENT_COLS.map(([h, title], i) => (
-                  <th key={h} title={title} className={`px-3 py-3 text-right ${i === 0 ? "border-l border-border-soft" : ""}`}>{h}</th>
-                ))}
               </tr>
             </thead>
             <tbody>
@@ -1203,6 +1209,14 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
                       "—"
                     )}
                   </td>
+                  {content && CONTENT_COLS.map(([h, , k], i) => {
+                    const v = content[row.master_sku]?.[k];
+                    return (
+                      <td key={h} className={`px-3 py-2.5 text-right font-mono text-[12px] ${i === 0 ? "border-l border-border-soft" : ""}`}>
+                        {v ? <span className="text-text-primary">{v}</span> : <span className="text-text-tertiary">—</span>}
+                      </td>
+                    );
+                  })}
                   {/* Untested-asset counts. Zero rendered as a muted dash
                       so backlog SKUs stand out visually. */}
                   <td className="border-l border-border-soft px-3 py-2.5 text-right font-mono text-[12px]">
@@ -1439,14 +1453,6 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
                   <td className="px-3 py-2.5 text-right font-mono text-[12px]">
                     <OosCell value={row.oos_days_30} outOf={30} />
                   </td>
-                  {content && CONTENT_COLS.map(([h, , k], i) => {
-                    const v = content[row.master_sku]?.[k];
-                    return (
-                      <td key={h} className={`px-3 py-2.5 text-right font-mono text-[12px] ${i === 0 ? "border-l border-border-soft" : ""}`}>
-                        {v ? <span className="text-text-primary">{v}</span> : <span className="text-text-tertiary">—</span>}
-                      </td>
-                    );
-                  })}
                 </tr>
               ))}
               {rows.length === 0 && (
