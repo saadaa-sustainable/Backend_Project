@@ -45,6 +45,18 @@ _MASTER = [f"master_{m}_{w}" for m in ("orders", "units", "doh", "ad_spend",
 _MASTER += [f"master_launch_{m}_{w}" for w in ("7d", "15d", "30d")
             for m in ("sales", "received", "str")]
 
+#: product_coverage's counts per product, kept in this database too.
+MIRROR_COLS = ("campaigns", "briefs", "briefs_approved", "briefs_waiting", "videos", "videos_planned",
+               "videos_shot", "videos_edited", "graphics", "graphics_approved", "live_in_ads")
+MIRROR_DDL = f"""
+CREATE TABLE IF NOT EXISTS public.content_pipeline_sku (
+    product_code text PRIMARY KEY,
+    {', '.join(f'{c} integer NOT NULL DEFAULT 0' for c in MIRROR_COLS)},
+    synced_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.content_pipeline_sku ENABLE ROW LEVEL SECURITY;
+"""
+
 SQL = f"""
 SELECT master_sku AS product_code,
        MAX(belonging_family) AS belonging_family,
@@ -101,6 +113,17 @@ def main() -> int:
     if args.dry_run:
         print(rows[0])
         return 0
+
+    # The content counts, mirrored here so the CPIS dashboard can read them
+    # from its own database: the web server holds no key to the content project.
+    with connect(autocommit=False) as conn, conn.cursor() as cur:
+        cur.execute(MIRROR_DDL)
+        cur.execute("TRUNCATE public.content_pipeline_sku")
+        cur.executemany(
+            f"INSERT INTO public.content_pipeline_sku (product_code, {', '.join(MIRROR_COLS)}) "
+            f"VALUES (%s, {', '.join(['%s'] * len(MIRROR_COLS))})",
+            [(c["product_code"], *[c.get(k) or 0 for k in MIRROR_COLS]) for c in coverage])
+        conn.commit()
 
     # product_coverage grows columns without notice, and PostgREST rejects
     # the whole write over one it does not know. Send what ad_pipeline has

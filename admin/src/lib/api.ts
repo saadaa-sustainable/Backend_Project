@@ -4210,3 +4210,13 @@ export interface ProductLandingResponse {
 export function fetchCpisLandingPages(masterSku: string): Promise<ProductLandingResponse> {
   return request<ProductLandingResponse>(`/admin/analytics/cpis/${encodeURIComponent(masterSku)}/landing-pages`);
 }
+
+// ── CPIS: videos, graphics and briefs per product, from the content project ──
+export interface ContentPipelineSku {
+  campaigns: number; briefs: number; briefs_approved: number; briefs_waiting: number;
+  videos: number; videos_planned: number; videos_shot: number; videos_edited: number;
+  graphics: number; graphics_approved: number; live_in_ads: number;
+}
+export function fetchCpisContentPipeline(): Promise<Record<string, ContentPipelineSku>> {
+  return request(`/admin/analytics/cpis-content-pipeline`);
+}

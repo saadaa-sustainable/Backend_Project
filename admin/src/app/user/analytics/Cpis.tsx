@@ -24,6 +24,7 @@ import { TableSkeleton } from "./TableSkeleton";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { SectionHeader, FilterRule, FilterCell, FieldLabel, Segmented, filterControlClass } from "./SectionChrome";
 import { CpisLandingPages } from "./CpisLandingPages";
+import type { ContentPipelineSku } from "@/lib/api";
 import { CATEGORICAL_PALETTE } from "@/lib/theme";
 import { MarkChevron } from "./Pictograms";
 import { ExportButton } from "@/components/ExportButton";
@@ -55,14 +56,29 @@ const UTM_SORT_OPTIONS: { value: CpisUtmSort; label: string }[] = [
 /** Shade for columns whose source no longer refreshes on its own. */
 const STALE_COL = "bg-bg-muted";
 
-export function Cpis() {
+/** Content columns appended to the table: [header, hover text, field]. */
+const CONTENT_COLS: [string, string, keyof ContentPipelineSku][] = [
+  ["Briefs", "Graphic briefs raised for this product", "briefs"],
+  ["Briefs approved", "Briefs approved", "briefs_approved"],
+  ["Videos", "Videos in the content pipeline for this product", "videos"],
+  ["Planned", "Videos planned", "videos_planned"],
+  ["Shot", "Videos shot", "videos_shot"],
+  ["Edited", "Videos edited", "videos_edited"],
+  ["Graphics", "Graphics made for this product", "graphics"],
+  ["Graphics approved", "Graphics approved", "graphics_approved"],
+  ["Live in ads", "Assets of this product running in an ad", "live_in_ads"],
+];
+
+/** `content`: the content project's counts per product. When given, nine
+ *  columns of videos, graphics and briefs are added at the end of the table. */
+export function Cpis({ content }: { content?: Record<string, ContentPipelineSku> } = {}) {
   // Single-view CPIS (2026-08-31 simplification per user direction):
   // SKU code as the base, matched against ad_name via word-boundary
   // regex. UTM-based attribution is dropped from this view -- it will
   // return only when we add per-color-variant attribution, since UTM
   // is the only way to distinguish "Black variant of SDCP" from "White
   // variant of SDCP" (ad_name matching is master-SKU-level only).
-  return <CpisView />;
+  return <CpisView content={content} />;
 }
 
 /** Money formatting for INR — compact (₹1.2L / ₹3.4Cr) so tiles/columns
@@ -311,7 +327,7 @@ function RoasChip({ roas }: { roas: number | null | undefined }) {
   );
 }
 
-function CpisView() {
+function CpisView({ content }: { content?: Record<string, ContentPipelineSku> }) {
   // State, not a constant. The three presets that have a pre-computed
   // rollup (cpis_by_sku_utm) set this and CLEAR the dates, so they read
   // the whole-period table the CPIS spec asks for. Every other preset
@@ -834,6 +850,11 @@ function CpisView() {
                   Other products in those orders
                 </th>
                 <th colSpan={10} />
+                {content && (
+                  <th colSpan={CONTENT_COLS.length} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
+                    Content pipeline
+                  </th>
+                )}
               </tr>
               <tr className="whitespace-nowrap border-b border-border-primary text-[10px] font-semibold uppercase tracking-wider text-text-tertiary">
                 {/* PRODUCT group (sticky). SKU Code is pinned to a
@@ -1088,6 +1109,9 @@ function CpisView() {
                     above cover the "how much of the range can I sell"
                     question; per-size drill-down should live in a modal
                     if needed later. */}
+                {content && CONTENT_COLS.map(([h, title], i) => (
+                  <th key={h} title={title} className={`px-3 py-3 text-right ${i === 0 ? "border-l border-border-soft" : ""}`}>{h}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -1415,11 +1439,19 @@ function CpisView() {
                   <td className="px-3 py-2.5 text-right font-mono text-[12px]">
                     <OosCell value={row.oos_days_30} outOf={30} />
                   </td>
+                  {content && CONTENT_COLS.map(([h, , k], i) => {
+                    const v = content[row.master_sku]?.[k];
+                    return (
+                      <td key={h} className={`px-3 py-2.5 text-right font-mono text-[12px] ${i === 0 ? "border-l border-border-soft" : ""}`}>
+                        {v ? <span className="text-text-primary">{v}</span> : <span className="text-text-tertiary">—</span>}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={49} className="px-4 py-6 text-center text-text-secondary">
+                  <td colSpan={49 + (content ? CONTENT_COLS.length : 0)} className="px-4 py-6 text-center text-text-secondary">
                     No SKUs match these filters.
                   </td>
                 </tr>

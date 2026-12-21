@@ -1,0 +1,31 @@
+/* The DAM's design tokens (content-workflow-optimizer, app/globals.css), mapped onto
+   this app's token names so CPIS takes the DAM's look on /cpis without a second
+   copy of the component. Scoped to .dam-theme: the Analytics dashboard is untouched. */
+.dam-theme {
+  --background: #FAF8F5; --foreground: #161513;
+  --bg-base: #FAF8F5; --bg-surface: #F5F1EC; --bg-white: #FFFFFF; --bg-muted: #F0EDE6;
+  --text-primary: #161513; --text-secondary: #494640; --text-tertiary: #6E695E; --text-link: #161513;
+  --border-primary: #E7E2D2; --border-soft: #EFEAE0; --border-mid: #C9C2AE;
+  --success-text: #4F7C4D; --success-bg: #ECF1E9; --warning-text: #8C5A2B; --info-text: #355C7A;
+  --error-text: #C0392B; --error-mid: #C0392B;
+  --font-plex-sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-plex-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  font-family: var(--font-plex-sans);
+  color: var(--text-primary);
+}
+/* The DAM page banner (app/page-banner.css). */
+.dam-theme .dam-banner {
+  margin-bottom: 14px; padding: 18px 24px; border: 1px solid #efe2bc; border-radius: 22px;
+  background: radial-gradient(120% 190% at 0% 0%, #fff8dc 0%, #fffbee 45%, #fffdf8 100%);
+  box-shadow: 0 16px 36px -32px rgba(65, 47, 20, 0.28);
+}
+.dam-theme .dam-kicker { margin: 0 0 9px; color: #8c5a2b; font-size: 11px; font-weight: 600; letter-spacing: 0.13em; text-transform: uppercase; }
+.dam-theme .dam-banner h1 { margin: 0; font-size: clamp(24px, 2.5vw, 32px); font-weight: 600; line-height: 1.12; letter-spacing: -0.026em; }
+.dam-theme .dam-lead { margin: 7px 0 0; color: #494640; font-size: 13px; line-height: 1.45; }
+/* The DAM rounds its cards (14px) and inner blocks (10px); this app draws them square. */
+.dam-theme .border.bg-bg-white, .dam-theme .border.bg-white, .dam-theme .overflow-x-auto.border { border-radius: 14px; }
+.dam-theme [role="dialog"] > div { border-radius: 14px; }
+.dam-theme select, .dam-theme input, .dam-theme button { border-radius: 8px; }
+/* The DAM's accent: the selected control is black with the yellow ring on focus. */
+.dam-theme :focus-visible { outline: 2px solid #F0C61E; outline-offset: 2px; }
+.dam-theme thead th { background: #F6F3F1; }
