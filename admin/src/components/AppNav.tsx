@@ -11,5 +11,7 @@ import { UserNav } from "./UserNav";
 // <main> slots.
 export function AppNav() {
   const pathname = usePathname();
+  // /cpis is CPIS on its own page: no sidebar.
+  if (pathname?.startsWith("/cpis")) return null;
   return pathname?.startsWith("/user") ? <UserNav /> : <Nav />;
 }
