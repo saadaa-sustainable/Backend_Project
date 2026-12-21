@@ -848,7 +848,7 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
                     <th colSpan={CONTENT_COLS.length} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
                       Content pipeline
                     </th>
-                    <th colSpan={(spendMatchMode === "ad_name" ? 28 : 27) - PRE_CONTENT} className="border-l border-border-soft" />
+                    <th colSpan={(spendMatchMode === "ad_name" ? 28 : 27) - PRE_CONTENT - 1} className="border-l border-border-soft" />
                   </>
                 ) : <th colSpan={spendMatchMode === "ad_name" ? 28 : 27} />}
                 <th colSpan={6} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
@@ -952,10 +952,13 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
                     title="Influencer posts that have run but spent nothing in the picked window. This column CAN be attributed to a SKU where the untested one cannot: a tested post has an ad, and the ad name carries the SKU.">
                   Idle<br />Influencer
                 </th>
-                <th className="border-l border-border-soft px-3 py-3 text-right"
-                    title="Creative-testing cadence rule: 1 new creative per week per 1L of weekly ad spend. So a SKU burning 5L / week needs 5 fresh tests. Derived from windowed name-matched spend normalised to a 7-day rate. Compare against the two Untested columns to the left to see if the backlog covers next week's requirement.">
-                  Req.<br />Creatives/wk
-                </th>
+                {/* Not on the standalone dashboard (`content` given): removed there by request. */}
+                {!content && (
+                  <th className="border-l border-border-soft px-3 py-3 text-right"
+                      title="Creative-testing cadence rule: 1 new creative per week per 1L of weekly ad spend. So a SKU burning 5L / week needs 5 fresh tests. Derived from windowed name-matched spend normalised to a 7-day rate. Compare against the two Untested columns to the left to see if the backlog covers next week's requirement.">
+                    Req.<br />Creatives/wk
+                  </th>
+                )}
                 <th className="px-3 py-3 text-right" title="Current daily burn: spend on ads named for this product over the last 7 days with data, divided by 7. Paused ads count for the days they ran. Ads with no product code in their name are not included.">Spend/Day</th>
                 <th className="px-3 py-3 text-right" title="Daily spend sparkline for the picked window + % change vs. the previous same-length period. Green ≥ +5%, amber ±5%, red ≤ -5%.">Spend Trend</th>
                 {/* Named-ad spend only. In utm_id mode this cell used to
@@ -1238,13 +1241,15 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
                   <td className="px-3 py-2.5 text-right font-mono text-[12px]">
                     <IdleCell n={row.tested_idle_influencer_ct} />
                   </td>
-                  <td className="border-l border-border-soft px-3 py-2.5 text-right font-mono text-[12px]">
-                    <RequiredCreativesCell
-                      required={row.required_creatives_per_week}
-                      weeklySpend={row.weekly_ad_spend}
-                      backlog={(row.untested_video_ct ?? 0) + (row.untested_graphic_ct ?? 0)}
-                    />
-                  </td>
+                  {!content && (
+                    <td className="border-l border-border-soft px-3 py-2.5 text-right font-mono text-[12px]">
+                      <RequiredCreativesCell
+                        required={row.required_creatives_per_week}
+                        weeklySpend={row.weekly_ad_spend}
+                        backlog={(row.untested_video_ct ?? 0) + (row.untested_graphic_ct ?? 0)}
+                      />
+                    </td>
+                  )}
                   <td className="px-3 py-2.5 text-right font-mono text-[12px] text-text-primary">
                     {fmtINRFull(row.active_spend_per_day)}
                   </td>
@@ -1457,7 +1462,7 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
               ))}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={49 + (content ? CONTENT_COLS.length : 0)} className="px-4 py-6 text-center text-text-secondary">
+                  <td colSpan={49 + (content ? CONTENT_COLS.length - 1 : 0)} className="px-4 py-6 text-center text-text-secondary">
                     No SKUs match these filters.
                   </td>
                 </tr>
