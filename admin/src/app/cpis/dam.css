@@ -29,3 +29,18 @@
 /* The DAM's accent: the selected control is black with the yellow ring on focus. */
 .dam-theme :focus-visible { outline: 2px solid #F0C61E; outline-offset: 2px; }
 .dam-theme thead th { background: #F6F3F1; }
+/* The "how it is attributed" button and its dialog. */
+.dam-theme .dam-banner-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
+.dam-theme .dam-info-btn { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid #E7E2D2; background: #fff; color: #161513; font-size: 13px; font-weight: 500; cursor: pointer; }
+.dam-theme .dam-info-btn:hover { border-color: #161513; }
+.dam-theme .dam-info-btn span { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 50%; background: #161513; color: #fff; font: italic 600 12px Georgia, serif; }
+.dam-theme .dam-how { width: min(680px, calc(100vw - 32px)); max-height: 86vh; margin: auto; padding: 0; border: 1px solid #E7E2D2; border-radius: 14px; background: #FFFDF9; color: #161513; }
+.dam-theme .dam-how::backdrop { background: rgba(22, 21, 19, 0.5); }
+.dam-theme .dam-how-body { padding: 24px 28px; font-size: 13px; line-height: 1.55; color: #494640; }
+.dam-theme .dam-how h2 { margin: 0 0 4px; font-size: 20px; font-weight: 600; color: #161513; letter-spacing: -0.02em; }
+.dam-theme .dam-how h3 { margin: 18px 0 4px; font-size: 13px; font-weight: 600; color: #161513; }
+.dam-theme .dam-how p { margin: 4px 0; }
+.dam-theme .dam-how ol, .dam-theme .dam-how ul { margin: 4px 0; padding-left: 20px; }
+.dam-theme .dam-how ol { list-style: decimal; } .dam-theme .dam-how ul { list-style: disc; }
+.dam-theme .dam-how li { margin: 3px 0; } .dam-theme .dam-how b { color: #161513; font-weight: 600; }
+.dam-theme .dam-how-close { margin-top: 18px; padding: 8px 16px; background: #161513; color: #fff; font-size: 13px; font-weight: 500; cursor: pointer; }
