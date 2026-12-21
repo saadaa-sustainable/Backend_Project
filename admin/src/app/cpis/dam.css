@@ -44,3 +44,47 @@
 .dam-theme .dam-how ol { list-style: decimal; } .dam-theme .dam-how ul { list-style: disc; }
 .dam-theme .dam-how li { margin: 3px 0; } .dam-theme .dam-how b { color: #161513; font-weight: 600; }
 .dam-theme .dam-how-close { margin-top: 18px; padding: 8px 16px; background: #161513; color: #fff; font-size: 13px; font-weight: 500; cursor: pointer; }
+
+/* ── The DAM's table, filter bar and cards (components/dashboard/dashboard.css: .dx-table, .pc-table, .dx-filterbar) ── */
+.dam-theme .overflow-x-auto.border, .dam-theme .overflow-auto.border { border: 1px solid #E6DDC8; border-radius: 18px; background: #FFFDF9; box-shadow: none; }
+.dam-theme table { border-collapse: separate; border-spacing: 0; font-size: 12px; }
+.dam-theme thead th { background: #FBF5E6; color: #8C5A2B; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; border-bottom: 1px solid #EADFC4; }
+/* Column names read in sentence case under a rule, as on the DAM's product coverage table. */
+.dam-theme thead tr:last-child th { text-transform: none; letter-spacing: 0; font-size: 11.5px; color: #494640; box-shadow: inset 0 3px 0 rgba(227, 211, 174, 0.78); padding-top: 10px; vertical-align: bottom; }
+.dam-theme tbody td { border-bottom: 1px dashed #ECE6D8; color: #161513; }
+.dam-theme tbody tr { border-bottom: 0; }
+.dam-theme tbody tr:hover td { background: #FFFBF0; }
+.dam-theme tbody td.sticky { background: #FFFDF9; }
+.dam-theme thead th.sticky { background: #FBF5E6; }
+.dam-theme .border-l { border-left-color: #EADFC4; }
+/* Filter bar and its controls. */
+.dam-theme .dam-banner + div > div:nth-child(2) { border-radius: 18px; }
+.dam-theme select, .dam-theme input[type="text"], .dam-theme input[type="search"], .dam-theme input:not([type]) { border-radius: 11px; }
+.dam-theme select:focus-visible, .dam-theme input:focus-visible { outline: none; border-color: #161513; box-shadow: 0 0 0 3px rgba(240, 198, 30, 0.45); }
+/* Figure tiles as DAM KPI cards. */
+.dam-theme .grid > .border.bg-bg-white { border-color: #E6DDC8; background: #FFFDF9; border-radius: 14px; }
+
+/* ── The attribution flowchart ── */
+.dam-theme .dam-how { width: min(860px, calc(100vw - 32px)); }
+.dam-theme .dam-flow { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 6px; }
+.dam-theme .dam-flow-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.dam-theme .dam-node { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border: 1.5px solid; border-radius: 12px; font-size: 12px; line-height: 1.4; }
+.dam-theme .dam-node b { font-size: 13px; }
+.dam-theme .dam-node span { color: #494640; }
+.dam-theme .dam-src  { background: #EAF1F6; border-color: #355C7A; }
+.dam-theme .dam-ask  { background: #FCF3CC; border-color: #D9B113; }
+.dam-theme .dam-good { background: #ECF1E9; border-color: #4F7C4D; }
+.dam-theme .dam-share { background: #EAF1F6; border-color: #355C7A; }
+.dam-theme .dam-warn { background: #FBEFE0; border-color: #B57514; }
+.dam-theme .dam-step { background: #F5F1EC; border-color: #C9C2AE; }
+.dam-theme .dam-out  { background: #161513; border-color: #161513; }
+.dam-theme .dam-out b { color: #F0C61E; } .dam-theme .dam-out span { color: #F6F3F1; }
+.dam-theme .dam-arrows { display: flex; justify-content: center; color: #6E695E; font-size: 16px; line-height: 1; }
+.dam-theme .dam-flow-two.dam-arrows { display: grid; justify-items: center; }
+.dam-theme .dam-branch { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+.dam-theme .dam-branch > div { display: flex; flex-direction: column; gap: 4px; }
+.dam-theme .dam-branch i { align-self: flex-start; padding: 1px 9px; border-radius: 999px; font-style: normal; font-size: 11px; font-weight: 600; }
+.dam-theme .dam-yes i { background: #ECF1E9; color: #4F7C4D; border: 1px solid #4F7C4D; }
+.dam-theme .dam-no i { background: #F6E3E4; color: #C0392B; border: 1px solid #C0392B; }
+.dam-theme .dam-down { align-self: center; color: #6E695E; font-size: 16px; }
+@media (max-width: 640px) { .dam-theme .dam-flow-two, .dam-theme .dam-branch { grid-template-columns: 1fr; } }
