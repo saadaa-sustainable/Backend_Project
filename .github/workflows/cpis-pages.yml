@@ -1,0 +1,57 @@
+name: CPIS dashboard (GitHub Pages)
+
+# Builds the standalone CPIS page (admin/src/app/cpis) as static files and
+# publishes it to GitHub Pages. The page reads the analytics API in the
+# browser, so the Pages address must be in EXTRA_APP_ORIGINS on the backend.
+on:
+  push:
+    branches: [master]
+    paths: ["admin/**", ".github/workflows/cpis-pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: cpis-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - name: Build the CPIS page only
+        working-directory: admin
+        env:
+          CPIS_PAGES: "1"
+          NEXT_PUBLIC_API_BASE_URL: https://backend-project-mlk9.onrender.com
+        run: |
+          npm ci
+          # A static site cannot hold the app's other routes (they need a
+          # server), so only the CPIS page is built.
+          cd src/app
+          find . -mindepth 1 -maxdepth 1 ! -name cpis ! -name user ! -name layout.tsx ! -name globals.css ! -name favicon.ico -exec rm -rf {} +
+          find user -mindepth 1 -maxdepth 1 ! -name analytics -exec rm -rf {} +
+          # Keep the analytics components CPIS imports, not the dashboard page itself.
+          rm -f user/analytics/page.tsx user/analytics/layout.tsx
+          cd ../..
+          npx next build
+          # The site's root sends people to the page.
+          echo '<!doctype html><meta charset="utf-8"><title>CPIS</title><meta http-equiv="refresh" content="0; url=./cpis/"><a href="./cpis/">CPIS dashboard</a>' > out/index.html
+          touch out/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: admin/out
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -24,6 +24,7 @@ import { TableSkeleton } from "./TableSkeleton";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { SectionHeader, FilterRule, FilterCell, FieldLabel, Segmented, filterControlClass } from "./SectionChrome";
 import { CpisLandingPages } from "./CpisLandingPages";
+import type { ContentPipelineSku } from "@/lib/api";
 import { CATEGORICAL_PALETTE } from "@/lib/theme";
 import { MarkChevron } from "./Pictograms";
 import { ExportButton } from "@/components/ExportButton";
@@ -55,14 +56,32 @@ const UTM_SORT_OPTIONS: { value: CpisUtmSort; label: string }[] = [
 /** Shade for columns whose source no longer refreshes on its own. */
 const STALE_COL = "bg-bg-muted";
 
-export function Cpis() {
+/** Content columns appended to the table: [header, hover text, field]. */
+const CONTENT_COLS: [string, string, keyof ContentPipelineSku][] = [
+  ["Briefs", "Graphic briefs raised for this product", "briefs"],
+  ["Briefs approved", "Briefs approved", "briefs_approved"],
+  ["Videos", "Videos in the content pipeline for this product", "videos"],
+  ["Planned", "Videos planned", "videos_planned"],
+  ["Shot", "Videos shot", "videos_shot"],
+  ["Edited", "Videos edited", "videos_edited"],
+  ["Graphics", "Graphics made for this product", "graphics"],
+  ["Graphics approved", "Graphics approved", "graphics_approved"],
+  ["Live in ads", "Assets of this product running in an ad", "live_in_ads"],
+];
+
+/** Columns that come before Untested Video, where the content columns go. */
+const PRE_CONTENT = 13;
+
+/** `content`: the content project's counts per product. When given, nine
+ *  columns of briefs, videos and graphics are added before the untested columns. */
+export function Cpis({ content }: { content?: Record<string, ContentPipelineSku> } = {}) {
   // Single-view CPIS (2026-08-31 simplification per user direction):
   // SKU code as the base, matched against ad_name via word-boundary
   // regex. UTM-based attribution is dropped from this view -- it will
   // return only when we add per-color-variant attribution, since UTM
   // is the only way to distinguish "Black variant of SDCP" from "White
   // variant of SDCP" (ad_name matching is master-SKU-level only).
-  return <CpisView />;
+  return <CpisView content={content} />;
 }
 
 /** Money formatting for INR — compact (₹1.2L / ₹3.4Cr) so tiles/columns
@@ -311,7 +330,7 @@ function RoasChip({ roas }: { roas: number | null | undefined }) {
   );
 }
 
-function CpisView() {
+function CpisView({ content }: { content?: Record<string, ContentPipelineSku> }) {
   // State, not a constant. The three presets that have a pre-computed
   // rollup (cpis_by_sku_utm) set this and CLEAR the dates, so they read
   // the whole-period table the CPIS spec asks for. Every other preset
@@ -823,7 +842,15 @@ function CpisView() {
                     columns with a white background, so once the table
                     was scrolled it sat on top of the three labels and
                     painted them out. */}
-                <th colSpan={spendMatchMode === "ad_name" ? 28 : 27} />
+                {content ? (
+                  <>
+                    <th colSpan={PRE_CONTENT} />
+                    <th colSpan={CONTENT_COLS.length} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
+                      Content pipeline
+                    </th>
+                    <th colSpan={(spendMatchMode === "ad_name" ? 28 : 27) - PRE_CONTENT - 1} className="border-l border-border-soft" />
+                  </>
+                ) : <th colSpan={spendMatchMode === "ad_name" ? 28 : 27} />}
                 <th colSpan={6} className="border-l border-border-soft px-3 pt-2 text-center text-text-secondary">
                   Whole orders
                 </th>
@@ -894,6 +921,9 @@ function CpisView() {
                     code) -- kept as a column so the schema stays stable
                     if we route influencer -> SKU via a different signal
                     later. */}
+                {content && CONTENT_COLS.map(([h, title], i) => (
+                  <th key={h} title={title} className={`px-3 py-3 text-right ${i === 0 ? "border-l border-border-soft" : ""}`}>{h}</th>
+                ))}
                 <th className="border-l border-border-soft px-3 py-3 text-right"
                     title="Videos briefed and produced but never run in a Meta ad. Grouped to this SKU via the planning-nomenclature prefix.">
                   Untested<br />Video
@@ -922,10 +952,13 @@ function CpisView() {
                     title="Influencer posts that have run but spent nothing in the picked window. This column CAN be attributed to a SKU where the untested one cannot: a tested post has an ad, and the ad name carries the SKU.">
                   Idle<br />Influencer
                 </th>
-                <th className="border-l border-border-soft px-3 py-3 text-right"
-                    title="Creative-testing cadence rule: 1 new creative per week per 1L of weekly ad spend. So a SKU burning 5L / week needs 5 fresh tests. Derived from windowed name-matched spend normalised to a 7-day rate. Compare against the two Untested columns to the left to see if the backlog covers next week's requirement.">
-                  Req.<br />Creatives/wk
-                </th>
+                {/* Not on the standalone dashboard (`content` given): removed there by request. */}
+                {!content && (
+                  <th className="border-l border-border-soft px-3 py-3 text-right"
+                      title="Creative-testing cadence rule: 1 new creative per week per 1L of weekly ad spend. So a SKU burning 5L / week needs 5 fresh tests. Derived from windowed name-matched spend normalised to a 7-day rate. Compare against the two Untested columns to the left to see if the backlog covers next week's requirement.">
+                    Req.<br />Creatives/wk
+                  </th>
+                )}
                 <th className="px-3 py-3 text-right" title="Current daily burn: spend on ads named for this product over the last 7 days with data, divided by 7. Paused ads count for the days they ran. Ads with no product code in their name are not included.">Spend/Day</th>
                 <th className="px-3 py-3 text-right" title="Daily spend sparkline for the picked window + % change vs. the previous same-length period. Green ≥ +5%, amber ±5%, red ≤ -5%.">Spend Trend</th>
                 {/* Named-ad spend only. In utm_id mode this cell used to
@@ -1179,6 +1212,14 @@ function CpisView() {
                       "—"
                     )}
                   </td>
+                  {content && CONTENT_COLS.map(([h, , k], i) => {
+                    const v = content[row.master_sku]?.[k];
+                    return (
+                      <td key={h} className={`px-3 py-2.5 text-right font-mono text-[12px] ${i === 0 ? "border-l border-border-soft" : ""}`}>
+                        {v ? <span className="text-text-primary">{v}</span> : <span className="text-text-tertiary">—</span>}
+                      </td>
+                    );
+                  })}
                   {/* Untested-asset counts. Zero rendered as a muted dash
                       so backlog SKUs stand out visually. */}
                   <td className="border-l border-border-soft px-3 py-2.5 text-right font-mono text-[12px]">
@@ -1200,13 +1241,15 @@ function CpisView() {
                   <td className="px-3 py-2.5 text-right font-mono text-[12px]">
                     <IdleCell n={row.tested_idle_influencer_ct} />
                   </td>
-                  <td className="border-l border-border-soft px-3 py-2.5 text-right font-mono text-[12px]">
-                    <RequiredCreativesCell
-                      required={row.required_creatives_per_week}
-                      weeklySpend={row.weekly_ad_spend}
-                      backlog={(row.untested_video_ct ?? 0) + (row.untested_graphic_ct ?? 0)}
-                    />
-                  </td>
+                  {!content && (
+                    <td className="border-l border-border-soft px-3 py-2.5 text-right font-mono text-[12px]">
+                      <RequiredCreativesCell
+                        required={row.required_creatives_per_week}
+                        weeklySpend={row.weekly_ad_spend}
+                        backlog={(row.untested_video_ct ?? 0) + (row.untested_graphic_ct ?? 0)}
+                      />
+                    </td>
+                  )}
                   <td className="px-3 py-2.5 text-right font-mono text-[12px] text-text-primary">
                     {fmtINRFull(row.active_spend_per_day)}
                   </td>
@@ -1419,7 +1462,7 @@ function CpisView() {
               ))}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={49} className="px-4 py-6 text-center text-text-secondary">
+                  <td colSpan={49 + (content ? CONTENT_COLS.length - 1 : 0)} className="px-4 py-6 text-center text-text-secondary">
                     No SKUs match these filters.
                   </td>
                 </tr>

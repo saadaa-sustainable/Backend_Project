@@ -18,6 +18,11 @@ const nextConfig: NextConfig = {
    *  change did not apply". Development only; the production build
    *  ignores this. */
   allowedDevOrigins: ["127.0.0.1", "localhost"],
+  // CPIS_PAGES=1 builds the standalone CPIS page as static files for GitHub
+  // Pages (.github/workflows/cpis-pages.yml), served under the repo's name.
+  ...(process.env.CPIS_PAGES === "1"
+    ? { output: "export" as const, basePath: "/Backend_Project", trailingSlash: true, images: { unoptimized: true } }
+    : {}),
 };
 
 export default nextConfig;

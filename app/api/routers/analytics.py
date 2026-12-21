@@ -17864,3 +17864,28 @@ async def get_cpis_landing_pages(
         rules={"min_lpv": landing_decision.MIN_LPV, "min_purchases": landing_decision.MIN_PURCHASES,
                "min_coverage": landing_decision.MIN_COVERAGE, "min_cpa_lead": landing_decision.MIN_CPA_LEAD,
                "min_roas_share": landing_decision.MIN_ROAS_SHARE})
+
+
+# ── CPIS: the content project's counts per product (videos, graphics, briefs) ──
+
+class ContentPipelineSku(BaseModel):
+    campaigns: int
+    briefs: int
+    briefs_approved: int
+    briefs_waiting: int
+    videos: int
+    videos_planned: int
+    videos_shot: int
+    videos_edited: int
+    graphics: int
+    graphics_approved: int
+    live_in_ads: int
+
+
+@router.get("/cpis-content-pipeline", response_model=dict[str, ContentPipelineSku])
+@cached_analytics(until_nightly=True)
+async def get_cpis_content_pipeline(session: SessionDep) -> dict[str, ContentPipelineSku]:
+    """Videos, graphics and briefs per product, mirrored nightly from the
+    content project's product_coverage by scripts/sync_ad_pipeline.py."""
+    rows = (await session.execute(text("SELECT * FROM public.content_pipeline_sku"))).mappings().all()
+    return {r["product_code"]: ContentPipelineSku(**{k: r[k] for k in ContentPipelineSku.model_fields}) for r in rows}

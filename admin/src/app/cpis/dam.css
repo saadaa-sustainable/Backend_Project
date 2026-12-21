@@ -1,0 +1,90 @@
+/* The DAM's design tokens (content-workflow-optimizer, app/globals.css), mapped onto
+   this app's token names so CPIS takes the DAM's look on /cpis without a second
+   copy of the component. Scoped to .dam-theme: the Analytics dashboard is untouched. */
+.dam-theme {
+  --background: #FAF8F5; --foreground: #161513;
+  --bg-base: #FAF8F5; --bg-surface: #F5F1EC; --bg-white: #FFFFFF; --bg-muted: #F0EDE6;
+  --text-primary: #161513; --text-secondary: #494640; --text-tertiary: #6E695E; --text-link: #161513;
+  --border-primary: #E7E2D2; --border-soft: #EFEAE0; --border-mid: #C9C2AE;
+  --success-text: #4F7C4D; --success-bg: #ECF1E9; --warning-text: #8C5A2B; --info-text: #355C7A;
+  --error-text: #C0392B; --error-mid: #C0392B;
+  --font-plex-sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-plex-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  font-family: var(--font-plex-sans);
+  color: var(--text-primary);
+}
+/* The DAM page banner (app/page-banner.css). */
+.dam-theme .dam-banner {
+  margin-bottom: 14px; padding: 18px 24px; border: 1px solid #efe2bc; border-radius: 22px;
+  background: radial-gradient(120% 190% at 0% 0%, #fff8dc 0%, #fffbee 45%, #fffdf8 100%);
+  box-shadow: 0 16px 36px -32px rgba(65, 47, 20, 0.28);
+}
+.dam-theme .dam-kicker { margin: 0 0 9px; color: #8c5a2b; font-size: 11px; font-weight: 600; letter-spacing: 0.13em; text-transform: uppercase; }
+.dam-theme .dam-banner h1 { margin: 0; font-size: clamp(24px, 2.5vw, 32px); font-weight: 600; line-height: 1.12; letter-spacing: -0.026em; }
+.dam-theme .dam-lead { margin: 7px 0 0; color: #494640; font-size: 13px; line-height: 1.45; }
+/* The DAM rounds its cards (14px) and inner blocks (10px); this app draws them square. */
+.dam-theme .border.bg-bg-white, .dam-theme .border.bg-white, .dam-theme .overflow-x-auto.border { border-radius: 14px; }
+.dam-theme [role="dialog"] > div { border-radius: 14px; }
+.dam-theme select, .dam-theme input, .dam-theme button { border-radius: 8px; }
+/* The DAM's accent: the selected control is black with the yellow ring on focus. */
+.dam-theme :focus-visible { outline: 2px solid #F0C61E; outline-offset: 2px; }
+.dam-theme thead th { background: #F6F3F1; }
+/* The "how it is attributed" button and its dialog. */
+.dam-theme .dam-banner-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
+.dam-theme .dam-info-btn { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid #E7E2D2; background: #fff; color: #161513; font-size: 13px; font-weight: 500; cursor: pointer; }
+.dam-theme .dam-info-btn:hover { border-color: #161513; }
+.dam-theme .dam-info-btn span { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 50%; background: #161513; color: #fff; font: italic 600 12px Georgia, serif; }
+.dam-theme .dam-how { width: min(680px, calc(100vw - 32px)); max-height: 86vh; margin: auto; padding: 0; border: 1px solid #E7E2D2; border-radius: 14px; background: #FFFDF9; color: #161513; }
+.dam-theme .dam-how::backdrop { background: rgba(22, 21, 19, 0.5); }
+.dam-theme .dam-how-body { padding: 24px 28px; font-size: 13px; line-height: 1.55; color: #494640; }
+.dam-theme .dam-how h2 { margin: 0 0 4px; font-size: 20px; font-weight: 600; color: #161513; letter-spacing: -0.02em; }
+.dam-theme .dam-how h3 { margin: 18px 0 4px; font-size: 13px; font-weight: 600; color: #161513; }
+.dam-theme .dam-how p { margin: 4px 0; }
+.dam-theme .dam-how ol, .dam-theme .dam-how ul { margin: 4px 0; padding-left: 20px; }
+.dam-theme .dam-how ol { list-style: decimal; } .dam-theme .dam-how ul { list-style: disc; }
+.dam-theme .dam-how li { margin: 3px 0; } .dam-theme .dam-how b { color: #161513; font-weight: 600; }
+.dam-theme .dam-how-close { margin-top: 18px; padding: 8px 16px; background: #161513; color: #fff; font-size: 13px; font-weight: 500; cursor: pointer; }
+
+/* ── The DAM's table, filter bar and cards (components/dashboard/dashboard.css: .dx-table, .pc-table, .dx-filterbar) ── */
+.dam-theme .overflow-x-auto.border, .dam-theme .overflow-auto.border { border: 1px solid #E6DDC8; border-radius: 18px; background: #FFFDF9; box-shadow: none; }
+.dam-theme table { border-collapse: separate; border-spacing: 0; font-size: 12px; }
+.dam-theme thead th { background: #FBF5E6; color: #8C5A2B; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; border-bottom: 1px solid #EADFC4; }
+/* Column names read in sentence case under a rule, as on the DAM's product coverage table. */
+.dam-theme thead tr:last-child th { text-transform: none; letter-spacing: 0; font-size: 11.5px; color: #494640; box-shadow: inset 0 3px 0 rgba(227, 211, 174, 0.78); padding-top: 10px; vertical-align: bottom; }
+.dam-theme tbody td { border-bottom: 1px dashed #ECE6D8; color: #161513; }
+.dam-theme tbody tr { border-bottom: 0; }
+.dam-theme tbody tr:hover td { background: #FFFBF0; }
+.dam-theme tbody td.sticky { background: #FFFDF9; }
+.dam-theme thead th.sticky { background: #FBF5E6; }
+.dam-theme .border-l { border-left-color: #EADFC4; }
+/* Filter bar and its controls. */
+.dam-theme .dam-banner + div > div:nth-child(2) { border-radius: 18px; }
+.dam-theme select, .dam-theme input[type="text"], .dam-theme input[type="search"], .dam-theme input:not([type]) { border-radius: 11px; }
+.dam-theme select:focus-visible, .dam-theme input:focus-visible { outline: none; border-color: #161513; box-shadow: 0 0 0 3px rgba(240, 198, 30, 0.45); }
+/* Figure tiles as DAM KPI cards. */
+.dam-theme .grid > .border.bg-bg-white { border-color: #E6DDC8; background: #FFFDF9; border-radius: 14px; }
+
+/* ── The attribution flowchart ── */
+.dam-theme .dam-how { width: min(860px, calc(100vw - 32px)); }
+.dam-theme .dam-flow { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 6px; }
+.dam-theme .dam-flow-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.dam-theme .dam-node { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border: 1.5px solid; border-radius: 12px; font-size: 12px; line-height: 1.4; }
+.dam-theme .dam-node b { font-size: 13px; }
+.dam-theme .dam-node span { color: #494640; }
+.dam-theme .dam-src  { background: #EAF1F6; border-color: #355C7A; }
+.dam-theme .dam-ask  { background: #FCF3CC; border-color: #D9B113; }
+.dam-theme .dam-good { background: #ECF1E9; border-color: #4F7C4D; }
+.dam-theme .dam-share { background: #EAF1F6; border-color: #355C7A; }
+.dam-theme .dam-warn { background: #FBEFE0; border-color: #B57514; }
+.dam-theme .dam-step { background: #F5F1EC; border-color: #C9C2AE; }
+.dam-theme .dam-out  { background: #161513; border-color: #161513; }
+.dam-theme .dam-out b { color: #F0C61E; } .dam-theme .dam-out span { color: #F6F3F1; }
+.dam-theme .dam-arrows { display: flex; justify-content: center; color: #6E695E; font-size: 16px; line-height: 1; }
+.dam-theme .dam-flow-two.dam-arrows { display: grid; justify-items: center; }
+.dam-theme .dam-branch { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+.dam-theme .dam-branch > div { display: flex; flex-direction: column; gap: 4px; }
+.dam-theme .dam-branch i { align-self: flex-start; padding: 1px 9px; border-radius: 999px; font-style: normal; font-size: 11px; font-weight: 600; }
+.dam-theme .dam-yes i { background: #ECF1E9; color: #4F7C4D; border: 1px solid #4F7C4D; }
+.dam-theme .dam-no i { background: #F6E3E4; color: #C0392B; border: 1px solid #C0392B; }
+.dam-theme .dam-down { align-self: center; color: #6E695E; font-size: 16px; }
+@media (max-width: 640px) { .dam-theme .dam-flow-two, .dam-theme .dam-branch { grid-template-columns: 1fr; } }
