@@ -88,3 +88,14 @@
 .dam-theme .dam-no i { background: #F6E3E4; color: #C0392B; border: 1px solid #C0392B; }
 .dam-theme .dam-down { align-self: center; color: #6E695E; font-size: 16px; }
 @media (max-width: 640px) { .dam-theme .dam-flow-two, .dam-theme .dam-branch { grid-template-columns: 1fr; } }
+
+/* ── Frozen header on the main table ──
+   The table scrolls sideways inside its card, and a sticky header only holds
+   inside the box that scrolls. So the card scrolls both ways, capped at the
+   window's height, and both header rows stay at its top. */
+.dam-theme .overflow-x-auto.border { max-height: calc(100vh - 16px); overflow: auto; }
+.dam-theme .overflow-x-auto.border > table > thead th { position: sticky; top: 0; z-index: 20; }
+.dam-theme .overflow-x-auto.border > table > thead tr:first-child th { height: 28px; padding-top: 4px; padding-bottom: 4px; }
+.dam-theme .overflow-x-auto.border > table > thead tr:last-child th { top: 28px; }
+/* The two pinned columns' headers sit above both the row and the column they cross. */
+.dam-theme .overflow-x-auto.border > table > thead th.sticky { z-index: 30; }
