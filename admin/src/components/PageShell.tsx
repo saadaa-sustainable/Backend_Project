@@ -19,7 +19,9 @@ import { usePathname } from "next/navigation";
  */
 export function PageShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const fullWidth = (pathname?.startsWith("/user") || pathname?.startsWith("/cpis")) ?? false;
+  // The standalone CPIS dashboard brings its own rail and padding.
+  if (pathname?.startsWith("/cpis")) return <>{children}</>;
+  const fullWidth = pathname?.startsWith("/user") ?? false;
   return (
     <div className={`w-full px-8 py-8 ${fullWidth ? "" : "mx-auto max-w-[1600px]"}`}>
       {children}

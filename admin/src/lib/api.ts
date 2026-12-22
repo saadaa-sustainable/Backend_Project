@@ -1959,9 +1959,10 @@ export type CpisUntaggedAd = {
 
 /** Spending ads no asset, ad name or manual tag ties to a product. */
 export function fetchCpisUntaggedAds(
-  params: { window?: CpisUtmWindow; from_date?: string; to_date?: string } = {},
+  params: { window?: CpisUtmWindow; from_date?: string; to_date?: string; limit?: number } = {},
 ): Promise<{ window_from: string; window_to: string; ads: CpisUntaggedAd[] }> {
   const qs = new URLSearchParams();
+  if (params.limit) qs.set("limit", String(params.limit));
   if (params.from_date && params.to_date) {
     qs.set("from_date", params.from_date);
     qs.set("to_date", params.to_date);
