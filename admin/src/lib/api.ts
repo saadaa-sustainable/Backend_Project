@@ -4220,3 +4220,9 @@ export interface ContentPipelineSku {
 export function fetchCpisContentPipeline(): Promise<Record<string, ContentPipelineSku>> {
   return request(`/admin/analytics/cpis-content-pipeline`);
 }
+
+// ── CPIS: the assets behind a product's Untested Video / Graphic count ──
+export interface CpisUntestedAsset { id: string; nomenclature: string | null; kind: string | null; sub_kind: string | null; link: string | null; produced: string | null }
+export function fetchCpisUntestedAssets(masterSku: string, media: "video" | "graphic"): Promise<CpisUntestedAsset[]> {
+  return request(`/admin/analytics/cpis/${encodeURIComponent(masterSku)}/untested?media=${media}`);
+}
