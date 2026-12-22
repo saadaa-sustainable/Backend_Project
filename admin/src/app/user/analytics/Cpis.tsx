@@ -24,7 +24,7 @@ import { TableSkeleton } from "./TableSkeleton";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { SectionHeader, FilterRule, FilterCell, FieldLabel, Segmented, filterControlClass } from "./SectionChrome";
 import { CpisLandingPages } from "./CpisLandingPages";
-import type { ContentPipelineSku } from "@/lib/api";
+import { fetchCpisUntestedAssets, type ContentPipelineSku, type CpisUntestedAsset } from "@/lib/api";
 import { CATEGORICAL_PALETTE } from "@/lib/theme";
 import { MarkChevron } from "./Pictograms";
 import { ExportButton } from "@/components/ExportButton";
@@ -420,6 +420,7 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
   // SKU showing every name-matched ad's status / category / spend /
   // ROAS / cost-per-NCP. Row includes the product_name so the modal
   // header can show something readable.
+  const [untestedFor, setUntestedFor] = useState<{ sku: string; name: string | null; media: "video" | "graphic" } | null>(null);
   const [drilldownSku, setDrilldownSku] = useState<{
     master_sku: string;
     product_name: string | null;
@@ -1222,12 +1223,21 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
                   })}
                   {/* Untested-asset counts. Zero rendered as a muted dash
                       so backlog SKUs stand out visually. */}
-                  <td className="border-l border-border-soft px-3 py-2.5 text-right font-mono text-[12px]">
-                    <UntestedCell n={row.untested_video_ct} />
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono text-[12px]">
-                    <UntestedCell n={row.untested_graphic_ct} />
-                  </td>
+                  {/* A count opens the untested assets themselves, not the row's ads. */}
+                  {(["video", "graphic"] as const).map((media) => {
+                    const n = media === "video" ? row.untested_video_ct : row.untested_graphic_ct;
+                    return (
+                      <td key={media} className={`px-3 py-2.5 text-right font-mono text-[12px] ${media === "video" ? "border-l border-border-soft" : ""}`}>
+                        {n ? (
+                          <button type="button" title={`See the ${n} untested ${media}${n === 1 ? "" : "s"} for ${row.master_sku}`}
+                                  onClick={(e) => { e.stopPropagation(); setUntestedFor({ sku: row.master_sku, name: row.product_name, media }); }}
+                                  className="underline decoration-dotted underline-offset-2 hover:decoration-solid">
+                            <UntestedCell n={n} />
+                          </button>
+                        ) : <UntestedCell n={n} />}
+                      </td>
+                    );
+                  })}
                   <td className="px-3 py-2.5 text-right font-mono text-[12px] text-text-tertiary"
                       title="An untested influencer post has no ad, so there is no SKU to read.">
                     —
@@ -1516,6 +1526,7 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
           onClose={() => setDrilldownSku(null)}
         />
       )}
+      {untestedFor && <UntestedAssetsModal {...untestedFor} onClose={() => setUntestedFor(null)} />}
     </>
   );
 }
@@ -1566,6 +1577,76 @@ function CollapsibleSection({
  *  in a compact scrollable table with status + category + Meta metrics.
  *  ACTIVE ads sort first (via the endpoint's ORDER BY), so the merchant
  *  sees what's currently spending immediately. */
+/** The assets behind an Untested Video / Graphic count: made, with a file, never run in an ad. */
+function UntestedAssetsModal({ sku, name, media, onClose }: { sku: string; name: string | null; media: "video" | "graphic"; onClose: () => void }) {
+  const [rows, setRows] = useState<CpisUntestedAsset[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetchCpisUntestedAssets(sku, media).then((r) => live && setRows(r))
+      .catch((e: unknown) => live && setError(e instanceof ApiError ? e.message : "Could not load the untested assets."));
+    return () => { live = false; };
+  }, [sku, media]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-text-primary/50 p-4" onClick={onClose}
+         role="dialog" aria-modal="true" aria-label={`Untested ${media}s for ${sku}`}>
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-border-primary bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between border-b border-border-primary px-5 py-4">
+          <div className="min-w-0">
+            <div className="text-[11px] uppercase tracking-wider text-text-tertiary">Untested {media}s for</div>
+            <div className="mt-1 flex items-baseline gap-3">
+              <span className="font-mono text-[20px] font-bold text-text-primary">{sku}</span>
+              {name && <span className="truncate text-sm text-text-secondary">{name}</span>}
+            </div>
+            <div className="mt-1 text-[11px] text-text-tertiary">
+              {media === "video" ? "Videos" : "Graphics"} that have a file and have never run in a Meta ad. Newest first.
+            </div>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="rounded-full p-1.5 text-text-secondary hover:bg-bg-surface hover:text-text-primary">✕</button>
+        </div>
+        <div className="flex-1 overflow-auto">
+          {error && <div className="m-4 rounded-md border border-error-mid bg-error-bg p-3 text-sm text-error-text">{error}</div>}
+          {!error && rows === null && <p className="p-6 text-center text-sm text-text-secondary">Loading untested {media}s…</p>}
+          {rows && rows.length === 0 && <p className="p-6 text-center text-sm text-text-secondary">No untested {media}s for this product.</p>}
+          {rows && rows.length > 0 && (
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="whitespace-nowrap border-b border-border-primary bg-bg-base text-[10px] font-semibold uppercase tracking-wider text-text-secondary">
+                  <th className="sticky top-0 bg-bg-base px-4 py-3">Asset ID</th>
+                  <th className="sticky top-0 bg-bg-base px-3 py-3">Name</th>
+                  <th className="sticky top-0 bg-bg-base px-3 py-3">Type</th>
+                  <th className="sticky top-0 bg-bg-base px-3 py-3">Made on</th>
+                  <th className="sticky top-0 bg-bg-base px-3 py-3">File</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((a) => (
+                  <tr key={a.id} className="border-b border-border-soft">
+                    <td className="whitespace-nowrap px-4 py-2.5 font-mono text-[12px] font-medium text-text-primary">{a.id}</td>
+                    <td className="max-w-[360px] break-all px-3 py-2.5 text-[12px] text-text-primary">{a.nomenclature ?? "—"}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-[12px] text-text-secondary">{[a.kind, a.sub_kind].filter(Boolean).join(" · ") || "—"}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[12px] text-text-secondary">{a.produced ?? "—"}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-[12px]">
+                      {a.link && /^https?:\/\//.test(a.link)
+                        ? <a href={a.link} target="_blank" rel="noreferrer" className="underline underline-offset-2">Open</a>
+                        : <span className="text-text-tertiary">—</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function MatchedAdsModal({
   masterSku,
   productName,
