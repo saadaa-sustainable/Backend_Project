@@ -150,8 +150,14 @@ export function HourlySection(w: Win) {
     hero("sessions", "Sessions", num, "Storefront sessions that started in each hour, from every source."),
     hero("spend", "Spend", inr, "Meta, Google and Kwikchat ad spend in each hour. Google and Kwikchat are day totals shared across the hours.", "none"),
     hero("conversion_rate", "Conversion rate", pct, "Orders divided by sessions, hour by hour."),
-    hero("new_customer_revenue", "New customer sales", inr, "Shopify's sales to first-time customers in each hour."),
-    hero("returning_customer_revenue", "Returning customer sales", inr, "Shopify's sales to customers who had ordered before, in each hour."),
+    // Each one's share of the two together, so the pair reads as a 100% split.
+    ...(["new_customer_revenue", "returning_customer_revenue"] as const).map((k) => {
+      const both = (t?.new_customer_revenue ?? 0) + (t?.returning_customer_revenue ?? 0);
+      const h = k === "new_customer_revenue"
+        ? hero(k, "New customer sales", inr, "Shopify's sales to first-time customers in each hour.")
+        : hero(k, "Returning customer sales", inr, "Shopify's sales to customers who had ordered before, in each hour.");
+      return { ...h, note: both > 0 && t?.[k] != null ? `${((t[k] / both) * 100).toFixed(1)}% of new + returning` : undefined };
+    }),
   ];
   const audSegs = Object.entries((aud?.today ?? {}) as Record<string, Rec>);
   const audTotal = audSegs.reduce((n, [, o]) => n + (o.spend || 0), 0);

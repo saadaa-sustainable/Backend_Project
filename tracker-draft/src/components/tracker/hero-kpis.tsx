@@ -10,6 +10,8 @@ import { cx } from "@/utils/cx";
 
 export type Hero = {
   key: string; label: string; value: string; delta?: Delta; format: (v: number) => string;
+  /** A short fact beside the figure, e.g. its share of a total. */
+  note?: string;
   /** Text colour of the figure, e.g. by data source. */
   tone?: string;
   /** One line under the chart title saying what the figure is. */
@@ -41,6 +43,7 @@ export function HeroKpis({ heroes, period, compareLabel }: { heroes: Hero[]; per
   const [hover, setHover] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string | null>(null);
   const open = heroes.find((h) => h.key === (hover ?? pinned));
+  const noted = heroes.some((h) => h.note);
 
   return (
     <div className="relative" onMouseLeave={() => setHover(null)}>
@@ -57,6 +60,8 @@ export function HeroKpis({ heroes, period, compareLabel }: { heroes: Hero[]; per
                 <span className={cx("text-title-1-medium whitespace-nowrap tabular-nums", h.tone ?? "text-text-primary")}>{h.value}</span>
                 {h.delta && <Chip variant="bold" color={h.delta.color}>{h.delta.text}</Chip>}
               </span>
+              {/* Kept on every card when any has one, so the charts stay level. */}
+              {noted && <span className="h-5 text-body-2-medium whitespace-nowrap text-text-secondary tabular-nums">{h.note ?? ""}</span>}
               <span className="block h-12 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={h.points.filter((p) => p.now != null)} margin={{ top: 6, right: 6, bottom: 2, left: 6 }}>
