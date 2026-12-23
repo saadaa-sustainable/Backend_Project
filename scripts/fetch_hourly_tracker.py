@@ -506,11 +506,11 @@ def is_excluded_order(cancelled_at: str | None, tags: list[str] | None) -> bool:
     is the point: a return flowing backwards was never an order this
     campaign hour won.
 
-    `inf` is deliberately NOT excluded here, though the P&L drops it.
-    The P&L asks what the day earned, and goods that went out with no
-    sale behind them did not earn anything; the tracker asks what the
-    hour produced, and a report order is still something the hour
-    produced.
+    `inf` and `influencer-order` are excluded, as in the P&L: goods
+    that went out with no sale behind them. They used to be kept ("a
+    report order is still something the hour produced"), but their
+    value sat in revenue and so in MER (revenue / spend), which then
+    read better than the ads had earned.
 
     This deliberately differs from the daily dashboard, which drops
     exchanges too. The tracker answers "what did this campaign hour
@@ -523,7 +523,7 @@ def is_excluded_order(cancelled_at: str | None, tags: list[str] | None) -> bool:
     if cancelled_at:
         return True
     t = {str(x).strip().lower() for x in (tags or [])}
-    if "return_prime" in t:
+    if t & {"return_prime", "inf", "influencer-order"}:
         return True
     return "return" in t and "exchange" not in t
 
