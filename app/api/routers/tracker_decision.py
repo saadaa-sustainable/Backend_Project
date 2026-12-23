@@ -148,8 +148,8 @@ async def get_tracker_budget(session: SessionDep, day: date | None = Query(defau
 
 #: Shopify orders of an IST window, under the hourly tracker's own rule
 #: for which orders count (`is_excluded_order` in
-#: scripts/fetch_hourly_tracker.py: cancelled, Return_Prime, or Return
-#: without Exchange are out) and its unit count (the silver coin is not
+#: scripts/fetch_hourly_tracker.py: cancelled, Return_Prime, inf,
+#: influencer-order, or Return without Exchange are out) and its unit count (the silver coin is not
 #: a unit). Kept in step with that function by hand; the two must agree
 #: or this tab's order count stops matching the tracker's.
 _KEPT_ORDERS = """
@@ -165,7 +165,7 @@ _KEPT_ORDERS = """
                     CASE WHEN jsonb_typeof(o.tags) = 'array' THEN o.tags ELSE '[]' END) x) AS t) g
    WHERE o.created_at >= :lo AND o.created_at < :hi
      AND o.cancelled_at IS NULL
-     AND NOT ('return_prime' = ANY(g.t))
+     AND NOT (g.t && ARRAY['return_prime', 'inf', 'influencer-order'])
      AND NOT ('return' = ANY(g.t) AND NOT ('exchange' = ANY(g.t)))
 """
 #: One row per order and offer. A discount with no code is named by how
