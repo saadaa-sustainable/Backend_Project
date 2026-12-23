@@ -10,6 +10,7 @@ or simply ``python -m app.main``.
 from __future__ import annotations
 
 import os
+from datetime import datetime, timezone
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
 
@@ -29,7 +30,7 @@ from app.api.routers.flatten import router as flatten_router
 from app.api.routers.ops import router as ops_router
 from app.api.routers.tracker_decision import router as tracker_decision_router
 from app.api.routers.tracker_access import router as tracker_access_router
-from app.api.routers.status import router as status_router
+from app.api.routers.status import PROCESS, router as status_router
 from app.api.routers.sync import router as sync_router
 from app.config import get_settings
 from app.database.session import dispose_engine
@@ -58,9 +59,12 @@ async def keep_awake(url: str, every_seconds: float = 600.0) -> None:
         while True:
             await asyncio.sleep(every_seconds)
             try:
-                await client.get(url)
-            except httpx.HTTPError as exc:  # a missed ping must never take the app down
+                outcome = str((await client.get(url)).status_code)
+            except Exception as exc:  # noqa: BLE001 -- any failure: log it and keep pinging
+                outcome = f"failed: {type(exc).__name__}"
                 logger.warning("keep_awake_ping_failed", error=str(exc)[:200])
+            PROCESS.update(keep_awake_pings=PROCESS["keep_awake_pings"] + 1, last_ping=outcome,
+                           last_ping_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
 
 
 @asynccontextmanager
