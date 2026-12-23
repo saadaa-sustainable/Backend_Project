@@ -44,7 +44,7 @@ export function HeroKpis({ heroes, period, compareLabel }: { heroes: Hero[]; per
 
   return (
     <div className="relative" onMouseLeave={() => setHover(null)}>
-      <div className="grid grid-cols-2 overflow-hidden rounded-2xl border border-border-table xl:grid-cols-4">
+      <div className={`grid grid-cols-2 overflow-hidden rounded-2xl border border-border-table md:grid-cols-3 ${heroes.length > 4 ? "2xl:grid-cols-6" : "xl:grid-cols-4"}`}>
         {heroes.map((h) => {
           const on = open?.key === h.key;
           return (
