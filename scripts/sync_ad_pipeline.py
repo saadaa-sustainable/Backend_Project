@@ -38,9 +38,9 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.dbq import connect  # noqa: E402
 
-_W = ("30d", "45d", "90d")
+_W = ("7d", "30d", "45d", "90d")
 _MASTER = [f"master_{m}_{w}" for m in ("orders", "units", "doh", "ad_spend",
-                                       "cost_per_unit", "sell_through") for w in _W]
+                                       "cost_per_unit", "cost_per_order", "sell_through") for w in _W]
 # Launch sell-through (from BigQuery, via daily_doq): first 7/15/30 days.
 _MASTER += [f"master_launch_{m}_{w}" for w in ("7d", "15d", "30d")
             for m in ("sales", "received", "str")]
