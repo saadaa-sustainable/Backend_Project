@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Query
 from sqlalchemy import text
 
@@ -33,6 +35,14 @@ def _to_batch_summary(b: SyncBatch) -> BatchSummary:
     )
 
 
+#: When this process started and how the keep-awake pings are going
+#: (app.main.keep_awake fills it). Shown by /live so "did Render stop
+#: the service?" can be answered from outside: a new started_at means
+#: the process was restarted.
+PROCESS = {"started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+           "keep_awake_pings": 0, "last_ping_at": None, "last_ping": None}
+
+
 @router.get("/live")
 async def live() -> dict:
     """Liveness probe -- 'is the process up?'. Deliberately touches
@@ -52,7 +62,7 @@ async def live() -> dict:
     HTTP. For DB reachability use ``/ready``; for Meta reachability
     use ``/health``."""
     settings = get_settings()
-    return {"status": "ok", "app_env": settings.app_env}
+    return {"status": "ok", "app_env": settings.app_env, **PROCESS}
 
 
 @router.get("/ready")
