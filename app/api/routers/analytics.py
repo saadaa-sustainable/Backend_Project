@@ -17889,3 +17889,65 @@ async def get_cpis_content_pipeline(session: SessionDep) -> dict[str, ContentPip
     content project's product_coverage by scripts/sync_ad_pipeline.py."""
     rows = (await session.execute(text("SELECT * FROM public.content_pipeline_sku"))).mappings().all()
     return {r["product_code"]: ContentPipelineSku(**{k: r[k] for k in ContentPipelineSku.model_fields}) for r in rows}
+
+
+# ── CPIS: the untested assets behind a product's Untested Video / Graphic count ──
+
+#: Same rule as untested_by_sku in get_cpis_utm, row by row instead of
+#: counted: the asset has a file, and no ad ever resolved to it.
+_CPIS_UNTESTED_SQL = {
+    "video": """
+        SELECT car.asset_id AS id, car.planning_nomenclature AS nomenclature, car.asset_type AS kind,
+               car.category AS sub_kind, car.link_to_asset AS link, car.date_of_production AS produced
+          FROM public.content_asset_register car
+         WHERE btrim(COALESCE(car.link_to_asset, '')) <> ''
+           AND NULLIF(split_part(COALESCE(car.planning_nomenclature, ''), '_', 1), '') = :sku
+           AND NOT EXISTS (SELECT 1 FROM public.ad_asset_map m WHERE m.asset_id = car.asset_id)
+         ORDER BY car.date_of_production DESC NULLS LAST, car.asset_id
+    """,
+    "graphic": """
+        SELECT cgr.requisition_id AS id, cgr.nomenclature, cgr.graphic_type AS kind,
+               cgr.audience_type AS sub_kind,
+               COALESCE(cgr.link_1, cgr.link_2, cgr.link_3, cgr.creative) AS link, cgr.asset_date AS produced
+          FROM public.content_graphic_register cgr
+         WHERE btrim(COALESCE(cgr.link_1, cgr.link_2, cgr.link_3, cgr.creative, '')) <> ''
+           AND COALESCE(NULLIF(cgr.product, ''),
+                        NULLIF(split_part(COALESCE(cgr.nomenclature, ''), '_', 1), '')) = :sku
+           AND NOT EXISTS (SELECT 1 FROM public.ad_asset_map m WHERE m.asset_id = cgr.requisition_id)
+         ORDER BY cgr.asset_date DESC NULLS LAST, cgr.requisition_id
+    """,
+}
+
+
+class CpisUntestedAsset(BaseModel):
+    id: str
+    nomenclature: str | None
+    kind: str | None
+    sub_kind: str | None
+    link: str | None
+    produced: date | None
+
+
+@router.get("/cpis/{master_sku}/untested", response_model=list[CpisUntestedAsset])
+@cached_analytics(until_nightly=True)
+async def get_cpis_untested_assets(
+    session: SessionDep, master_sku: str,
+    media: Literal["video", "graphic"] = Query(default="video"),
+) -> list[CpisUntestedAsset]:
+    """The assets counted in a product's Untested Video or Untested Graphic cell."""
+    if not _SKU_ALLOWED_PATTERN.match(master_sku):
+        raise HTTPException(status_code=400, detail="master_sku may only contain letters, digits, and _-./ characters.")
+    rows = (await session.execute(text(_CPIS_UNTESTED_SQL[media]), {"sku": master_sku})).mappings().all()
+    return [CpisUntestedAsset(**{**dict(r), "produced": _as_date(r["produced"])}) for r in rows]
+
+
+def _as_date(v) -> date | None:
+    """The registers hold dates as dates, timestamps or text; anything unreadable is None."""
+    if v is None or isinstance(v, datetime):
+        return v.date() if v else None
+    if isinstance(v, date):
+        return v
+    try:
+        return date.fromisoformat(str(v)[:10])
+    except ValueError:
+        return None
