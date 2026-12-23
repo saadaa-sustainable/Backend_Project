@@ -118,7 +118,8 @@ ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS family_instock_rate numeri
 --   master_orders        orders containing the product
 --   master_units         units sold, all colours and sizes
 --   master_doh           stock on hand / the summed DOQ of its variants
---   master_cost_per_unit ad spend / units sold (NULL: no spend matched)
+--   master_cost_per_unit ad spend / units the ads sold on last click: the
+--                        CPIS section's Cost / Unit (NULL: the ads sold none)
 --   master_sell_through  units sold / (units sold + stock on hand), 0..1
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_orders_30d integer;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_orders_45d integer;
@@ -174,14 +175,13 @@ UPDATE public.daily_doq d
  WHERE COALESCE(d.belonging_family, d.master_sku) = g.grp;
 """ % ", ".join(f"('{m}', '{fam}')" for fam, ms in FAMILIES.items() for m in ms)
 
-#: Runs after SPEND: cost per unit reads the spend it wrote. Negative
-#: (oversold) stock counts as zero on hand.
+#: Negative (oversold) stock counts as zero on hand.
 MASTER = """
 UPDATE public.daily_doq d
    SET master_inventory = m.inv,
-       master_units_30d = m.u30, master_doh_30d = ROUND(m.inv / NULLIF(m.q30, 0), 1), master_cost_per_unit_30d = ROUND(d.master_ad_spend_30d / NULLIF(m.u30, 0), 2), master_sell_through_30d = ROUND(m.u30::numeric / NULLIF(m.u30 + GREATEST(m.inv, 0), 0), 4),
-       master_units_45d = m.u45, master_doh_45d = ROUND(m.inv / NULLIF(m.q45, 0), 1), master_cost_per_unit_45d = ROUND(d.master_ad_spend_45d / NULLIF(m.u45, 0), 2), master_sell_through_45d = ROUND(m.u45::numeric / NULLIF(m.u45 + GREATEST(m.inv, 0), 0), 4),
-       master_units_90d = m.u90, master_doh_90d = ROUND(m.inv / NULLIF(m.q90, 0), 1), master_cost_per_unit_90d = ROUND(d.master_ad_spend_90d / NULLIF(m.u90, 0), 2), master_sell_through_90d = ROUND(m.u90::numeric / NULLIF(m.u90 + GREATEST(m.inv, 0), 0), 4)
+       master_units_30d = m.u30, master_doh_30d = ROUND(m.inv / NULLIF(m.q30, 0), 1), master_sell_through_30d = ROUND(m.u30::numeric / NULLIF(m.u30 + GREATEST(m.inv, 0), 0), 4),
+       master_units_45d = m.u45, master_doh_45d = ROUND(m.inv / NULLIF(m.q45, 0), 1), master_sell_through_45d = ROUND(m.u45::numeric / NULLIF(m.u45 + GREATEST(m.inv, 0), 0), 4),
+       master_units_90d = m.u90, master_doh_90d = ROUND(m.inv / NULLIF(m.q90, 0), 1), master_sell_through_90d = ROUND(m.u90::numeric / NULLIF(m.u90 + GREATEST(m.inv, 0), 0), 4)
   FROM (SELECT master_sku, SUM(GREATEST(COALESCE(inventory, 0), 0))::int AS inv, SUM(units_30d) AS u30, SUM(doq_30) AS q30, SUM(units_45d) AS u45, SUM(doq_45) AS q45, SUM(units_90d) AS u90, SUM(doq_90) AS q90
           FROM public.daily_doq GROUP BY master_sku) m
  WHERE d.master_sku = m.master_sku;
@@ -239,15 +239,20 @@ UPDATE public.daily_doq d SET %s
 """ % (", ".join(f"master_launch_{c}_{n}d = v.{c}{n}" for n in (7, 15, 30) for c in ("sales", "received", "str")),
        ", ".join(f"{c}{n}" for n in (7, 15, 30) for c in ("sales", "received", "str")))
 
-#: The spend CPIS shows (cpis_by_sku_daily.ad_spend), over the same
-#: windows as the units. NULL = CPIS matched no ad to the master SKU.
+#: The spend and Cost / Unit CPIS shows for the same dates, from the same
+#: table (cpis_by_sku_daily): spend / last-click units, not / all units sold.
+#: NULL = CPIS matched no ad to the master SKU.
 SPEND = """
 UPDATE public.daily_doq d
-   SET master_ad_spend_30d = s.s30, master_ad_spend_45d = s.s45, master_ad_spend_90d = s.s90
+   SET master_ad_spend_30d = s.s30, master_ad_spend_45d = s.s45, master_ad_spend_90d = s.s90,
+       master_cost_per_unit_30d = s.c30, master_cost_per_unit_45d = s.c45, master_cost_per_unit_90d = s.c90
   FROM (SELECT c.master_sku,
                ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 30)) AS s30,
                ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 45)) AS s45,
-               ROUND(SUM(c.ad_spend))                                     AS s90
+               ROUND(SUM(c.ad_spend))                                     AS s90,
+               ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 30) / NULLIF(SUM(c.attributed_units) FILTER (WHERE c.day > a.as_of - 30), 0), 2) AS c30,
+               ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 45) / NULLIF(SUM(c.attributed_units) FILTER (WHERE c.day > a.as_of - 45), 0), 2) AS c45,
+               ROUND(SUM(c.ad_spend) / NULLIF(SUM(c.attributed_units), 0), 2) AS c90
           FROM public.cpis_by_sku_daily c
           CROSS JOIN (SELECT MAX(as_of_date) AS as_of FROM public.daily_doq) a
          WHERE c.day > a.as_of - 90 AND c.day <= a.as_of
