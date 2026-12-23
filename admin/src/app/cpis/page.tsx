@@ -3,7 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchCpisContentPipeline, type ContentPipelineSku } from "@/lib/api";
 import { Cpis } from "../user/analytics/Cpis";
+import { LandingSection, UntaggedSection } from "./sections";
 import "./dam.css";
+
+const SECTIONS = [
+  { id: "products", label: "Products", lead: "Cost per incremental sale by product, with each product's ads, landing pages and content pipeline." },
+  { id: "landing", label: "Landing pages", lead: "Each product's ads grouped by the page they send people to, and which page to prefer." },
+  { id: "untagged", label: "Untagged ads", lead: "Spending ads that no asset code, product code or manual tag ties to a product." },
+] as const;
+type SectionId = (typeof SECTIONS)[number]["id"];
 
 /** CPIS on its own page, in the DAM's look (ecru, black and yellow; see
  *  dam.css), with the content project's video, graphic and brief counts
@@ -13,19 +21,32 @@ export default function CpisStandalone() {
   const how = useRef<HTMLDialogElement>(null);
   // The counts are an extra: if they fail, the dashboard still shows, with dashes.
   useEffect(() => { fetchCpisContentPipeline().then(setContent).catch(() => {}); }, []);
+  // The open section lives in the address (#landing), so a link opens the same view.
+  const [tab, setTab] = useState<SectionId>("products");
+  useEffect(() => {
+    const read = () => { const h = window.location.hash.slice(1); if (SECTIONS.some((x) => x.id === h)) setTab(h as SectionId); else setTab("products"); };
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
+  const section = SECTIONS.find((x) => x.id === tab) ?? SECTIONS[0];
   return (
-    <div className="dam-theme">
+    <div className="dam-theme dam-shell">
+      {/* A black rail of links, as on the Live Tracker; the open section is the lit row. */}
+      <nav className="dam-rail" aria-label="CPIS sections">
+        <div className="dam-rail-brand">CPIS <span>Saadaa</span></div>
+        <p className="dam-rail-group">Dashboard</p>
+        {SECTIONS.map((x) => (
+          <a key={x.id} href={`#${x.id}`} aria-current={x.id === tab ? "page" : undefined} className="dam-rail-link">{x.label}</a>
+        ))}
+        <p className="dam-rail-group dam-rail-foot">Help</p>
+        <button type="button" className="dam-rail-link" aria-haspopup="dialog" onClick={() => how.current?.showModal()}>How spend is attributed</button>
+      </nav>
+      <main className="dam-main">
       <header className="dam-banner">
-        <div className="dam-banner-row">
-          <div>
-            <p className="dam-kicker">Saadaa · Product</p>
-            <h1>CPIS</h1>
-            <p className="dam-lead">Cost per incremental sale by product, with each product&apos;s ads, landing pages and content pipeline.</p>
-          </div>
-          <button type="button" className="dam-info-btn" aria-haspopup="dialog" onClick={() => how.current?.showModal()}>
-            <span aria-hidden>i</span> How products and spend are attributed
-          </button>
-        </div>
+        <p className="dam-kicker">Saadaa · CPIS</p>
+        <h1>{section.label}</h1>
+        <p className="dam-lead">{section.lead}</p>
       </header>
       {/* Native dialog: Escape and the backdrop close it, focus is trapped. */}
       <dialog ref={how} className="dam-how" aria-labelledby="dam-how-title" onClick={(e) => e.target === how.current && how.current.close()}>
@@ -80,7 +101,11 @@ export default function CpisStandalone() {
           <button type="button" className="dam-how-close" onClick={() => how.current?.close()}>Close</button>
         </div>
       </dialog>
-      <Cpis content={content} />
+      {/* Kept mounted so its filters and loaded rows survive a visit to another section. */}
+      <div hidden={tab !== "products"}><Cpis content={content} /></div>
+      {tab === "landing" && <LandingSection />}
+      {tab === "untagged" && <UntaggedSection />}
+      </main>
     </div>
   );
 }
