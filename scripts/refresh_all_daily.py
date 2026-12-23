@@ -358,6 +358,13 @@ PHASE_INGEST = [
     # rejected request has to come back out of the P&L.
     ("return_prime",          ["scripts/fetch_return_prime.py",
                                "--days", "60"],                              900),
+    # The hourly tracker's past days, read again as the orders stand
+    # today. The hourly job only writes the current day, so an order
+    # cancelled or tagged returned later stayed in its hour's revenue:
+    # re-reading 30 days on 2026-12-23 took 7.5 per cent off revenue,
+    # which is how much MER had been overstated. Measured at 17 minutes.
+    ("hourly_tracker_settle", ["scripts/fetch_hourly_tracker.py",
+                               "--days", "30"],                             2700),
     # The SAME table, from Google's own API, and it runs AFTER MapleMonk
     # on purpose: the API is the authority and must have the last word.
     #
