@@ -9,6 +9,7 @@ or simply ``python -m app.main``.
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
 
@@ -42,6 +43,26 @@ configure_logging(level=settings.log_level, json_output=settings.log_json)
 logger = get_logger(__name__)
 
 
+async def keep_awake(url: str, every_seconds: float = 600.0) -> None:
+    """Ask for our own /live through the public address every ten minutes.
+
+    Render's free tier stops a service after 15 minutes with no inbound
+    request, and the next visitor then waits about a minute for it to
+    start, which is how the Live Tracker kept "shutting down". /live
+    touches nothing external, so this adds no database traffic.
+    """
+    import asyncio
+
+    import httpx
+    async with httpx.AsyncClient(timeout=20) as client:
+        while True:
+            await asyncio.sleep(every_seconds)
+            try:
+                await client.get(url)
+            except httpx.HTTPError as exc:  # a missed ping must never take the app down
+                logger.warning("keep_awake_ping_failed", error=str(exc)[:200])
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("application_startup", app_env=settings.app_env)
@@ -52,13 +73,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     from app.api.routers.analytics import watch_refresh_runs
     warmup = _asyncio.create_task(watch_refresh_runs())
+    # RENDER_EXTERNAL_URL is set by Render itself, so this runs only there.
+    external = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+    awake = _asyncio.create_task(keep_awake(f"{external}/live")) if external else None
     try:
         async with app.state.analytics_mcp.manager.run():
             yield
     finally:
-        warmup.cancel()
-        with suppress(_asyncio.CancelledError):
-            await warmup
+        for task in (warmup, awake):
+            if task:
+                task.cancel()
+                with suppress(_asyncio.CancelledError):
+                    await task
         shutdown_scheduler()
         await dispose_engine()
         logger.info("application_shutdown")
