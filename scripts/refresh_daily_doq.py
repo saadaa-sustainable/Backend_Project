@@ -8,8 +8,8 @@ there are SKUs.
 
     units_sold      units ordered on as_of_date      shopify_orders line items
     inventory       closing stock on as_of_date      shopify_inventory
-    doq_30/45/90    daily order quantity             units in window / in-stock days
-    doh_30/45/90    days on hand                     inventory / doq
+    doq_7/30/45/90  daily order quantity             units in window / in-stock days
+    doh_7/30/45/90  days on hand                     inventory / doq
 
 as_of_date is the last COMPLETE day (yesterday, IST): today's orders
 are still arriving. No BigQuery and no MapleMonk anywhere in it;
@@ -55,7 +55,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.dbq import connect  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
-WINDOWS = (30, 45, 90)
+WINDOWS = (7, 30, 45, 90)
 
 DDL = """
 CREATE TABLE IF NOT EXISTS public.daily_doq (
@@ -149,6 +149,18 @@ ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_str_15d nume
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_sales_30d integer;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_received_30d integer;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_launch_str_30d numeric;
+-- The 7-day window, added after the table existed: the same figures as
+-- 30/45/90, per variant and per master SKU.
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS units_7d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS instock_days_7 integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS doq_7 numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS doh_7 numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_ad_spend_7d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_orders_7d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_units_7d integer;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_doh_7d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_unit_7d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_sell_through_7d numeric;
 """
 
 #: Master SKUs that are the same product under more than one code, from
@@ -179,14 +191,15 @@ UPDATE public.daily_doq d
 MASTER = """
 UPDATE public.daily_doq d
    SET master_inventory = m.inv,
+       master_units_7d = m.u7, master_doh_7d = ROUND(m.inv / NULLIF(m.q7, 0), 1), master_sell_through_7d = ROUND(m.u7::numeric / NULLIF(m.u7 + GREATEST(m.inv, 0), 0), 4),
        master_units_30d = m.u30, master_doh_30d = ROUND(m.inv / NULLIF(m.q30, 0), 1), master_sell_through_30d = ROUND(m.u30::numeric / NULLIF(m.u30 + GREATEST(m.inv, 0), 0), 4),
        master_units_45d = m.u45, master_doh_45d = ROUND(m.inv / NULLIF(m.q45, 0), 1), master_sell_through_45d = ROUND(m.u45::numeric / NULLIF(m.u45 + GREATEST(m.inv, 0), 0), 4),
        master_units_90d = m.u90, master_doh_90d = ROUND(m.inv / NULLIF(m.q90, 0), 1), master_sell_through_90d = ROUND(m.u90::numeric / NULLIF(m.u90 + GREATEST(m.inv, 0), 0), 4)
-  FROM (SELECT master_sku, SUM(GREATEST(COALESCE(inventory, 0), 0))::int AS inv, SUM(units_30d) AS u30, SUM(doq_30) AS q30, SUM(units_45d) AS u45, SUM(doq_45) AS q45, SUM(units_90d) AS u90, SUM(doq_90) AS q90
+  FROM (SELECT master_sku, SUM(GREATEST(COALESCE(inventory, 0), 0))::int AS inv, SUM(units_7d) AS u7, SUM(doq_7) AS q7, SUM(units_30d) AS u30, SUM(doq_30) AS q30, SUM(units_45d) AS u45, SUM(doq_45) AS q45, SUM(units_90d) AS u90, SUM(doq_90) AS q90
           FROM public.daily_doq GROUP BY master_sku) m
  WHERE d.master_sku = m.master_sku;
-UPDATE public.daily_doq d SET master_orders_30d = o.o30, master_orders_45d = o.o45, master_orders_90d = o.o90
-  FROM (SELECT master_sku, COUNT(DISTINCT order_id) FILTER (WHERE day > a.as_of - 30) AS o30, COUNT(DISTINCT order_id) FILTER (WHERE day > a.as_of - 45) AS o45, COUNT(DISTINCT order_id) FILTER (WHERE day > a.as_of - 90) AS o90
+UPDATE public.daily_doq d SET master_orders_7d = o.o7, master_orders_30d = o.o30, master_orders_45d = o.o45, master_orders_90d = o.o90
+  FROM (SELECT master_sku, COUNT(DISTINCT order_id) FILTER (WHERE day > a.as_of - 7) AS o7, COUNT(DISTINCT order_id) FILTER (WHERE day > a.as_of - 30) AS o30, COUNT(DISTINCT order_id) FILTER (WHERE day > a.as_of - 45) AS o45, COUNT(DISTINCT order_id) FILTER (WHERE day > a.as_of - 90) AS o90
           FROM (SELECT DISTINCT so.order_id,
                        (so.processed_at AT TIME ZONE 'Asia/Kolkata')::date AS day,
                        -- the SKU grammar of parse_sku(), in SQL
@@ -244,12 +257,15 @@ UPDATE public.daily_doq d SET %s
 #: NULL = CPIS matched no ad to the master SKU.
 SPEND = """
 UPDATE public.daily_doq d
-   SET master_ad_spend_30d = s.s30, master_ad_spend_45d = s.s45, master_ad_spend_90d = s.s90,
+   SET master_ad_spend_7d = s.s7, master_cost_per_unit_7d = s.c7,
+       master_ad_spend_30d = s.s30, master_ad_spend_45d = s.s45, master_ad_spend_90d = s.s90,
        master_cost_per_unit_30d = s.c30, master_cost_per_unit_45d = s.c45, master_cost_per_unit_90d = s.c90
   FROM (SELECT c.master_sku,
+               ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 7)) AS s7,
                ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 30)) AS s30,
                ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 45)) AS s45,
                ROUND(SUM(c.ad_spend))                                     AS s90,
+               ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 7) / NULLIF(SUM(c.attributed_units) FILTER (WHERE c.day > a.as_of - 7), 0), 2) AS c7,
                ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 30) / NULLIF(SUM(c.attributed_units) FILTER (WHERE c.day > a.as_of - 30), 0), 2) AS c30,
                ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 45) / NULLIF(SUM(c.attributed_units) FILTER (WHERE c.day > a.as_of - 45), 0), 2) AS c45,
                ROUND(SUM(c.ad_spend) / NULLIF(SUM(c.attributed_units), 0), 2) AS c90
