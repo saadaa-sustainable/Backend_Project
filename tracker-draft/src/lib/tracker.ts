@@ -63,6 +63,29 @@ export function apiUrl(path: string) {
   return `${base.replace(/\/+$/, "")}/admin/analytics/${path}`;
 }
 
+/** `fetch` that waits for a sleeping backend instead of failing.
+ *
+ *  Render's free tier stops the backend after 15 idle minutes. The first
+ *  request then starts it again, which takes up to a minute, and until it
+ *  is up the request fails outright or comes back 502/503. So a GET is
+ *  asked again every 3 seconds for up to 2 minutes; `onWaiting` fires on
+ *  the first miss so the page can say what it is waiting for. Anything
+ *  that is not a GET is sent once: repeating a write could apply it twice. */
+export async function wakeFetch(url: string, init?: RequestInit, onWaiting?: () => void): Promise<Response> {
+  if ((init?.method ?? "GET") !== "GET") return fetch(url, init);
+  const until = Date.now() + 120_000;
+  for (;;) {
+    try {
+      const r = await fetch(url, init);
+      if (![502, 503, 504].includes(r.status) || Date.now() > until) return r;
+    } catch (e) {
+      if (Date.now() > until) throw e;
+    }
+    onWaiting?.();
+    await new Promise((done) => setTimeout(done, 3000));
+  }
+}
+
 /** GET one tracker endpoint. `null` waits. */
 export function useApi<T = Rec>(path: string | null, tick = 0) {
   const [state, setState] = useState<{ data: T | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: !!path });
@@ -71,7 +94,7 @@ export function useApi<T = Rec>(path: string | null, tick = 0) {
     let live = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setState((s) => ({ ...s, loading: true }));
-    fetch(apiUrl(path))
+    wakeFetch(apiUrl(path))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`the tracker API answered ${r.status}`))))
       .then((data: T) => live && setState({ data, error: null, loading: false }))
       .catch((e: Error) => live && setState((s) => ({ ...s, error: e.message, loading: false })));
