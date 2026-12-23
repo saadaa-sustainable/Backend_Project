@@ -12,7 +12,7 @@ import { Block, DataTable, type Col } from "@/components/tracker/kit";
 import { useAssumptions } from "@/components/tracker/pnl";
 import { MetaCampaignResult, findMeta } from "@/components/tracker/meta-campaign";
 import { computePnl, type Pnl } from "@/lib/pnl";
-import { apiUrl, hh, inr, nice, num, pct, ratio, x2, type Rec, type Win } from "@/lib/tracker";
+import { apiUrl, wakeFetch, hh, inr, nice, num, pct, ratio, x2, type Rec, type Win } from "@/lib/tracker";
 import { cx } from "@/utils/cx";
 
 type Camp = [name: string, first: string, last: string];
@@ -96,7 +96,7 @@ export function CampaignsSection({ tick, open }: Win & { open: (tab: "tracker" |
     let live = true;
     const days: string[] = [];
     for (let d = lo; d <= hi; d = next(d)) days.push(d);
-    const get = (q: string) => fetch(apiUrl(`hourly-tracker?compare=false&${q}`)).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`the tracker API answered ${r.status}`))));
+    const get = (q: string) => wakeFetch(apiUrl(`hourly-tracker?compare=false&${q}`)).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`the tracker API answered ${r.status}`))));
     const asks = [`day=${hi}${lo !== hi ? `&from_day=${lo}` : ""}`, ...days.map((d) => `day=${d}`)];
     (async () => {
       try {

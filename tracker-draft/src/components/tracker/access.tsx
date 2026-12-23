@@ -52,7 +52,9 @@ export function AccessGate({ access, recheck }: { access: Exclude<Access, { stat
     <main className="flex min-h-screen items-center justify-center p-6">
       <section className="flex w-full max-w-sm flex-col items-center gap-4 rounded-2xl border border-border-table p-8 text-center">
         <h1 className="text-title-2-medium text-text-primary">Live Tracker</h1>
-        {access.state === "loading" && <p className="text-body-regular text-text-secondary">Checking your access…</p>}
+        {access.state === "loading" && <p className="text-body-regular text-text-secondary">
+          {access.waking ? "Starting the server. It sleeps when nobody is using it, so this can take about a minute…" : "Checking your access…"}
+        </p>}
         {access.state === "signed-out" && <>
           <p className="text-body-regular text-text-secondary">{access.message ?? "Sign in with your Google account to open the tracker."}</p>
           {GOOGLE_CLIENT_ID ? <GoogleButton onToken={recheck} />

@@ -4,13 +4,13 @@ import { useEffect, useState } from "react";
 import { Chip } from "@/components/base/badges/chip";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { Block, DataTable, Kpis } from "@/components/tracker/kit";
-import { apiUrl, inr, nice, num, ratio, x2, type Rec } from "@/lib/tracker";
+import { apiUrl, wakeFetch, inr, nice, num, ratio, x2, type Rec } from "@/lib/tracker";
 
 /** The whole name, ignoring case and outer spaces. A part of a name is not a match. */
 export const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 console.assert(sameName(" ncp+ct ", "NCP+CT") && !sameName("NCP", "NCP+CT"), "sameName");
 
-const get = (path: string) => fetch(apiUrl(path)).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`the tracker API answered ${r.status}`))));
+const get = (path: string) => wakeFetch(apiUrl(path)).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`the tracker API answered ${r.status}`))));
 /** The Meta campaigns whose WHOLE name is `name`, ignoring case. A partial name finds none. */
 export async function findMeta(name: string): Promise<{ id: string; name: string }[]> {
   // The API matches any name CONTAINING the text; only whole-name matches are kept.

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { apiUrl } from "@/lib/tracker";
+import { apiUrl, wakeFetch } from "@/lib/tracker";
 
 /** Google OAuth web client id. Empty = no sign-in: the tracker is open, as before. */
 export const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? "";
@@ -23,18 +23,19 @@ export const saveToken = (t: string) => { try { localStorage.setItem(KEY, t); } 
 export const clearToken = () => { try { localStorage.removeItem(KEY); } catch {} };
 
 /** GET or POST the access API as the signed-in person; throws the API's own message. */
-export async function accessApi<T>(path: string, body?: unknown): Promise<T> {
-  const r = await fetch(apiUrl(`tracker-access/${path}`), {
+export async function accessApi<T>(path: string, body?: unknown, onWaiting?: () => void): Promise<T> {
+  const r = await wakeFetch(apiUrl(`tracker-access/${path}`), {
     method: body === undefined ? "GET" : "POST",
     headers: { ...authHeaders(), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  }, onWaiting);
   if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => null))?.detail ?? `the tracker API answered ${r.status}`), { status: r.status });
   return r.json();
 }
 
 export type Access =
-  | { state: "loading" }
+  /** `waking`: the backend was asleep and is being started. */
+  | { state: "loading"; waking?: boolean }
   | { state: "signed-out"; message?: string }
   | { state: "denied"; message: string }
   | { state: "error"; message: string }
@@ -47,7 +48,7 @@ export function useAccess(): [Access, () => void] {
   const [n, setN] = useState(0);
   useEffect(() => {
     let live = true;
-    accessApi<Me>("me")
+    accessApi<Me>("me", undefined, () => live && setAccess({ state: "loading", waking: true }))
       .then((me) => live && setAccess({ state: "ok", me }))
       .catch((e: Error & { status?: number }) => {
         if (!live) return;
