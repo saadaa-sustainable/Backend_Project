@@ -50,7 +50,8 @@ def _cell(r) -> dict:
 @cached_analytics(ttl=120.0)
 async def get_tracker_audience(session: SessionDep, day: date | None = Query(default=None)) -> dict:
     """Meta spend, reported sales and reach by audience type for `day`,
-    the seven days before it, and each of those days on its own."""
+    the seven days before it (d7), the seven before those (p7), and each
+    of the d7 days on its own."""
     day = day or _today()
     rows = (await session.execute(text("""
         SELECT day_ist, campaign_id, campaign_name, segment,
@@ -58,9 +59,10 @@ async def get_tracker_audience(session: SessionDep, day: date | None = Query(def
                SUM(impressions) AS impr, SUM(reach) AS reach, MAX(fetched_at) AS at
           FROM public.tracker_meta_audience
          WHERE day_ist BETWEEN :lo AND :day
-         GROUP BY 1, 2, 3, 4"""), {"lo": day - timedelta(days=7), "day": day})).mappings().all()
+         GROUP BY 1, 2, 3, 4"""), {"lo": day - timedelta(days=14), "day": day})).mappings().all()
     blank = lambda: {n: {"spend": 0.0, "value": 0.0, "impr": 0, "reach": 0} for n in SEGMENTS.values()}  # noqa: E731
-    today, d7, daily, camps, other, at = blank(), blank(), {}, [], 0.0, None
+    today, d7, p7, daily, camps, other, at = blank(), blank(), blank(), {}, [], 0.0, None
+    week = day - timedelta(days=7)
     for r in rows:
         name, cell, is_today = SEGMENTS.get(r["segment"]), _cell(r), r["day_ist"] == day
         if r["campaign_id"]:
@@ -75,14 +77,14 @@ async def get_tracker_audience(session: SessionDep, day: date | None = Query(def
             continue
         # Reach is summed across the ad accounts, so a person both reach
         # is counted twice and frequency reads slightly low.
-        into = today[name] if is_today else d7[name]
+        into = today[name] if is_today else d7[name] if r["day_ist"] >= week else p7[name]
         for k, v in cell.items():
             into[k] += v
-        if not is_today:
+        if not is_today and r["day_ist"] >= week:
             slot = daily.setdefault(r["day_ist"], blank())[name]
             for k, v in cell.items():
                 slot[k] += v
-    return {"day": day.isoformat(), "at": at.isoformat() if at else None, "today": today, "d7": d7,
+    return {"day": day.isoformat(), "at": at.isoformat() if at else None, "today": today, "d7": d7, "p7": p7,
             "other": other, "camps": sorted(camps, key=lambda c: -c[2]),
             "daily": [{"day": d.isoformat(), **v} for d, v in sorted(daily.items())]}
 

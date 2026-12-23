@@ -454,6 +454,16 @@ def test_orders_aov_and_new_customers_are_shopifys_report_figures():
     assert _totals(date(2026, 10, 30), [r]).aov == pytest.approx(100.0)
 
 
+def test_returning_customer_sales_reach_the_row_and_the_day():
+    m = _blank()
+    m.update(returning_customer_revenue=250.0)
+    r = _derive_hourly(m)
+    assert r.returning_customer_revenue == 250.0
+    assert _totals(date(2026, 10, 30), [r, r]).returning_customer_revenue == 500.0
+    # Hours written before Shopify's split existed stay blank, not zero.
+    assert _totals(date(2026, 10, 30), [_derive_hourly(_blank())]).returning_customer_revenue is None
+
+
 def test_mer_cac_asp_and_discount_rate():
     m = _blank()
     m.update(shopify_total_sales=1000.0, meta_spend=300.0, google_spend=100.0, kwikchat_spend=100.0,

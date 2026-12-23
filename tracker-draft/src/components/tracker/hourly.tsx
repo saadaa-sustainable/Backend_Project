@@ -75,6 +75,7 @@ const COLUMNS: Kind[] = [
 type Source = "shopify" | "meta" | "google";
 const SOURCE: Record<string, Source> = {
   sessions: "shopify", orders: "shopify", revenue: "shopify",
+  new_customer_revenue: "shopify", returning_customer_revenue: "shopify",
   meta_impressions: "meta", meta_spend: "meta",
   google_spend: "google", ga4_arpu: "google", // GA4 is Google's own figure
 };
@@ -149,6 +150,8 @@ export function HourlySection(w: Win) {
     hero("sessions", "Sessions", num, "Storefront sessions that started in each hour, from every source."),
     hero("spend", "Spend", inr, "Meta, Google and Kwikchat ad spend in each hour. Google and Kwikchat are day totals shared across the hours.", "none"),
     hero("conversion_rate", "Conversion rate", pct, "Orders divided by sessions, hour by hour."),
+    hero("new_customer_revenue", "New customer sales", inr, "Shopify's sales to first-time customers in each hour."),
+    hero("returning_customer_revenue", "Returning customer sales", inr, "Shopify's sales to customers who had ordered before, in each hour."),
   ];
   const audSegs = Object.entries((aud?.today ?? {}) as Record<string, Rec>);
   const audTotal = audSegs.reduce((n, [, o]) => n + (o.spend || 0), 0);
@@ -203,7 +206,8 @@ export function HourlySection(w: Win) {
           <div className="grid gap-px overflow-hidden rounded-2xl border border-border-table bg-separator-border md:grid-cols-3">
             {audSegs.map(([name, o]) => {
               const w = (aud?.d7?.[name] ?? {}) as Rec, roas = o.spend ? o.value / o.spend : null, r7 = w.spend ? w.value / w.spend : null;
-              const d = change(roas, r7, "up");
+              const p = (aud?.p7?.[name] ?? {}) as Rec, rp7 = p.spend ? p.value / p.spend : null;
+              const d = change(roas, r7, "up"), d7 = change(r7, rp7, "up");
               return (
                 <section key={name} className="flex flex-col gap-1 bg-background-full p-4">
                   <p className="text-body-medium text-text-secondary">{name}</p>
@@ -212,7 +216,8 @@ export function HourlySection(w: Win) {
                     <Chip variant="subtle" color="neutral">{Math.round((o.spend / audTotal) * 100)}% of Meta</Chip>
                   </p>
                   {([["ROAS (Meta-reported)", <>{roas == null ? "—" : x2(roas)} {d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}</>],
-                     ["7-day ROAS", r7 == null ? "—" : x2(r7)],
+                     ["7-day ROAS", <>{r7 == null ? "—" : x2(r7)} {d7 && <Chip variant="subtle" color={d7.color}>{d7.text}</Chip>}</>],
+                     ["7 days earlier", rp7 == null ? "—" : x2(rp7)],
                      ["Frequency", o.reach ? (o.impr / o.reach).toFixed(2) : "—"]] as [string, React.ReactNode][]).map(([k, v]) => (
                     <p key={k} className="flex items-center justify-between gap-3 text-body-2-medium text-text-tertiary tabular-nums">
                       <span>{k}</span><span className="flex items-center gap-2 text-text-secondary">{v}</span>

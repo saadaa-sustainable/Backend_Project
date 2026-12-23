@@ -14282,6 +14282,7 @@ SELECT hour, day_ist, hour_of_day,
        revenue_meta, revenue_google, revenue_paid,
        orders_meta, new_customers, new_customer_revenue,
        qty_ordered, ql_new_customers, ql_sales_first_time,
+       ql_sales_returning AS returning_customer_revenue,
        meta_spend, meta_impressions, kwikchat_spend,
        google_spend, google_spend_as_of,
        ga4_sessions, ga4_revenue, ga4_active_users
@@ -14461,6 +14462,9 @@ class HourlyRow(BaseModel):
     orders_meta: int | None
     new_customers: int | None
     new_customer_revenue: float | None
+    #: Shopify's own sales to returning customers (ShopifyQL); None for
+    #: hours written before that column existed.
+    returning_customer_revenue: float | None = None
     #: Shopify's quantity_ordered, the Quantity report's units.
     units: int | None = None
     #: Net sales before returns: what Shopify divides for its AOV.
@@ -14674,6 +14678,7 @@ class HourlyTotals(BaseModel):
     google_spend_as_of: datetime | None
     new_customers: int
     new_customer_revenue: float
+    returning_customer_revenue: float | None = None
     units: int | None = None
     aov_sales: float | None = None
     pnl_discount_orders: int | None = None
@@ -14883,6 +14888,7 @@ def _totals(day: date, rows: list[HourlyRow],
         google_spend_as_of=min((r.google_spend_as_of for r in rows
                                 if r.google_spend_as_of is not None), default=None),
         new_customers=s("new_customers"), new_customer_revenue=ncr,
+        returning_customer_revenue=s("returning_customer_revenue") if have("returning_customer_revenue") else None,
         units=s("units") if have("units") else None, aov_sales=aov_sales,
         pnl_discount_orders=s("pnl_discount_orders") if have("pnl_discount_orders") else None,
         mer=(revenue / spend) if spend else None,
