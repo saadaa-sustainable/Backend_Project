@@ -510,18 +510,6 @@ PHASE_SILVER = [
     # stop moving, which looks exactly like a failed ingest. 600s is
     # ~50x the measured 12s.
     ("cpis_sku_context",      ["scripts/refresh_cpis_sku_context.py"],       600),
-    # One row per variant SKU: units sold, stock, DOQ and DOH over
-    # 30/45/90 days. Shopify only -- shopify_orders and shopify_inventory,
-    # both flattened by silver_shopify above. Replaced whole each night,
-    # so it does not grow. Measured 6m45s (90 days of shopify_inventory).
-    # It also reads the launch sell-through per master SKU from BigQuery
-    # (MAPLEMONK.STR_Test_Table), through GOOGLE_APPLICATION_CREDENTIALS.
-    # If that read fails the table is still rebuilt and the step fails.
-    ("daily_doq",             ["scripts/refresh_daily_doq.py"],             1800),
-    # Master SKU figures from daily_doq into the content project's
-    # ad_pipeline table, one row per product_coverage product. Needs
-    # ASSET_REGISTER_REST_URL and ASSET_REGISTER_SERVICE_KEY.
-    ("ad_pipeline_sync",      ["scripts/sync_ad_pipeline.py"],               300),
     ("silver_returns",        ["scripts/refresh_master_sku_returns.py"],     900),
     # New vs repeat customer flag per order. Depends only on
     # shopify_orders, so it sits before anything that reads it;
@@ -532,6 +520,20 @@ PHASE_SILVER = [
     # CPIS refreshes below place spend by it.
     ("ad_product_map",        ["scripts/refresh_ad_product_map.py"],         600),
     ("silver_cpis_daily",     ["scripts/refresh_cpis_by_sku_daily.py"],      900),
+    # One row per variant SKU: units sold, stock, DOQ and DOH over
+    # 30/45/90 days. Shopify only -- shopify_orders and shopify_inventory,
+    # both flattened by silver_shopify above. Replaced whole each night,
+    # so it does not grow. Measured 6m45s (90 days of shopify_inventory).
+    # It also reads the launch sell-through per master SKU from BigQuery
+    # (MAPLEMONK.STR_Test_Table), through GOOGLE_APPLICATION_CREDENTIALS.
+    # If that read fails the table is still rebuilt and the step fails.
+    # After silver_cpis_daily: its ad spend and cost per unit are read from
+    # cpis_by_sku_daily, and must be tonight's, not last night's.
+    ("daily_doq",             ["scripts/refresh_daily_doq.py"],             1800),
+    # Master SKU figures from daily_doq into the content project's
+    # ad_pipeline table, one row per product_coverage product. Needs
+    # ASSET_REGISTER_REST_URL and ASSET_REGISTER_SERVICE_KEY.
+    ("ad_pipeline_sync",      ["scripts/sync_ad_pipeline.py"],               300),
     # (day, master_sku, ad_id) for /cpis-utm. Must run after the
     # Shopify ingest: the endpoint reads this instead of exploding
     # line_items per request, so a stale table silently drops the
