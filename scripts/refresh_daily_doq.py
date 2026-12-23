@@ -161,6 +161,11 @@ ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_units_7d integer;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_doh_7d numeric;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_unit_7d numeric;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_sell_through_7d numeric;
+-- Ad spend / orders the ads brought on last click: the CPIS section's Cost / Order.
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_order_7d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_order_30d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_order_45d numeric;
+ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_order_90d numeric;
 """
 
 #: Master SKUs that are the same product under more than one code, from
@@ -258,6 +263,7 @@ UPDATE public.daily_doq d SET %s
 SPEND = """
 UPDATE public.daily_doq d
    SET master_ad_spend_7d = s.s7, master_cost_per_unit_7d = s.c7,
+       master_cost_per_order_7d = s.o7, master_cost_per_order_30d = s.o30, master_cost_per_order_45d = s.o45, master_cost_per_order_90d = s.o90,
        master_ad_spend_30d = s.s30, master_ad_spend_45d = s.s45, master_ad_spend_90d = s.s90,
        master_cost_per_unit_30d = s.c30, master_cost_per_unit_45d = s.c45, master_cost_per_unit_90d = s.c90
   FROM (SELECT c.master_sku,
@@ -268,7 +274,11 @@ UPDATE public.daily_doq d
                ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 7) / NULLIF(SUM(c.attributed_units) FILTER (WHERE c.day > a.as_of - 7), 0), 2) AS c7,
                ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 30) / NULLIF(SUM(c.attributed_units) FILTER (WHERE c.day > a.as_of - 30), 0), 2) AS c30,
                ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 45) / NULLIF(SUM(c.attributed_units) FILTER (WHERE c.day > a.as_of - 45), 0), 2) AS c45,
-               ROUND(SUM(c.ad_spend) / NULLIF(SUM(c.attributed_units), 0), 2) AS c90
+               ROUND(SUM(c.ad_spend) / NULLIF(SUM(c.attributed_units), 0), 2) AS c90,
+               ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 7) / NULLIF(SUM(c.attributed_orders) FILTER (WHERE c.day > a.as_of - 7), 0), 2) AS o7,
+               ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 30) / NULLIF(SUM(c.attributed_orders) FILTER (WHERE c.day > a.as_of - 30), 0), 2) AS o30,
+               ROUND(SUM(c.ad_spend) FILTER (WHERE c.day > a.as_of - 45) / NULLIF(SUM(c.attributed_orders) FILTER (WHERE c.day > a.as_of - 45), 0), 2) AS o45,
+               ROUND(SUM(c.ad_spend) / NULLIF(SUM(c.attributed_orders), 0), 2) AS o90
           FROM public.cpis_by_sku_daily c
           CROSS JOIN (SELECT MAX(as_of_date) AS as_of FROM public.daily_doq) a
          WHERE c.day > a.as_of - 90 AND c.day <= a.as_of
