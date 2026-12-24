@@ -20,7 +20,8 @@ import remarkGfm from "remark-gfm";
 interface Doc {
   slug: string;
   file: string;
-  pdf: string;
+  /** Absent when the document has no PDF; the download button is then hidden. */
+  pdf?: string;
   title: string;
   /** Short label for the switcher; the title is too long to sit in a tab. */
   tab: string;
@@ -32,6 +33,20 @@ interface Doc {
  *  package.json, or the file will be missing in the deployed tree and the
  *  page will render its "file is missing" notice instead. */
 const DOCS: Doc[] = [
+  {
+    slug: "knowledge-base",
+    file: "knowledge-base.md",
+    tab: "Knowledge base",
+    title: "Dashboard knowledge base",
+    blurb: "A working guide for someone new: what you need, how the dashboard works, how its tables are built, how to use it, and a reference for every section.",
+  },
+  {
+    slug: "sop",
+    file: "dashboard-sop.md",
+    tab: "SOP",
+    title: "Dashboard SOP: how it was built and the logic it runs on",
+    blurb: "How the dashboard grew from its first commit to today, and the logic and flows behind every number it shows.",
+  },
   {
     slug: "connector",
     file: "mcp-connector.md",
@@ -77,6 +92,74 @@ function slug(children: React.ReactNode): string {
     .replace(/^-|-$/g, "");
 }
 
+/** Everything above the first horizontal rule is the lead, which the page
+ *  header already states. Not every doc has a rule (first-click-guide.md has
+ *  none), so the fallback drops everything above the first `## ` instead. */
+function bodyOf(markdown: string): string {
+  return markdown.includes("\n---\n")
+    ? markdown.slice(markdown.indexOf("\n---\n") + 5)
+    : markdown.includes("\n## ")
+      ? markdown.slice(markdown.indexOf("\n## ") + 1)
+      : markdown;
+}
+
+interface Hit {
+  doc: Doc;
+  heading: string;
+  id: string;
+  snippet: string;
+}
+
+/** Search every document, one hit per section that contains all the words.
+ *  Runs on the server on each search: four files, read from disk, so there
+ *  is no index to build or keep in step with the markdown. */
+async function search(terms: string[]): Promise<Hit[]> {
+  const hits: Hit[] = [];
+  for (const doc of DOCS) {
+    let md: string;
+    try {
+      md = await readFile(path.join(process.cwd(), "public", "docs", doc.file), "utf8");
+    } catch {
+      continue;
+    }
+    let heading = doc.title;
+    let id = "";
+    let lines: string[] = [];
+    let fenced = false;
+    const flush = () => {
+      // Link targets and table/markdown punctuation are noise in a snippet.
+      const text = lines
+        .join(" ")
+        .replace(/\]\([^)]*\)/g, "]")
+        .replace(/[`*|#[\]]|-{3,}/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const low = `${heading} ${text}`.toLowerCase();
+      if (terms.every((t) => low.includes(t))) {
+        const found = text.toLowerCase().indexOf(terms[0]);
+        const at = Math.max(0, found - 70);
+        hits.push({ doc, heading, id, snippet: (at > 0 ? "…" : "") + text.slice(at, at + 230) + "…" });
+      }
+      lines = [];
+    };
+    for (const line of bodyOf(md).split("\n")) {
+      if (line.startsWith("```")) fenced = !fenced;
+      const m = fenced ? null : /^(##|###) (.+)$/.exec(line);
+      if (m) {
+        flush();
+        heading = m[2].replace(/[`*]/g, "").trim();
+        id = slug(heading);
+      } else {
+        lines.push(line);
+      }
+    }
+    flush();
+  }
+  // A section named after the words is a better answer than one that mentions them.
+  const inHeading = (h: Hit) => (terms.every((t) => h.heading.toLowerCase().includes(t)) ? 0 : 1);
+  return hits.sort((a, b) => inHeading(a) - inHeading(b));
+}
+
 export const metadata = {
   title: "Documentation",
   description: DOCS[0].blurb,
@@ -90,7 +173,12 @@ export default async function DocsPage({
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
-  const wanted = (await searchParams).doc;
+  const params = await searchParams;
+  const wanted = params.doc;
+  const q = (typeof params.q === "string" ? params.q : "").trim().slice(0, 100);
+  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = terms.length > 0 ? await search(terms) : null;
+  const mark = new RegExp(`(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "ig");
   const DOC = DOCS.find((d) => d.slug === wanted) ?? DOCS[0];
 
   let markdown: string | null = null;
@@ -100,25 +188,47 @@ export default async function DocsPage({
     markdown = null;
   }
 
-  // Everything above the first horizontal rule is the lead, which the page
-  // header below already states. Dropping it avoids saying it twice.
-  //
-  // Not every doc has a horizontal rule, though: first-click-guide.md has
-  // none at all, so this used to fall through and render its H1 and lead
-  // a second time directly under the page header. The fallback drops
-  // everything above the first `## ` instead, which is the same intent
-  // expressed without depending on a rule being there.
-  const body =
-    markdown === null
-      ? null
-      : markdown.includes("\n---\n")
-        ? markdown.slice(markdown.indexOf("\n---\n") + 5)
-        : markdown.includes("\n## ")
-          ? markdown.slice(markdown.indexOf("\n## ") + 1)
-          : markdown;
+  const body = markdown === null ? null : bodyOf(markdown);
+
+  // The side outline is read from the body's own headings, so it cannot
+  // drift from what is rendered. Fenced blocks are skipped: a `## ` inside
+  // one is code, not a heading.
+  const outline: { level: 2 | 3; text: string }[] = [];
+  let fenced = false;
+  for (const line of (body ?? "").split("\n")) {
+    if (line.startsWith("```")) fenced = !fenced;
+    const m = fenced ? null : /^(##|###) (.+)$/.exec(line);
+    if (m) outline.push({ level: m[1] === "##" ? 2 : 3, text: m[2].replace(/[`*]/g, "").trim() });
+  }
 
   return (
-    <div className="mx-auto w-full max-w-4xl px-6 py-8">
+    <div className="min-h-full bg-bg-muted">
+    <div className="mx-auto flex w-full max-w-[1180px] items-start gap-8 px-6 py-8">
+      {outline.length > 0 && !hits && (
+        <nav
+          aria-label="Document outline"
+          className="sticky top-6 hidden max-h-[calc(100vh-3rem)] w-60 shrink-0 overflow-y-auto pr-2 lg:block"
+        >
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-text-tertiary">Outline</p>
+          <ul className="space-y-0.5 border-l border-border-primary">
+            {outline.map((o, i) => (
+              <li key={i}>
+                <a
+                  href={`#${slug(o.text)}`}
+                  className={`-ml-px block border-l border-transparent py-1 leading-snug transition-colors hover:border-text-primary hover:text-text-primary ${
+                    o.level === 2
+                      ? "pl-3 text-[13px] font-medium text-text-primary"
+                      : "pl-6 text-[12.5px] text-text-secondary"
+                  }`}
+                >
+                  {o.text}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
+      <div className="min-w-0 flex-1 rounded-sm border border-border-primary bg-bg-white px-8 py-10 shadow-sm sm:px-14 sm:py-12">
       {DOCS.length > 1 && (
         <nav className="mb-6 flex flex-wrap gap-1.5" aria-label="Documents">
           {DOCS.map((d) => (
@@ -138,6 +248,64 @@ export default async function DocsPage({
         </nav>
       )}
 
+      <form action="/user/docs" method="get" role="search" className="mb-6 flex gap-2">
+        <input type="hidden" name="doc" value={DOC.slug} />
+        <input
+          type="search"
+          name="q"
+          defaultValue={q}
+          aria-label="Search the documentation"
+          placeholder="Search all documentation: a section, table, script or term"
+          className="min-w-0 flex-1 rounded-md border border-border-primary bg-bg-white px-3 py-2 text-sm text-text-primary placeholder:text-text-tertiary"
+        />
+        <button
+          type="submit"
+          className="rounded-md bg-text-primary px-3.5 py-2 text-sm font-medium text-bg-white transition-opacity hover:opacity-90"
+        >
+          Search
+        </button>
+      </form>
+
+      {hits ? (
+        <section aria-label="Search results">
+          <p className="mb-4 text-sm text-text-secondary">
+            {hits.length === 0 ? "No section contains" : `${hits.length} section${hits.length === 1 ? "" : "s"} for`}{" "}
+            <strong className="text-text-primary">{q}</strong>
+            {hits.length === 0 && ". Try fewer or different words"}.{" "}
+            <a href={`/user/docs?doc=${DOC.slug}`} className="text-text-link underline underline-offset-2">
+              Clear search
+            </a>
+          </p>
+          <ul className="divide-y divide-border-soft">
+            {hits.slice(0, 60).map((h, i) => (
+              <li key={i} className="py-3">
+                <a
+                  href={`/user/docs?doc=${h.doc.slug}${h.id ? `#${h.id}` : ""}`}
+                  className="text-[15px] font-semibold text-text-link underline-offset-2 hover:underline"
+                >
+                  {h.heading}
+                </a>
+                <span className="ml-2 text-[12px] text-text-tertiary">{h.doc.tab}</span>
+                <p className="mt-1 text-[13.5px] leading-relaxed text-text-secondary">
+                  {h.snippet.split(mark).map((part, j) =>
+                    j % 2 === 1 ? (
+                      <mark key={j} className="rounded-sm bg-warning-bg px-0.5 text-text-primary">
+                        {part}
+                      </mark>
+                    ) : (
+                      part
+                    ),
+                  )}
+                </p>
+              </li>
+            ))}
+          </ul>
+          {hits.length > 60 && (
+            <p className="mt-3 text-[13px] text-text-tertiary">Showing the first 60. Add a word to narrow it.</p>
+          )}
+        </section>
+      ) : (
+      <>
       <header className="mb-8 border-b border-border-primary pb-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
@@ -145,13 +313,15 @@ export default async function DocsPage({
             <p className="mt-1.5 max-w-2xl text-sm text-text-secondary">{DOC.blurb}</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <a
+{DOC.pdf && (
+                        <a
               href={DOC.pdf}
               download
               className="rounded-md border border-border-primary bg-bg-white px-3.5 py-2 text-sm font-medium text-text-primary transition-colors hover:bg-bg-muted"
             >
               ↓ Download PDF
             </a>
+            )}
             <a
               href={claudeNew(DOC.slug)}
               target="_blank"
@@ -193,7 +363,12 @@ export default async function DocsPage({
                 </h3>
               ),
               a: ({ href, children }) => (
-                <a href={href} className="text-text-link underline underline-offset-2">
+                <a
+                  href={href}
+                  // A link out of the dashboard (GitHub source) must not replace the page being read.
+                  {...(href?.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                  className="text-text-link underline underline-offset-2"
+                >
                   {children}
                 </a>
               ),
@@ -273,6 +448,10 @@ export default async function DocsPage({
           </ReactMarkdown>
         </article>
       )}
+      </>
+      )}
+      </div>
+    </div>
     </div>
   );
 }
