@@ -554,6 +554,48 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
   const [trends, setTrends] = useState<{ key: string; rows: Record<string, CpisSpendTrendResponse> } | null>(null);
   const currentTrends = trends?.key === trendKey ? trends.rows : null;
 
+  /** One CSV row: the table's columns, in the table's order, under the
+   *  table's headings. The API row carries about twice as many fields,
+   *  and exporting it whole put columns in the file the page never shows.
+   *  Keep in step with the <thead> below. Figures are left as plain
+   *  numbers so the file sorts and sums. */
+  const exportRow = (row: CpisUtmRow): Record<string, unknown> => {
+    const byName = spendMatchMode === "ad_name";
+    const eq = attributionMode === "equal";
+    const trend = currentTrends?.[row.master_sku];
+    const trendNow = trend?.spend_trend_current?.reduce((a, b) => a + b, 0);
+    const out: [string, unknown][] = [
+      ["SKU Code", row.master_sku], ["Product", row.product_name], ["Category", row.category],
+      ["Selling Price", row.selling_price], ["COGS", row.cogs], ["Gross Margin %", row.gross_margin_pct],
+      ["Contribution", row.contribution_margin], ["LOG & RTN", row.logistics_return],
+      ["Variants", row.variant_count], ["In-Stock", row.available_variant_count],
+      [`Match Ads (${byName ? "name" : "id"})`, byName ? row.name_matched_ads : row.utm_matched_ads],
+      ["Active", row.active_creative_count], ["Winners", row.winning_creative_count],
+      ...(content ? CONTENT_COLS.map(([h, , k]): [string, unknown] => [h, content[row.master_sku]?.[k]]) : []),
+      ["Untested Video", row.untested_video_ct], ["Untested Graphic", row.untested_graphic_ct], ["Untested Influencer", null],
+      ["Idle Video", row.tested_idle_video_ct], ["Idle Graphic", row.tested_idle_graphic_ct], ["Idle Influencer", row.tested_idle_influencer_ct],
+      ...(content ? [] : [["Req. Creatives/wk", row.required_creatives_per_week] as [string, unknown]]),
+      ["Spend/Day", row.active_spend_per_day],
+      // Loaded only for the rows on screen, so blank for the rest of an "all rows" export.
+      ["Spend Trend %", trendNow != null && trend?.spend_trend_prev_total ? Math.round(((trendNow - trend.spend_trend_prev_total) / trend.spend_trend_prev_total) * 1000) / 10 : null],
+      ...(byName ? [["Spend (named ads)", row.name_matched_spend] as [string, unknown]] : []),
+      [`NCP (${byName ? "name" : "id"})`, byName ? row.name_matched_ncp : row.utm_matched_ncp],
+      ["ROAS", row.name_matched_roas_lifetime], ["Return %", row.return_rate_pct], ["Net ROAS", row.net_roas], ["NC ROAS", row.name_matched_nc_roas],
+      ["Ad Spend", eq ? row.ad_spend : row.ad_spend_vw], ["Orders", row.attributed_orders], ["Order Value", row.order_revenue],
+      ["Total Items", row.order_units], ["Avg Order Value", row.lc_avg_order_value], ["Cost / Order", eq ? row.cost_per_order : row.cost_per_order_vw],
+      ["Units Sold", row.attributed_units], ["Paid Sales", row.attributed_revenue], ["Total Sales", row.total_revenue],
+      ["Avg Price", row.avg_selling_price], ["Units / Order", row.lc_avg_qty_per_order], ["Cost / Unit", eq ? row.cost_per_unit_sold : row.cost_per_unit_sold_vw],
+      ["Ad Cost %", eq ? row.acos : row.acos_vw], ["Return on Spend", eq ? row.roas : row.roas_vw],
+      ["Break-even Cost", row.break_even_cpis], ["Profit / Unit", eq ? row.headroom : row.headroom_vw],
+      ["Other Sales", row.halo_revenue], ["Other Units", row.halo_units], ["Mixed Orders", row.halo_orders], ["Other Spend", row.halo_spend],
+      ["Rides Along %", row.halo_sale_pct], ["Pipeline Avail", row.pipeline_avail_to_test],
+      ["Units in Stock", row.units_in_stock], ["Var In-Stock %", row.variant_in_stock_rate], ["Size In-Stock %", row.size_in_stock_rate],
+      ["IP DOQ (manual)", row.ip_doq], ["Total DOH", row.total_doh], ["OOS %", row.oos_pct], ["Replenish (manual)", row.tentative_replenish_date],
+      ["DoQ", row.daily_order_qty], ["OOS 30d", row.oos_days_30],
+    ];
+    return Object.fromEntries(out);
+  };
+
   useEffect(() => {
     if (!openTable || loading || showingPreviousResults || !hasCurrentRange || displayedSkus.length === 0) return;
     let cancelled = false;
@@ -651,7 +693,7 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
           <>
             <span className="text-[11.5px] text-text-tertiary tabular-nums">{total.toLocaleString()} SKUs</span>
             <ExportButton
-              rows={rows as unknown as Record<string, unknown>[]}
+              rows={rows.map(exportRow)}
               filename="cpis"
               window={fromDate && toDate ? `${fromDate}_${toDate}` : window_}
               disabled={loading || showingPreviousResults || search !== debouncedSearch || !hasCurrentRange || !rows.length}
@@ -659,8 +701,7 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
               fetchAll={() => fetchAllPages<Record<string, unknown>>(
                 async (offset, limit) => {
                   const res = await fetchCpisUtm({ ...filters, limit, offset });
-                  return { rows: res.rows as unknown as Record<string, unknown>[],
-                           total: res.total };
+                  return { rows: res.rows.map(exportRow), total: res.total };
                 })}
             />
           </>
