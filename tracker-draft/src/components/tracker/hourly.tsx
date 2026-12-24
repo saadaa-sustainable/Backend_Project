@@ -11,7 +11,7 @@ import { Meter } from "@/components/base/meter/meter";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { Block, DataTable, Kpis, type Col } from "@/components/tracker/kit";
-import { apiUrl, wakeFetch, useApi, winQs, type Rec, type Win } from "@/lib/tracker";
+import { acctLabel, apiUrl, wakeFetch, useApi, winQs, type Rec, type Win } from "@/lib/tracker";
 import { HourlyChartCard } from "@/components/tracker/hourly-chart-card";
 
 /** The fields of the tracker API this page reads; the API returns many more. */
@@ -188,7 +188,7 @@ export function HourlySection(w: Win) {
   // Meta by ad account where the hours carry it (largest first); one Meta line for older days.
   const metaAccounts = Object.entries((t?.meta_spend_by_account ?? {}) as Record<string, number>).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   const spendParts: [name: string, spend: number | null, source: "meta" | "google" | "kwikchat"][] = !t ? [] : [
-    ...(metaAccounts.length ? metaAccounts.map(([name, v]): [string, number, "meta"] => [`Meta · ${name}`, v, "meta"]) : [["Meta", t.meta_spend, "meta"] as [string, number | null, "meta"]]),
+    ...(metaAccounts.length ? metaAccounts.map(([name, v]): [string, number, "meta"] => [`Meta · ${acctLabel(name)}`, v, "meta"]) : [["Meta", t.meta_spend, "meta"] as [string, number | null, "meta"]]),
     ["Google", t.google_spend, "google"], ["Kwikchat", t.kwikchat_spend, "kwikchat"],
   ];
 
@@ -217,7 +217,7 @@ export function HourlySection(w: Win) {
         </Block>
       )}
       {audTotal > 0 && (
-        <Block title="Meta spend by audience type" note="Day to date · ROAS as Meta reports it · refreshed hourly">
+        <Block title="Meta spend by audience type" note={`Day to date · ROAS as Meta reports it · refreshed hourly${(aud?.other ?? 0) >= 1 ? ` · ${inr(aud?.other)} more is in no audience type` : ""}`}>
           <div className="grid gap-px overflow-hidden rounded-2xl border border-border-table bg-separator-border md:grid-cols-3">
             {audSegs.map(([name, o]) => {
               const w = (aud?.d7?.[name] ?? {}) as Rec, roas = o.spend ? o.value / o.spend : null, r7 = w.spend ? w.value / w.spend : null;
@@ -247,7 +247,7 @@ export function HourlySection(w: Win) {
                         const t = (a.today?.[name] ?? {}) as Rec, w7 = (a.d7?.[name] ?? {}) as Rec;
                         return (
                           <tr key={acct}>
-                            <td className="max-w-0 truncate pr-2 text-left text-text-tertiary" title={acct}>{acct}</td>
+                            <td className="pr-2 text-left text-text-tertiary" title={acct}>{acctLabel(acct)}</td>
                             <td className="text-right">{inr(t.spend ?? 0)} · {o.spend ? Math.round(((t.spend ?? 0) / o.spend) * 100) : 0}%</td>
                             <td className="pl-3 text-right">{t.spend ? x2(t.value / t.spend) : "—"}</td>
                             <td className="pl-3 text-right">{w7.spend ? x2(w7.value / w7.spend) : "—"}</td>
