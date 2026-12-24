@@ -14268,7 +14268,7 @@ async def create_meta_hypothesis(
 _HOURLY_TRACKER_SQL = """
 SELECT hour, day_ist, hour_of_day,
        sessions, sessions_paid, sessions_direct, sessions_meta, sessions_google,
-       sessions_by_source,
+       sessions_by_source, sessions_with_cart, meta_spend_by_account,
        revenue, orders, orders_paid, orders_direct,
        orders_excluded, revenue_excluded,
        pnl_sales, pnl_orders, pnl_exchange_orders, pnl_discount_orders, pnl_qty,
@@ -14329,6 +14329,13 @@ class HourlyRow(BaseModel):
     #: utm_source -> sessions for the hour. The buckets above are lossy;
     #: this is what they were bucketed FROM.
     sessions_by_source: dict[str, int] | None = None
+    #: Sessions with something added to the cart (Shopify), and that
+    #: over sessions: Shopify's added-to-cart rate. None for hours
+    #: stored before the count was kept.
+    sessions_with_cart: int | None = None
+    atc_rate: float | None = None
+    #: Meta ad account name -> spend; sums to meta_spend.
+    meta_spend_by_account: dict[str, float] | None = None
     #: Summed from order totals -- the same basis the Overview divides
     #: by, so the channel figures below reconcile to it exactly.
     revenue: float | None
@@ -14599,6 +14606,7 @@ def _derive_hourly(m: dict) -> HourlyRow:
         revenue_per_paid_session=over(m.get("revenue_paid"), m.get("sessions_paid")),
         aov=over(aov_sales, m.get("orders")),
         conversion_rate=over(m.get("orders"), sessions),
+        atc_rate=over(m.get("sessions_with_cart"), sessions) if m.get("sessions_with_cart") is not None else None,
         conversion_rate_paid=over(m.get("orders_paid"), m.get("sessions_paid")),
         conversion_rate_direct=over(m.get("orders_direct"), m.get("sessions_direct")),
         amer=over(m.get("new_customer_revenue"), spend),
@@ -14701,6 +14709,9 @@ class HourlyTotals(BaseModel):
     revenue_per_paid_session: float | None
     aov: float | None
     conversion_rate: float | None
+    sessions_with_cart: int | None = None
+    atc_rate: float | None = None
+    meta_spend_by_account: dict[str, float] | None = None
     conversion_rate_paid: float | None
     conversion_rate_direct: float | None
     amer: float | None
@@ -14742,7 +14753,7 @@ class HourlyTrackerResponse(BaseModel):
 
 #: Columns that are not quantities and must not be summed when several
 #: days are folded onto one hour-of-day.
-_HOUR_KEYS = {"hour", "day_ist", "hour_of_day", "sessions_by_source",
+_HOUR_KEYS = {"hour", "day_ist", "hour_of_day", "sessions_by_source", "meta_spend_by_account",
               "google_spend_as_of"}
 
 
@@ -14817,6 +14828,8 @@ def _merge_hours(rows: list[dict]) -> list[dict]:
                 acc[k] = r[k]
         acc["sessions_by_source"] = _add(acc.get("sessions_by_source"),
                                          r.get("sessions_by_source"))
+        acc["meta_spend_by_account"] = _add(acc.get("meta_spend_by_account"),
+                                            r.get("meta_spend_by_account"))
         # The oldest export wins: it is the one that bounds how much of
         # the window Google spend can honestly describe.
         a, b = acc.get("google_spend_as_of"), r.get("google_spend_as_of")
@@ -14852,6 +14865,10 @@ def _totals(day: date, rows: list[HourlyRow],
     ncr, users = s("new_customer_revenue"), s("ga4_active_users")
     # A row without the figure divides its Total sales, as it always did.
     aov_sales = sum((r.revenue or 0) if r.aov_sales is None else r.aov_sales for r in rows)
+    cart_sessions = sum(r.sessions or 0 for r in rows if r.sessions_with_cart is not None)
+    by_account = None
+    for r in rows:
+        by_account = _add(by_account, r.meta_spend_by_account)
     return HourlyTotals(
         day=span[-1], first_day=span[0], day_count=len(span), hours=len(rows),
         sessions=sessions, sessions_paid=paid, sessions_direct=s("sessions_direct"),
@@ -14913,6 +14930,11 @@ def _totals(day: date, rows: list[HourlyRow],
         # hour with one order the same as an hour with four hundred.
         aov=(aov_sales / orders) if orders else None,
         conversion_rate=(orders / sessions) if sessions else None,
+        sessions_with_cart=s("sessions_with_cart") if have("sessions_with_cart") else None,
+        # Over the sessions of the hours that have the count, so a range
+        # reaching back before it was kept is not diluted by those hours.
+        atc_rate=(s("sessions_with_cart") / cart_sessions) if cart_sessions else None,
+        meta_spend_by_account=by_account,
         conversion_rate_paid=(s("orders_paid") / paid)
                              if (paid and have("orders_paid")) else None,
         conversion_rate_direct=(s("orders_direct") / s("sessions_direct"))

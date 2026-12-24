@@ -50,6 +50,7 @@ const HEROES: Kind[] = [
   ["qty_per_order", "Avg qty per order", qty, "up"],
   ["discount_rate", "Orders with a discount", share, "none", true],
   ["conversion_rate", "Conversion rate", pct, "up", true],
+  ["atc_rate", "ATC %", pct, "up", true],
   ["conversion_rate_paid", "CR / paid", pct, "up", true],
   ["conversion_rate_direct", "CR / direct", pct, "up", true],
   ["pct_paid", "% paid sessions", share, "none", true],
@@ -59,7 +60,7 @@ const HEROES: Kind[] = [
 /** The live tracker's hour-by-hour columns, in its order. */
 const COLUMNS: Kind[] = [
   ["sessions", "Sessions", num, "up"], ["pct_paid", "% paid", share, "none", true], ["pct_direct", "% direct", share, "none", true],
-  ["conversion_rate", "CR", pct, "up", true], ["conversion_rate_paid", "CR / paid", pct, "up", true], ["conversion_rate_direct", "CR / direct", pct, "up", true],
+  ["conversion_rate", "CR", pct, "up", true], ["atc_rate", "ATC %", pct, "up", true], ["conversion_rate_paid", "CR / paid", pct, "up", true], ["conversion_rate_direct", "CR / direct", pct, "up", true],
   ["meta_impressions", "Impressions", num, "up"], ["spend", "Spend", inr, "none"],
   ["cost_per_session", "Cost / session", money, "down"], ["cost_per_paid_session", "Cost / paid sess", money, "down"],
   ["orders", "Orders", num, "up"], ["revenue", "Total sales", inr, "up"], ["aov", "AOV", money, "up"],
@@ -181,7 +182,12 @@ export function HourlySection(w: Win) {
     const now = rows.find((r) => r.hour_of_day === h), then = cmpByHour.get(h);
     return { label: hh(h), current: now ? (now[metric] ?? 0) : null, previous: then ? (then[metric] ?? 0) : null };
   });
-  const spendParts = t ? [["Meta", t.meta_spend], ["Google", t.google_spend], ["Kwikchat", t.kwikchat_spend]] as const : [];
+  // Meta by ad account where the hours carry it (largest first); one Meta line for older days.
+  const metaAccounts = Object.entries((t?.meta_spend_by_account ?? {}) as Record<string, number>).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const spendParts: [name: string, spend: number | null, source: "meta" | "google" | "kwikchat"][] = !t ? [] : [
+    ...(metaAccounts.length ? metaAccounts.map(([name, v]): [string, number, "meta"] => [`Meta · ${name}`, v, "meta"]) : [["Meta", t.meta_spend, "meta"] as [string, number | null, "meta"]]),
+    ["Google", t.google_spend, "google"], ["Kwikchat", t.kwikchat_spend, "kwikchat"],
+  ];
 
   return (
     <div className="flex flex-col gap-6">
@@ -256,10 +262,10 @@ export function HourlySection(w: Win) {
         <section className="flex min-w-0 flex-col gap-5 rounded-2xl bg-background-secondary-default p-4">
           <div className="flex flex-col gap-3">
             <p className="text-body-medium text-text-secondary">Where the spend went</p>
-            {spendParts.map(([name, v]) => (
+            {spendParts.map(([name, v, source]) => (
               <Meter key={name} label={name} size="sm" value={t?.spend ? ((v ?? 0) / t.spend) * 100 : 0}
-                     tone={name === "Google" ? "warning" : "accent"}
-                     valueLabel={<><span className={tone(`${name.toLowerCase()}_spend`)}>{inr(v ?? 0)}</span> · {t?.spend ? (((v ?? 0) / t.spend) * 100).toFixed(0) : 0}%</>} />
+                     tone={source === "google" ? "warning" : "accent"}
+                     valueLabel={<><span className={tone(`${source}_spend`)}>{inr(v ?? 0)}</span> · {t?.spend ? (((v ?? 0) / t.spend) * 100).toFixed(0) : 0}%</>} />
             ))}
           </div>
           <div className="flex flex-col gap-3">

@@ -56,7 +56,7 @@ def _blank() -> dict:
                "pct_direct", "revenue_per_session", "revenue_per_meta_session",
                "revenue_per_google_session", "revenue_per_paid_session", "aov",
                "conversion_rate", "conversion_rate_paid", "conversion_rate_direct",
-               "amer", "ga4_arpu"}
+               "amer", "ga4_arpu", "atc_rate"}
     # `spend` is derived, but its three components are stored columns.
     m = {k: None for k in HourlyRow.model_fields if k not in derived}
     m.update(hour="2026-10-30T01:00:00+00:00", day_ist="2026-10-30", hour_of_day=1)
@@ -452,6 +452,21 @@ def test_orders_aov_and_new_customers_are_shopifys_report_figures():
     assert (r.orders, r.units, r.new_customers, r.new_customer_revenue) == (10, 17, 6, 600.0)
     assert r.aov == pytest.approx(100.0)  # net sales before returns / Shopify's orders
     assert _totals(date(2026, 10, 30), [r]).aov == pytest.approx(100.0)
+
+
+def test_atc_rate_and_spend_by_account_reach_the_row_and_the_day():
+    m = _blank()
+    m.update(sessions=200, sessions_with_cart=10, meta_spend=30.0,
+             meta_spend_by_account={"Raho Saadaa": 20.0, "Fourth Ad Account - SD": 10.0})
+    r = _derive_hourly(m)
+    assert r.atc_rate == pytest.approx(0.05)
+    old = _blank()
+    old.update(sessions=800)  # an hour stored before the cart count was kept
+    t = _totals(date(2026, 10, 30), [r, r, _derive_hourly(old)])
+    # The old hour's sessions stay out of the rate, or it would read low.
+    assert (t.sessions_with_cart, t.atc_rate) == (20, pytest.approx(0.05))
+    assert t.meta_spend_by_account == {"Raho Saadaa": 40.0, "Fourth Ad Account - SD": 20.0}
+    assert _derive_hourly(old).atc_rate is None
 
 
 def test_returning_customer_sales_reach_the_row_and_the_day():

@@ -115,6 +115,11 @@ CREATE TABLE IF NOT EXISTS {TABLE} (
     -- lossy, and "which source" is the first question anyone asks when
     -- a bucket moves. ~20-40 keys an hour.
     sessions_by_source      jsonb,
+    -- Sessions in which something was added to the cart, Shopify's own
+    -- count; over `sessions` it is Shopify's added-to-cart rate.
+    sessions_with_cart      integer,
+    -- Meta spend of the hour by ad account name; sums to meta_spend.
+    meta_spend_by_account   jsonb,
 
     -- Revenue. `revenue` is ShopifyQL's hour total and is the
     -- authoritative one; the per-channel figures come from the orders
@@ -329,6 +334,8 @@ CREATE INDEX IF NOT EXISTS ix_hourly_tracker_day ON {TABLE} (day_ist);
 #: column needs an ALTER or the next write dies on an undefined column.
 MIGRATIONS = [
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS sessions_by_source jsonb",
+    f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS sessions_with_cart integer",
+    f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS meta_spend_by_account jsonb",
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS orders_paid integer",
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS orders_direct integer",
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS orders_excluded integer",
@@ -380,7 +387,7 @@ MIGRATIONS = [
 COLUMNS = [
     "hour", "day_ist", "hour_of_day",
     "sessions", "sessions_paid", "sessions_direct", "sessions_meta", "sessions_google",
-    "sessions_by_source",
+    "sessions_by_source", "sessions_with_cart", "meta_spend_by_account",
     "revenue", "orders", "revenue_shopifyql",
     "shopify_total_sales", "shopify_returns", "qty_ordered", "basket_mix",
     "shopify_gross_sales", "shopify_discounts", "shopify_shipping",
@@ -925,7 +932,7 @@ async def fetch_sessions(client, store, day: date) -> dict[datetime, dict]:
     from ingest_shopify import SHOPIFYQL_QUERY  # noqa: PLC0415
     from shopify_client import graphql_request  # noqa: PLC0415
 
-    q = (f"FROM sessions SHOW sessions "
+    q = (f"FROM sessions SHOW sessions, sessions_with_cart_additions "
          f"SINCE {day.isoformat()} UNTIL {day.isoformat()} "
          f"GROUP BY hour, utm_source ORDER BY hour LIMIT 2000")
     resp = (await graphql_request(client, store, SHOPIFYQL_QUERY, {"q": q}))["shopifyqlQuery"]
@@ -937,7 +944,8 @@ async def fetch_sessions(client, store, day: date) -> dict[datetime, dict]:
         src, n = row.get("utm_source"), int(float(row.get("sessions") or 0))
         b = out.setdefault(hour, dict(sessions=0, sessions_paid=0, sessions_direct=0,
                                       sessions_meta=0, sessions_google=0,
-                                      sessions_by_source={}))
+                                      sessions_by_source={}, sessions_with_cart=0))
+        b["sessions_with_cart"] += int(float(row.get("sessions_with_cart_additions") or 0))
         # Null and the literal strings Shopify uses for "no source" all
         # mean the same thing to a reader, so they collapse to one key
         # rather than appearing as four near-identical slices. Case is
@@ -1368,7 +1376,8 @@ async def fetch_orders(client, store, day: date,
 
 
 async def fetch_meta(client, day: date) -> dict[datetime, dict]:
-    """Spend and impressions per hour, summed across every ad account."""
+    """Spend and impressions per hour, summed across every ad account,
+    with the spend also kept per account name."""
     from ingest_last_15_days import _discover_accounts  # noqa: PLC0415
 
     token = os.environ.get("META_ACCESS_TOKEN")
@@ -1395,8 +1404,10 @@ async def fetch_meta(client, day: date) -> dict[datetime, dict]:
             hh = int(label.split(":", 1)[0])
             hour = datetime.combine(day, datetime.min.time(), IST).replace(hour=hh)
             hour = hour.astimezone(timezone.utc)
-            b = out.setdefault(hour, dict(meta_spend=0.0, meta_impressions=0))
+            b = out.setdefault(hour, dict(meta_spend=0.0, meta_impressions=0, meta_spend_by_account={}))
             b["meta_spend"] += float(row.get("spend") or 0)
+            b["meta_spend_by_account"][acct.name] = round(
+                b["meta_spend_by_account"].get(acct.name, 0.0) + float(row.get("spend") or 0), 2)
             b["meta_impressions"] += int(float(row.get("impressions") or 0))
     return out
 
@@ -1829,7 +1840,7 @@ def write(rows: list[dict], coin_rows: list[dict] | None = None) -> int:
     import psycopg2.extras  # noqa: PLC0415
 
     tuples = [
-        tuple(json.dumps(r.get(c)) if c == "sessions_by_source" and r.get(c) is not None
+        tuple(json.dumps(r.get(c)) if c in ("sessions_by_source", "meta_spend_by_account") and r.get(c) is not None
               else r.get(c) for c in COLUMNS)
         for r in rows
     ]
