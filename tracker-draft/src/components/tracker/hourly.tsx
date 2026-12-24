@@ -161,6 +161,9 @@ export function HourlySection(w: Win) {
     }),
   ];
   const audSegs = Object.entries((aud?.today ?? {}) as Record<string, Rec>);
+  // Largest account first, by today's spend across the audience types.
+  const acctSpend = (a: Rec) => Object.values((a.today ?? {}) as Record<string, Rec>).reduce((s, c) => s + (c.spend ?? 0), 0);
+  const audAccounts = Object.entries((aud?.accounts ?? {}) as Record<string, Rec>).sort((a, b) => acctSpend(b[1]) - acctSpend(a[1]));
   const audTotal = audSegs.reduce((n, [, o]) => n + (o.spend || 0), 0);
   const columns: Col[] = [
     { h: "Hour", cell: (r) => <>{hh(r.hour_of_day)}{r.hour_of_day === data?.latest_hour && <Chip variant="subtle" color="blue" className="ms-2">live</Chip>}</> },
@@ -235,6 +238,24 @@ export function HourlySection(w: Win) {
                       <span>{k}</span><span className="flex items-center gap-2 text-text-secondary">{v}</span>
                     </p>
                   ))}
+                  {audAccounts.length > 1 && (
+                    <table className="mt-2 w-full border-t border-separator-border text-body-2-medium tabular-nums text-text-secondary">
+                      <thead><tr className="text-text-tertiary">
+                        {["By account", "Spend", "ROAS", "7-day"].map((h, i) => <th key={h} className={`pt-2 font-normal ${i ? "text-right" : "text-left"}`}>{h}</th>)}
+                      </tr></thead>
+                      <tbody>{audAccounts.map(([acct, a]) => {
+                        const t = (a.today?.[name] ?? {}) as Rec, w7 = (a.d7?.[name] ?? {}) as Rec;
+                        return (
+                          <tr key={acct}>
+                            <td className="max-w-0 truncate pr-2 text-left text-text-tertiary" title={acct}>{acct}</td>
+                            <td className="text-right">{inr(t.spend ?? 0)} · {o.spend ? Math.round(((t.spend ?? 0) / o.spend) * 100) : 0}%</td>
+                            <td className="pl-3 text-right">{t.spend ? x2(t.value / t.spend) : "—"}</td>
+                            <td className="pl-3 text-right">{w7.spend ? x2(w7.value / w7.spend) : "—"}</td>
+                          </tr>
+                        );
+                      })}</tbody>
+                    </table>
+                  )}
                 </section>
               );
             })}
