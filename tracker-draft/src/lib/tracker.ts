@@ -44,6 +44,11 @@ export const winQs = (w: Win, opts: { range?: boolean; cmp?: boolean } = { range
 };
 console.assert(winQs({ day: "2026-12-10", from: "2026-12-04", cmp: "&compare=false", tick: 0 }, { range: true, cmp: true }) === "?day=2026-12-10&from_day=2026-12-04&compare=false", "winQs");
 
+/** A Meta ad account as the team knows it: which line it advertises.
+ *  shortcut: matched on the account's name, move to config if a third account needs a label. */
+export const acctLabel = (name: string) => (/raho/i.test(name) ? "Women" : /fourth/i.test(name) ? "Men" : name);
+console.assert(acctLabel("Raho Saadaa") === "Women" && acctLabel("Fourth Ad Account - SD") === "Men" && acctLabel("Other") === "Other", "acctLabel");
+
 /** Where the tracker API is.
  *
  *  Under `next dev` / `next start` it is this page's own proxy. The STATIC
