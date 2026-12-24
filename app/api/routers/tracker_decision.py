@@ -13,6 +13,7 @@ from fastapi import APIRouter, Query
 from sqlalchemy import text
 
 from app.api.deps import SessionDep
+from app.config import get_settings
 from app.services.analytics_cache import cached_analytics
 
 router = APIRouter(prefix="/admin/analytics/tracker", tags=["analytics"])
@@ -51,18 +52,21 @@ def _cell(r) -> dict:
 async def get_tracker_audience(session: SessionDep, day: date | None = Query(default=None)) -> dict:
     """Meta spend, reported sales and reach by audience type for `day`,
     the seven days before it (d7), the seven before those (p7), and each
-    of the d7 days on its own."""
+    of the d7 days on its own. `accounts` is the same today / d7 / p7 for
+    each ad account, by the name the account is configured under."""
     day = day or _today()
     rows = (await session.execute(text("""
-        SELECT day_ist, campaign_id, campaign_name, segment,
+        SELECT day_ist, account_id, campaign_id, campaign_name, segment,
                SUM(spend) AS spend, SUM(purchase_value) AS value,
                SUM(impressions) AS impr, SUM(reach) AS reach, MAX(fetched_at) AS at
           FROM public.tracker_meta_audience
          WHERE day_ist BETWEEN :lo AND :day
-         GROUP BY 1, 2, 3, 4"""), {"lo": day - timedelta(days=14), "day": day})).mappings().all()
+         GROUP BY 1, 2, 3, 4, 5"""), {"lo": day - timedelta(days=14), "day": day})).mappings().all()
     blank = lambda: {n: {"spend": 0.0, "value": 0.0, "impr": 0, "reach": 0} for n in SEGMENTS.values()}  # noqa: E731
     today, d7, p7, daily, camps, other, at = blank(), blank(), blank(), {}, [], 0.0, None
     week = day - timedelta(days=7)
+    names = {a.account_id.removeprefix("act_"): a.name for a in get_settings().meta.accounts}
+    accounts: dict[str, dict] = {}
     for r in rows:
         name, cell, is_today = SEGMENTS.get(r["segment"]), _cell(r), r["day_ist"] == day
         if r["campaign_id"]:
@@ -77,15 +81,19 @@ async def get_tracker_audience(session: SessionDep, day: date | None = Query(def
             continue
         # Reach is summed across the ad accounts, so a person both reach
         # is counted twice and frequency reads slightly low.
-        into = today[name] if is_today else d7[name] if r["day_ist"] >= week else p7[name]
-        for k, v in cell.items():
-            into[k] += v
+        span = "today" if is_today else "d7" if r["day_ist"] >= week else "p7"
+        acct = (r["account_id"] or "").removeprefix("act_")
+        mine = accounts.setdefault(names.get(acct) or f"Account …{acct[-4:]}",
+                                   {"today": blank(), "d7": blank(), "p7": blank()})
+        for into in ({"today": today, "d7": d7, "p7": p7}[span][name], mine[span][name]):
+            for k, v in cell.items():
+                into[k] += v
         if not is_today and r["day_ist"] >= week:
             slot = daily.setdefault(r["day_ist"], blank())[name]
             for k, v in cell.items():
                 slot[k] += v
     return {"day": day.isoformat(), "at": at.isoformat() if at else None, "today": today, "d7": d7, "p7": p7,
-            "other": other, "camps": sorted(camps, key=lambda c: -c[2]),
+            "accounts": accounts, "other": other, "camps": sorted(camps, key=lambda c: -c[2]),
             "daily": [{"day": d.isoformat(), **v} for d, v in sorted(daily.items())]}
 
 
