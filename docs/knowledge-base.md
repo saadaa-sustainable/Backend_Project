@@ -120,6 +120,32 @@ It has 24 sections in five groups. Each section answers one question.
 | 6. Keep | The answer is held in memory until the next refresh | `app/services/analytics_cache.py` |
 | 7. Show | The section draws the table and charts | `admin/src/app/user/analytics/` |
 
+### The whole flow in one chart
+
+```flow
+(source) Meta, Shopify, Google Ads, GA4, Instagram, the creative registers, Return Prime, Kwikchat
+A scheduled job on GitHub Actions calls each source: every night, and every hour for the live sections
+(table) Raw tables keep each response exactly as received
+Build scripts rebuild the cleaned tables: one tidy row per order, ad and day
+(rule) The rules are applied here: order matching, ad verdicts, new or returning customer, spend given to products
+(table) Report-ready tables, shaped for one section each
+? You open a section: is its answer already kept?
+- Yes: Returned at once
+- No: The backend runs the section's query and keeps the answer
+(screen) The section draws its tables and charts
+```
+
+How to read the flowcharts in this guide:
+
+| Box | Meaning |
+| --- | --- |
+| Source | Where the data comes from |
+| Plain box | A step that happens |
+| Decision | A question the system asks; the boxes under it are the possible outcomes |
+| Rule | A fixed rule or formula |
+| Table | Where the result is stored |
+| On screen | What you see |
+
 ### The three layers of tables
 
 | Layer | What it holds | Examples | Rule |
@@ -335,7 +361,7 @@ So a wrong Cost / Unit is either wrong spend, wrong orders, or spend placed on t
 
 ## 6. Section by section
 
-Each entry has the same parts: what it answers, a link to open it, how the data is fetched (the request, the backend function, how long the answer is kept), the named queries, the tables read, and what updates the data.
+Each entry has the same parts: what it answers, a link to open it, how the data is fetched (the request, the backend function, how long the answer is kept), the named queries, the tables read, what updates the data, a flowchart of how the section works, and the rules behind its figures.
 
 All requests go to the backend under `/admin/analytics`. Query names are in `app/api/routers/analytics.py` unless another file is named; search the file for the name.
 
@@ -351,6 +377,33 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **How the data is updated:** Hourly ingest. The "Fetch" step ([`fetch_hourly_tracker.py`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/fetch_hourly_tracker.py)) writes one row per IST hour, replacing the hour on each run. Google spend comes from "Refresh Google Ads spend". Kwikchat spend is uploaded by hand.
 - **Notes:** Only Meta spend is measured by the hour. Google and Kwikchat arrive as daily totals and are shared across the hours.
 
+**How it works**
+
+```flow
+(source) Shopify (sessions, orders, sales report) and Meta (account spend by hour), read live every hour
+`fetch_hourly_tracker.py` reads today in India time; yesterday is read again if it never reached its last hour
+? Should this order count towards revenue?
+- Cancelled, a Return Prime order, or a return that is not an exchange: Left out, and counted separately as excluded
+- Anything else, including exchanges: Counted in the hour it was placed
+Spend is placed in each hour: Meta by the hour, Google's day total shared by Google-driven sessions, Kwikchat's day total divided by 24
+(table) `hourly_campaign_tracker`: one row per India-time hour, replaced on every run
+`get_hourly_tracker` reads the chosen days and an equal-length comparison period; several days are folded onto 24 hour rows
+(rule) The newest hour is still filling, so the comparison is cut to the same hours
+(screen) Hourly table, tiles and charts; the page asks again every hour
+```
+
+**The rules**
+
+- **Headline sales and orders** are Shopify's own sales report figures. If that column is empty for an hour, the figure counted from orders is used.
+- **Spend** = Meta + Google + Kwikchat. Only Meta is measured by the hour.
+- **MER** = sales ÷ spend. **AMER** = new-customer sales ÷ spend. **CAC** = spend ÷ new customers.
+- **AOV** = (net sales − returns) ÷ orders. **ASP** = the same sales ÷ units.
+- **Conversion rate** = orders ÷ sessions, also split into paid and direct.
+- **A new customer** is one whose order is their first.
+- **Comparison period:** the equal-length period just before the one chosen, unless you pick another. At most 120 days can be chosen.
+- **Returns** are Return Prime return requests, placed in the hour the original order was made; rejected and archived requests are left out.
+- Every total is re-divided from summed counts. A ratio with a zero denominator shows blank, not 0.
+
 ### Hourly Landing Pages
 
 - **What it answers:** The same hourly question, one level down: per landing page.
@@ -361,6 +414,37 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **How the data is updated:** Hourly ingest, step "Refresh hourly landing pages" ([`refresh_hourly_landing.py`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/refresh_hourly_landing.py)).
 - **Notes:** Meta ROAS and Shopify ROAS are shown side by side and measure different things. A red "Stale" banner shows when the data is more than an hour old.
 
+**How it works**
+
+```flow
+(source) Shopify sessions and orders, and Meta ad spend by hour, read live every hour
+`refresh_hourly_landing.py` runs three separate writers: sessions, orders and spend
+Every web address is reduced to one page key: query and trailing slash removed, `/collections/x/products/y` becomes `/products/y`, another site becomes `OFFSITE`
+? Which page does each figure belong to?
+- Sessions: The page the visit landed on
+- Orders: The page recorded on the order itself; an order with no page is counted as lost, with no page row
+- Meta spend: The page the ad points at
+- Order spend: Each ad's spend shared over the pages its own orders landed on
+(table) `hourly_landing_tracker`: one row per hour, page and traffic source; all-zero rows are deleted
+`get_landing_hourly` returns the top pages, the 24 hour rows, the sources, and the period's own totals
+? Is the data stale?
+- Newest order refresh is over 95 minutes old and the period is still running: Red "Stale" banner
+- Otherwise: No banner
+(screen) Page table, hour chart, source split and coverage figures
+```
+
+**The rules**
+
+- **An ad's page** is looked up in this order: the ad's creative link (`ad_media`), then `ad_landing_map`, then the 30-day landing page table. An ad with no page is counted as "unmapped"; its spend is not spread over other pages.
+- **An order is linked to an ad** only when its `utm_content` is an ad id (10 to 20 digits).
+- **Meta's purchases and value** arrive per ad for the whole day and are spread over that ad's hours by its share of spend.
+- **Traffic source** is tidied: blank and "(direct)" become `direct`; Facebook and Instagram names become `meta`; Google names become `google`.
+- **Bounce rate, add-to-cart rate, checkout rate** = the count ÷ sessions, from summed counts.
+- **Meta ROAS** = Meta's own purchase value ÷ Meta spend. **Shopify ROAS** = store revenue ÷ Meta spend. **Page ROAS** = store revenue ÷ order spend. Each shows only when its spend is above zero.
+- **No conversion rate per page**, on purpose: sessions are counted on the landing page and orders on the page where the order was placed.
+- **Coverage** compares the orders, revenue and spend placed on pages with the Hourly Tracker totals. A share above 100% means this table refreshed later than the tracker.
+- Before 03:00 India time the run also re-reads yesterday, so late figures settle.
+
 ### Landing Pages by Ads
 
 - **What it answers:** What each ad's intended landing page earned, wherever the checkout happened.
@@ -370,6 +454,34 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **Tables read:** `hourly_ad_tracker`, `ad_landing_map`, `ad_landing_seen`, `ad_lifecycle`, `ad_media`, `landing_store_totals`.
 - **How the data is updated:** Hourly ingest, steps "Refresh hourly landing pages" and "Fill missing ad landing links". `ad_lifecycle` and `ad_media` are nightly (`ad_lifecycle`, `silver_ad_media`). Landing links for new ads may need the manual import.
 - **Notes:** "Last N days" means complete days ending yesterday.
+
+**How it works**
+
+```flow
+(source) Meta spend per ad, Shopify sessions and orders that carry an ad id, read every hour
+(table) `hourly_ad_tracker`: spend, sessions and orders per ad and hour
+? Where was this ad built to send people?
+- The ad's creative has a link (`ad_media`): Use it
+- Otherwise a link in `ad_landing_map`: Use it
+- Neither: The ad is "unmapped"
+`fill_ad_landing_map.py` fills missing links hourly: first from the ad's creative on Meta, then from Meta's ad preview; a link already there is never overwritten
+`get_landing_ads` adds every ad into its intended page and compares it with the page its visitors actually landed on
+? Does the intended page match where visitors landed?
+- No intended page: Unmapped
+- No sessions seen: No sessions
+- Same page: Match
+- Different page: Mismatch
+(screen) Pages ranked by spend, the ads behind each, and the store-to-ad funnel
+```
+
+**The rules**
+
+- **An order is credited to the ad's intended page**, wherever the checkout actually happened.
+- **The link filler** only looks at ads that spent in the last 7 days and have no link yet.
+- **ROAS** = revenue ÷ spend, shown only once the ad has spent at least ₹1,000 in the period.
+- **CVR** = orders ÷ sessions. **Page match** = sessions on the intended page ÷ all the ad's sessions.
+- **Funnel:** store sales, then sales from orders that name an ad, then sales from ads with a known page.
+- **The period** is the days you choose, in India time. The table shows the top 300 ads by default; the page totals count every ad.
 
 ### Dashboard
 
@@ -390,6 +502,42 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **How the data is updated:** Nightly. Steps `silver_insights_daily`, `silver_shopify`, `silver_shopify_attribution`, `gold_ad_performance`, `order_customer_type`, `silver_cpis_by_sku`, `ga4_arpu`, `google_ads_api`.
 - **Notes:** Acquisition MER is new-customer revenue divided by ad spend. A customer counts only if their first-ever order falls in the dates chosen.
 
+**How it works**
+
+```flow
+(table) Nightly tables: `insights_daily_by_ad`, `shopify_orders`, `shopify_order_attribution`, `order_customer_type`, the spend tables
+You choose dates, or none for Lifetime
+? Should this order count?
+- Cancelled, or tagged Return or Exchange: Left out
+- Anything else: Counted
+? Is the order from Meta?
+- Its `utm_source` is a Facebook or Instagram name: Counted as Meta
+- Anything else: Counted in store totals only
+Seven requests answer the seven widgets, each kept for 1 to 5 minutes
+(screen) KPI strip, sessions, spend by category, revenue by channel, top landing pages, top products
+```
+
+**The rules**
+
+- **Acquisition MER** = new-customer revenue ÷ Meta spend. **Cost per new customer** = Meta spend ÷ new customers.
+- **A new customer** is counted on their first-ever order only, from `order_customer_type`.
+- **Blended spend** = Meta + Google + Kwikchat. A day with no Kwikchat row is filled with the flat placeholder and marked as an estimate.
+- **Per-session figures** come in three views: Meta sessions, all Shopify sessions, and GA4 sessions. Cost per session, revenue per session and CVR are each divided by that view's sessions.
+- **Spend by category** uses each ad's verdict category; ads with none are "Uncategorized".
+- **Revenue by channel** sorts each order's `utm_source` by the rules below, first match wins:
+
+| Order | Channel | Matches |
+| --- | --- | --- |
+| 1 | Organic (IG) | Instagram source with a link-in-bio `utm_content` |
+| 2 | Retention | WhatsApp, RCS, email, SMS and the messaging tools |
+| 3 | Meta | Facebook and Instagram names |
+| 4 | Google | Google, AdWords, YouTube |
+| 5 | Organic (Direct) | direct, typed in |
+| 6 | Brand Collab, AI, Loyalty | Affiliate and influencer links; AI assistants; loyalty tools |
+| 7 | Other | Everything else, and orders with no source |
+
+- **Top landing pages** are the five with the most sessions. **Top products** are the five with the most ad spend.
+
 ### Monthly Report
 
 - **What it answers:** The team's monthly KPIs against their targets.
@@ -399,6 +547,42 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **Tables read:** `insights_daily_by_ad`, `insights_daily_by_campaign`, `meta_account_reach_monthly`, `shopify_sales_daily`, `order_customer_type`, `google_ads_spend_daily`, `kwikchat_spend_daily`, `ad_asset_map`, `ad_performance_summary`, `meta_hypothesis_tests`.
 - **How the data is updated:** Nightly. Steps `silver_insights_daily`, `silver_insights_entity`, `silver_shopify`, `order_customer_type`, `ad_asset_map`, `gold_ad_performance`, `google_ads_api`. Kwikchat spend is uploaded by hand.
 - **Notes:** The targets are fixed in the code beside `_MONTHLY_SQL`. Changing one is a code change.
+
+**How it works**
+
+```flow
+(table) Nightly tables: Shopify daily sales, spend from Meta, Google and Kwikchat, account reach, the hypothesis register, the ad-to-asset map
+`_MONTHLY_SQL` works out twelve KPIs for each of the last months (6 by default, 2 to 12 allowed)
+Each KPI is compared with its target
+? Is higher better for this KPI?
+- Yes: Target met % = actual ÷ target
+- No, lower is better: Target met % = target ÷ actual
+? How close is it?
+- 100% or more: Met (green)
+- 70% to under 100%: Close (amber)
+- Under 70%: Short (red)
+(screen) One column per month; it opens on the last complete month, and the running month is marked "to date"
+```
+
+**The rules**
+
+| KPI | How it is worked out | Better when |
+| --- | --- | --- |
+| Ad Account Frequency | Impressions ÷ reach | Higher |
+| CAC | Spend ÷ new customers | Lower |
+| Count of Hypothesis | Tests dated in the month | Higher |
+| CPP | Spend ÷ Shopify orders | Lower |
+| Creative Testing Met % | Share of creatives first launched in the month that reached 50,000 impressions | Higher |
+| Incremental Reach | Sum of incremental reach | Higher |
+| MER | Total sales ÷ spend | Higher |
+| NNC Count | Creatives first launched in the month | Higher |
+| Winning Formats | Share of those creatives with an ad rated Winner or Incremental Winner | Higher |
+| Absolute Revenue (Retention) | Sales from returning customers | Higher |
+| Customer Lifetime Value | All order value to the end of the month ÷ customers | Higher |
+| Repeat Purchase Rate | Returning ÷ (new + returning) customers | Higher |
+
+- **Spend** = Meta (campaign-level daily table) + Google + Kwikchat.
+- **The targets** are fixed in the code as `_MONTHLY_KPIS`, beside `_MONTHLY_SQL`.
 
 ### Live P&L
 
@@ -410,6 +594,34 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **How the data is updated:** Hourly ingest, step "Fetch".
 - **Notes:** The cost assumptions (COGS, logistics, coin cost and others) are saved in each person's browser, so two people can see different margins.
 
+**How it works**
+
+```flow
+(table) `hourly_campaign_tracker`, the same hourly rows as Hourly Tracker
+? Should this order count in the P&L?
+- Influencer or Return Prime order: Left out
+- Anything else, including cancelled orders: Counted; cancellations and refunds are tracked beside it
+`get_hourly_tracker` sends the hourly counts to the page
+The page reads your saved assumptions from your own browser
+Total sales, less refunds and returns
+Less allowances for further cancellation, RTO and returns, each taken on the same base
+(rule) Realisable sales = what is left
+Less deductions: ad spend, GST on ad spend, logistics, payment fees, silver coin cost, exchange cost, COGS
+(screen) Contribution margin, break-even ROAS and target ROAS, for the day and hour by hour
+```
+
+**The rules**
+
+- **Total sales** is Shopify's own figure; it already leaves out cancellations, so they are not deducted twice.
+- **The three allowances** are each a rate × sales after refunds. They are never applied on top of each other.
+- **Ad spend** is the measured spend, unless you set a fixed ad spend per order.
+- **Contribution margin** = realisable sales − all deductions. **CM %** = contribution margin ÷ realisable sales.
+- **Break-even ROAS** = sales × (1 + GST) ÷ (contribution margin + ad spend + GST on ad spend).
+- **Target ROAS** is the ROAS that would leave your target margin; it shows only when that margin is reachable.
+- **Silver coin orders** are counted under stricter rules: cancelled, refunded, test and internal orders are left out.
+- **Change against the comparison day** under half a percent reads as "flat". For deductions, lower is shown as better.
+- **The assumptions** have defaults in `charts/LivePnl.tsx` and are saved per browser, so two people can see different margins.
+
 ### Comparative Analysis
 
 - **What it answers:** Is today normal. One day against yesterday, the same weekday last week and the same date last month, for products or landing pages.
@@ -418,6 +630,30 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **Queries:** `_COMPARATIVE_SQL` (one query per view: products, landing pages by GA4, landing pages by Shopify).
 - **Tables read:** `cpis_by_sku_daily`, `ga4_daily_landing`, `landing_page_sessions_daily`.
 - **How the data is updated:** Nightly. Steps `silver_cpis_daily`, `ga4_landing`, `landing_page_gold`.
+
+**How it works**
+
+```flow
+You choose products, or landing pages (by GA4 or by Shopify), and optionally a day
+(rule) The anchor day is the newest day the data holds; a later day you ask for is pulled back to it
+Three comparison days are worked out from the anchor
+- Yesterday: The day before
+- Last week: 7 days before, the same weekday
+- Last month: The same date one month before
+(table) Products from `cpis_by_sku_daily`; landing pages from `ga4_daily_landing` or `landing_page_sessions_daily`
+`get_dashboard_comparative` returns the four days side by side, ranked by the anchor day
+The page works out the change for each comparison
+(screen) One row per product or page, with change against each of the three days
+```
+
+**The rules**
+
+- **Products** compare sales and units. **Landing pages** compare sessions, add-to-carts and CVR.
+- **CVR (GA4)** = purchases ÷ sessions. **CVR (Shopify)** = sessions that reached checkout ÷ sessions.
+- **Change** = (anchor − comparison) ÷ comparison. CVR change is in percentage points.
+- A row that was zero on the comparison day and is not now reads "new". A missing side reads "—".
+- **Colour** is green for a rise and red for a fall. There is no threshold: any change is coloured.
+- **Totals** add up the rows shown. A banner warns when the anchor day is today and still filling.
 
 ### Blended MER
 
@@ -429,6 +665,29 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **How the data is updated:** Nightly. Steps `silver_shopify`, `silver_insights_daily`, `google_ads_api`. Kwikchat spend is uploaded by hand; until then it is a flat placeholder.
 - **Notes:** MER is Shopify total sales divided by Meta, Google and Kwikchat spend together.
 
+**How it works**
+
+```flow
+(table) `shopify_sales_daily` (store sales), `insights_daily_by_ad` (Meta spend), `google_ads_spend_daily`, `kwikchat_spend_daily`
+(rule) The period is cut to the days that both Meta and Google spend cover
+Each day: store sales, new and returning customers, and the three spends
+(rule) MER = store sales ÷ (Meta + Google + Kwikchat spend)
+? Is the Kwikchat figure real?
+- The month's file was uploaded: Used as is
+- Not yet uploaded: The flat placeholder is used and the day is marked as an estimate
+`get_dashboard_blended_mer` fills the top band; `get_dashboard_mer_by_period` fills the table by month, quarter or year
+(screen) MER band, daily trend and the period table
+```
+
+**The rules**
+
+- **No attribution is used.** Every sale and every paid rupee is counted, which is why this is the figure to trust for the business as a whole.
+- **A-MER** = first-time customer sales ÷ spend. **Blended CAC** = spend ÷ new customers.
+- **Platform MER** = what Meta and Google each claim ÷ their own spend. It is shown for comparison and is not store revenue.
+- **Contribution margin** (period table) = first-time sales − spend − 18% GST on that spend.
+- **Incremental ROAS** = change in sales ÷ change in spend against the previous period; blank when spend did not change.
+- **Warnings:** days with sales but no Meta or Google spend are counted as missing; the running period is marked partial; a note shows when the period you asked for was cut.
+
 **Creative group**
 
 ### Creative Testing
@@ -439,7 +698,46 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **Queries:** Built from the parts `_CT_BASE`, `_CT_AGG`, `_CT_WINDOW_METRICS`, `_CT_WINDOW_SHOPIFY`, `_CT_ASSET_DATES`, `_CT_CATEGORY`, `_CT_IS_NEW`, plus `_CT_UNMATCHED_SQL` and `_CT_ADS_SQL`.
 - **Tables read:** `ad_asset_map`, `ad_performance_summary`, `ad_lifecycle`, `insights_daily_by_ad`, `ad_media`, `ad_thumbnails`, `shopify_order_attribution`, `content_asset_register`, `content_graphic_register`, `content_influencer_posts`.
 - **How the data is updated:** Nightly. Steps `asset_sources`, `ad_lifecycle`, `asset_id_recovery`, `ad_asset_map`, `gold_ad_performance`, `silver_ad_media`.
-- **Notes:** The verdict (Winner, P0, P1, P2, Discarded and so on) is set per ad when `ad_lifecycle` is built, in `app/services/silver/ad_lifecycle.py`.
+- **Notes:** The verdict is set per ad when `ad_lifecycle` is built, in `app/services/silver/ad_lifecycle.py`. An asset shows the verdict of its newest ad.
+
+**How it works**
+
+```flow
+(source) Meta ads and their daily results; the creative registers from DAM, CreatorHub and Google Sheets
+Each ad is rated when `ad_lifecycle` is built, on its results since 1 January 2026
+? F1: has the ad reached 50,000 impressions?
+- Yes, and (F2 or F3), and F4: Incremental Winner
+- Yes, and (F2 or F3): Winner
+- Yes, and F4 only: P0 analysis
+- Yes, nothing else: P1 analysis
+- No, but F2 passes: P2 analysis
+- No, and created in the last 14 days: Result Awaited
+- No, otherwise: Discarded
+Each ad is linked to its creative by the asset id in its name (`ad_asset_map`)
+An asset is in scope when at least one of its ads was created in your dates; then all its ads are added up
+(rule) The asset's verdict is the verdict of its newest ad
+? Is the asset new?
+- Its first ad that is not a copy was created in your dates: New
+- Otherwise, with 50,000 lifetime impressions: Refresh of a discarded asset
+- Otherwise: Historical
+(screen) One card per asset with its verdict, spend, ROAS and the ads behind it
+```
+
+**The rules**
+
+| Test | Passes when |
+| --- | --- |
+| F1 | Impressions are at least 50,000 |
+| F2 | ROAS (Meta's purchase value ÷ spend) is at least 3.0 |
+| F3 | Spend ÷ new customer purchases is ₹525 or less |
+| F4 | Spend ÷ first-time visitors is ₹12 or less |
+
+- **The order matters.** The verdicts are tried from the top and the first that fits is used. Without 50,000 impressions an ad can only be P2, Result Awaited or Discarded.
+- **Spend, purchases and the other money figures** on a card cover your dates only. The verdict uses the ad's whole life.
+- **Shopify orders and revenue** on a card are last-click orders matched to the asset's ads, in your dates.
+- **A copy** is an ad with "copy" in its name. An asset whose only ads are copies is never New.
+- **Unmatched** lists register assets that have a link but whose id appears in no ad name. It means "not found in an ad name", not "never ran".
+- **Ratios** (ROAS, CTR, cost per new customer and so on) are re-divided from the asset's totals.
 
 ### Asset Analysis
 
@@ -449,6 +747,32 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **Queries:** `_ASSET_ROLLUP`, `_ASSET_WHERE`, `_ASSET_RANK`.
 - **Tables read:** `ad_asset_map`, `ad_lifecycle`, `ad_performance_summary`, and the content registers.
 - **How the data is updated:** Nightly. Steps `ad_lifecycle`, `ad_asset_map`, `gold_ad_performance`, `asset_sources`.
+
+**How it works**
+
+```flow
+(table) `ad_asset_map`: every ad with its asset and verdict
+An asset's ads are numbered from oldest to newest: iteration 1, 2, 3 and so on
+(rule) First win = the first iteration rated Winner or Incremental Winner
+(rule) Current result = the verdict of the newest iteration
+? Which lane does the asset go in?
+- Current result is Incremental Winner: Incremental Winners
+- Won on iteration 1: First Time Ad Winners
+- Won on a later iteration: Retesting Winners
+- Never won: Its current result
+? Did it win and then fall?
+- It has a first win and its current result is not a winner: Won then fell
+- Otherwise: Not flagged
+(screen) Lanes of assets; opening one shows every iteration in date order
+```
+
+**The rules**
+
+- **Verdict rank**, best first: Incremental Winner, Winner, P0, P1, P2, Result Awaited, Discarded.
+- **With dates chosen**, only ads created in those dates are numbered, so "iteration 1" means the first inside the period.
+- **Active** means the asset has at least one ad currently running.
+- **ROAS** = Meta's purchase value ÷ spend, over the asset's ads. **Cost per new customer** = spend ÷ new customer purchases.
+- **The iterations view** ignores the dates and always shows the asset's full history.
 
 ### Untested Assets
 
@@ -460,6 +784,28 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **How the data is updated:** Nightly. Step `asset_sources` copies the registers from DAM, CreatorHub and the Google Sheets; `ad_asset_map` matches ads to assets.
 - **Notes:** An ad named without its asset id makes its creative look untested.
 
+**How it works**
+
+```flow
+(source) The creative registers: videos and graphics from DAM, influencer posts from CreatorHub, older items from Google Sheets
+Nightly step `asset_sources` copies them into the `content_*` tables
+`ad_asset_map` records which asset ids appear in ad names
+For each asset, count the ads that carry its id
+? How many ads carry the asset's id?
+- None: Untested
+- One or more: Matched
+The product is read from the asset's name or its product column, and joined to that product's 30-day CPIS row
+(screen) The backlog, newest production date first, with tiles for register coverage
+```
+
+**The rules**
+
+- **Untested means the id is in no ad name.** An ad named without its asset id makes its creative look untested.
+- **Videos** come from three registers (the asset register, iterated and edited content); **graphics** from one; **influencer posts** from CreatorHub. Influencer posts carry no product.
+- **Has a link** means the asset's file link is filled in. The DAM tiles count only assets with a link.
+- **Order:** the untested view is sorted by production date, newest first. There is no ranking by product sales.
+- **The tiles ignore the filters**; they always describe the whole register.
+
 ### Campaign Tracker
 
 - **What it answers:** Is each campaign still being given new creative. "Analyse campaign" opens one campaign in depth.
@@ -470,6 +816,25 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **How the data is updated:** Nightly. Steps `meta_roster`, `meta_ads_recent`, `silver_meta_entities`, `silver_insights_daily`, `silver_shopify_attribution`, `ga4_attribution`.
 - **Notes:** It reads the nightly copy of Meta, not Meta live.
 
+**How it works**
+
+```flow
+(table) `meta_campaigns`, `meta_adsets`, `meta_ads` (last night's copy of Meta) and `insights_daily_by_ad`
+For each campaign: its ad sets and ads, ads added in the last 7 and 30 days, the newest ad's date, and spend in the last 7 days
+(rule) Days since new ad = today − the newest ad's creation date
+? Is the campaign going stale?
+- It spent in the last 7 days and has had no new ad for more than 14 days, or has no ads: Stale
+- Otherwise: Fine
+(screen) Campaigns with the longest wait first; "Analyse campaign" opens one in depth
+```
+
+**The rules**
+
+- **"New ad" means an ad created**, not an ad that delivered.
+- **The 14-day limit** can be changed on the page, from 1 to 365 days.
+- **By default only active campaigns** are listed.
+- **Analyse campaign** covers yesterday and the 29 days before it unless you choose dates, for one campaign beside up to four others. It shows three views: Meta's own figures, last-click orders (with new-customer orders), and first-click orders from GA4.
+
 ### Instagram
 
 - **What it answers:** How each Instagram post performed: reach, likes, comments, engagement.
@@ -478,7 +843,28 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **Queries:** Inline SQL in `get_instagram_posts`.
 - **Tables read:** `insta_data`; avatars read `raw_dump_instagram`.
 - **How the data is updated:** Nightly step `instagram_posts` fetches raw posts. The cleaned table `insta_data` is built by the Instagram flatten job (`app/services/silver/instagram_flatten.py`).
-- **Notes:** The Refresh button only re-fetches raw posts. A "days stale" banner shows when `insta_data` lags.
+- **Notes:** Fetching raw posts does not rebuild `insta_data`; the flatten job does. A banner shows when `insta_data` is more than 3 days old.
+
+**How it works**
+
+```flow
+(source) Instagram, through the Meta API
+Nightly step `instagram_posts` saves each post as received in `raw_dump_instagram`
+The Instagram flatten job rebuilds `insta_data` in full: one row per post with its reach, views, likes and comments
+`get_instagram_posts` filters by account, post type, caption and dates
+(rule) Engagement rate = total interactions ÷ reach
+? How old is the cleaned table?
+- More than 3 days: Warning banner, "consider re-flattening"
+- 3 days or less: Green freshness note
+(screen) Summary tiles and the post grid
+```
+
+**The rules**
+
+- **Engagement rate is based on reach**, not followers, and is recalculated from the totals of the posts shown.
+- **The tiles follow the filters**: they add up exactly the posts listed.
+- **Pictures** are fetched through the backend and kept for a day; a missing avatar falls back to initials.
+- **The freshness date** is the newest row in `insta_data`, not the time the raw posts were fetched.
 
 **Attribution group**
 
@@ -492,15 +878,78 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **How the data is updated:** Nightly. Step `silver_shopify_attribution` rebuilds every order's match (`app/services/silver/shopify_ad_attribution.py`), after `silver_meta_entities`, `ad_edit_log` and `silver_shopify`.
 - **Notes:** Last click always comes from the order's own UTM, never from GA4.
 
+**How it works**
+
+```flow
+(source) Each Shopify order carries the UTM tags of the visit that placed it
+Missing tags are filled from the order's last recorded visit
+Every night each order is matched again against that night's list of ads, top to bottom, stopping at the first fit
+? `utm_content` is an ad id that exists?
+- Yes, exactly one ad: Direct match
+- No: Try the next step
+? `utm_term` is a known ad set?
+- The ad's name is found inside that ad set: Matched within the ad set
+- An older name of the ad is found (edit history): Matched by edited name
+- No ad fits: Ad set matched, ad name failed; credit stays at the campaign
+? `utm_campaign` is a known campaign?
+- One ad's name fits inside it: Matched within the campaign
+- No ad fits: Campaign only
+? The name matches exactly one ad anywhere?
+- Yes: Matched by ad name
+- No: Unmatched
+(table) `shopify_order_attribution`: one row per order with its match and how exact it was
+(screen) Orders by channel and by match quality, with the list of name misses
+```
+
+**The rules**
+
+- **Ambiguity ends a match.** If a value fits more than one ad at any step, the order is left unmatched; it is never guessed.
+- **Name comparison** is tried three ways: as written; with "Copy" and numbered suffixes removed; with separators ignored. Outside an ad set, a long partial name may also match.
+- **A hand-written correction** (`ad_name_override`) is applied before the ad set step.
+- **Google orders** that stay unmatched are tried against Google ads and campaigns.
+- **Last click is never taken from GA4.** It comes only from the order's own UTM.
+- **Channel** is decided from `utm_source` by the ordered rules shown under Dashboard.
+- **Name misses** lists the "ad set matched, ad name failed" orders with up to eight ad names from that ad set, so the name can be fixed.
+
 ### First Click
 
-- **What it answers:** Where credit moves between the first and the last touch: kept, handed off, or captured.
+- **What it answers:** What each source, campaign, ad set or ad introduced (first click) beside what it closed (last click).
 - **Open it:** [First Click](/user/analytics#first-click)
 - **How the data is fetched:** `GET /first-click` (`get_first_click`) and `GET /first-click/daily` (`get_first_click_daily`). Kept until the next nightly ends.
 - **Queries:** `_first_click_sql`.
 - **Tables read:** The view `shopify_order_clicks`, `ad_token_resolution`, `ad_lifecycle`, and the daily insights tables for spend.
 - **How the data is updated:** Nightly. Steps `ga4_attribution` (first click, from GA4), `silver_shopify_attribution` (last click), `ad_token_resolution`, `silver_insights_daily`, `silver_insights_entity`.
 - **Notes:** The revenue columns overlap; do not add them. GA4 sees about three quarters of orders, so totals are light while ratios hold. The full guide is under the "First Click" tab of this page.
+
+**How it works**
+
+```flow
+(source) GA4 records every visit; Shopify records every order
+For each order, GA4's first visit by the same browser is taken as the first click
+It is joined to the order by order name (GA4's transaction id)
+(rule) The last click is our own UTM match, never GA4's
+The first click's ad token is turned into an ad (`ad_token_resolution`)
+? What is the token?
+- An ad id: That ad
+- A name only one ad has: That ad
+- A name several ads share, and only one ever spent: That ad
+- A name several ads share otherwise: Left unresolved
+- An unfilled placeholder or another tool's token: Left unresolved
+? Do both ends of the order resolve?
+- Both: The order is paired and counted
+- Only one: Reported as unpaired, outside the table
+(rule) The first click side gets the order's full value, and so does the last click side
+(screen) One row per source, campaign, ad set or ad, with first-click and last-click revenue side by side
+```
+
+**The rules**
+
+- **The two revenue columns overlap.** Add orders within one column; never add the two columns together.
+- **Reattributed orders** are those whose first source differs from their last source.
+- **Two ways to set the dates.** "Order" (the default) places both sides by order date. "First touch" places the first side by the date of the first visit, which suits long-running ads.
+- **ROAS** = that side's revenue ÷ spend in the period, shown only when spend is at least ₹1,000.
+- **GA4 sees about three quarters of orders**, so totals are light while ratios hold.
+- **Days to convert and sessions** are averaged over the first-click side's orders.
 
 ### Customer Journey
 
@@ -511,6 +960,25 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **Tables read:** `shopify_order_attribution`, `shopify_customer_analytics`.
 - **How the data is updated:** Nightly. Steps `silver_shopify`, `silver_shopify_attribution`.
 
+**How it works**
+
+```flow
+(table) `shopify_order_attribution`: every order with its matched ad
+Each order is joined to its customer's profile in `shopify_customer_analytics`
+Filters: customer group (RFM), match quality, matched orders only, orders with a known customer, search
+(screen) The order list, newest first
+You open one customer
+`get_customer_journey_detail` reads the profile and every order of that customer, newest first
+(screen) The customer's orders in sequence and the ads that touched them
+```
+
+**The rules**
+
+- **One touch per order.** The journey is the customer's orders in date order, each with its last-click ad. It is not a list of every visit.
+- **Ads touched** is the distinct list of matched ad names across the customer's orders.
+- **The customer group** comes from Shopify's customer analytics; orders with none are shown as "Unknown".
+- **The list is kept until the next nightly ends; one customer's detail is read fresh each time.**
+
 ### Landing Page Analysis
 
 - **What it answers:** How each landing page performs through the funnel, with last-click revenue.
@@ -520,6 +988,33 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **Tables read:** `landing_page_sessions_daily`, `ga4_daily_landing`, `ga4_order_attribution`, `shopify_order_attribution`, `landing_page_ad_breakdown_30d`, `ad_lifecycle`.
 - **How the data is updated:** Nightly. Steps `ga4_landing`, `ga4_attribution`, `silver_shopify_attribution`, `landing_page_gold`.
 - **Notes:** The GA4 steps need the Google service account; without it they fail and GA4 columns go stale.
+
+**How it works**
+
+```flow
+(source) Shopify sessions, GA4 landing page data, and GA4's record of each order's landing page
+Every address is reduced to a path: site name, query and trailing slash removed
+(table) `landing_page_sessions_daily` (Shopify, last 90 days) and `ga4_daily_landing` (GA4)
+The two are joined on the path, keeping pages that only one of them knows
+Last-click orders and revenue are added from each order's landing page
+? What type of page is it?
+- Starts with `/collections`: Collection
+- Starts with `/products`: Product
+- `/`: Home
+- Starts with `/pages`: Page
+- Anything else: Other
+(screen) One row per page: sessions from both sources, the funnel, and last-click revenue
+```
+
+**The rules**
+
+- **Funnel rates (GA4):** product view to cart, cart to checkout, checkout to purchase; each is the later step ÷ the earlier step.
+- **Conversion %** = GA4 purchases ÷ GA4 sessions. **Revenue per session** = last-click revenue ÷ GA4 sessions.
+- **Sessions delta** = GA4 sessions − Shopify sessions, shown so the two sources can be compared.
+- **Last-click revenue** uses the Shopify order value, and GA4's value only when Shopify's is missing.
+- **Men or women** is read from the address, or from the product's Shopify tag for product pages. When both fit, women wins.
+- **The channel filter** applies to the last-click columns only; sessions are not filtered by it.
+- **Totals** cover every page that matches the filters, not only the rows on screen.
 
 **Product group**
 
@@ -533,6 +1028,52 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **Tables read:** `ad_performance_summary`, `insights_daily_by_ad`, `ad_lifecycle`, `ad_daily_external`, `ad_reach_cumulative`, `ad_asset_map`, `ad_media`, `meta_adsets`, `meta_campaigns`, `shopify_order_attribution`, `shopify_sales`, `order_customer_type`.
 - **How the data is updated:** Nightly. Steps `meta_insights_15d`, `meta_insights_lifetime`, `meta_reach_cumulative`, `meta_reach_windows`, `silver_insights_daily`, `ad_metrics_sync`, `ad_lifecycle`, `silver_shopify_attribution`, `gold_ad_performance`.
 - **Notes:** Ads use the Winner and Discarded categories. Ad sets and campaigns use a different verdict: Scale, Pause, Monitor or Report (`_decision_sql`).
+
+**How it works: ads**
+
+```flow
+(table) `ad_performance_summary` and `ad_lifecycle`: one row per ad
+? Which dates are you filtering on?
+- Created: Ads created in the dates
+- First seen: Ads first seen delivering in the dates
+- Delivery: Only ads with at least one impression in the dates
+In delivery mode every figure is re-added from the daily tables for those dates, and every ratio is rebuilt from the new sums
+Shopify orders and revenue always come from our own last-click match
+Reach is taken from Meta's de-duplicated snapshots; it is never added across days
+(screen) The ad table with its verdict tiles and KPI strip
+```
+
+**How it works: ad sets and campaigns**
+
+```flow
+(table) `insights_daily_by_adset` or `insights_daily_by_campaign`, with last-click revenue
+Last-click ROAS is worked out for the last 3 days and the last 7 days of data
+? Are both ROAS figures known?
+- No: Unrated (not enough recent data)
+- Yes: Go on
+? Where do the 3-day and 7-day ROAS sit?
+- Both above 2.5: Scale
+- Both below 1.5: Check the cost per first-time visitor
+- 7-day below 1.5 but 3-day at or above it: Monitor (may be recovering)
+- Anything else: OK
+? Both below 1.5: is the cost per first-time visitor above the account's limit?
+- Above in both periods: Pause
+- Within the limit in both periods: Report
+- Mixed, or not known in one: Monitor
+(screen) The ad set or campaign table with a verdict on each row
+```
+
+**The rules**
+
+- **Two verdict systems.** Ads carry Winner, P0, Discarded and so on (see Creative Testing). Ad sets and campaigns carry Scale, Pause, Monitor, Report, OK or Unrated. Do not mix them.
+- **"Last 3 days" ends on the newest day of data**, not today.
+- **Last-click revenue for an ad set** needs the order's `utm_term` to be that ad set's id and its source to be Meta. For a campaign it uses the matched campaign.
+- **Spent but earned nothing** counts as ROAS 0. **No spend at all** is Unrated.
+- **CBO or ABO:** CBO when the campaign holds the budget; ABO when the ad set does.
+- **Incremental reach** = the newest reach snapshot − the one before the period, never below zero.
+- **Scalable creatives** counts the ads in the ad set or campaign that pass all four: last-click ROAS above 2.0, new-customer ROAS above 2.5, cost per new customer below ₹525, and cost per first-time visitor below the account's limit.
+- **Totals** are re-divided from sums in delivery mode. In lifetime mode ROAS and CTR are averages across ads.
+- **Columns with no daily source** (add to cart, checkout, engagement) are blank in delivery mode.
 
 ### CPIS
 
@@ -555,6 +1096,42 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **How the data is updated:** Nightly, in this order: `cpis_sku_context`, `ad_product_map`, `silver_cpis_daily`, `silver_cpis_sku_ad`, `silver_cpis_utm`, `cpis_value_weighted`, `silver_cpis_by_sku`, then `sku_page_map`. The spend allocation rules are in `app/services/gold/cpis.py` and `app/services/gold/cpis_value_weighted.py`. Landing links are also filled hourly.
 - **Notes:** "Ads that name it" spend double-counts across products; never add it up. The columns IP DOQ and Replenish are manual and stale.
 
+**How it works**
+
+```flow
+(source) Meta spend per ad per day; Shopify orders with their line items
+(rule) Every variant code is reduced to its master SKU; each CPIS row is one master SKU
+? Which product is this ad for?
+- Its asset has exactly one product: That product
+- Its name holds exactly one product code: That product
+- A manual tag exists: That product
+- None of these: Untagged; the landing page decides
+? Where does the ad's spend go?
+- The ad has a product, or its page stands for one product: Direct, the whole spend to that product
+- Any other page: Shared across the orders that page's ads brought
+- A shared page with no orders, or an ad with no link: Fallback, shared across every order in the period
+- A period with no orders at all: Unplaced, reported and never hidden
+? How is shared spend split?
+- Equal per order: Equally between orders, then by line value inside each order
+- Value-weighted: By each product's share of revenue in the ad's day
+(table) `cpis_by_sku_utm` (last 7, 30, 90 days), `cpis_by_sku_daily` (custom dates), `cpis_value_weighted_daily`
+(rule) Cost per unit = spend given to the product ÷ units sold
+(screen) One row per product: cost per unit, margin headroom, creative backlog and stock
+```
+
+**The rules**
+
+- **An order counts** when its `utm_content` is an ad id we know, it is not voided, and the line has a price above zero (free gifts are left out).
+- **An asset or ad name that holds several products is never split.** It goes to a manual tag, or to the landing page rule.
+- **A page stands for one product** when it is a product page, or a page that lists exactly one master SKU.
+- **Break-even cost** is the product's contribution, taken as a fixed share of its selling price. **Headroom** = break-even − cost per unit.
+- **ROAS** = attributed revenue ÷ spend. **ACoS** = spend ÷ revenue. **Net ROAS** allows for the product's return rate.
+- **DoQ** = average units sold per day over 30 days. **DOH** = units in stock ÷ DoQ.
+- **Halo sale %** = the other products in the same baskets ÷ (attributed + halo) sales.
+- **"Ads that name it" spend** counts an ad for every product it sold, so it double-counts across products. Never add it up.
+- **Reconciliation strip:** Meta's total spend against the spend placed on products. The gap is split into ads we do not know, ads that brought no order, and timing lag.
+- **Ads to tag by hand** lists spending ads with no product, largest spend first.
+
 ### CPIS v2
 
 - **What it answers:** How many creatives each campaign needs this month, and how many to make each week.
@@ -565,6 +1142,36 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **How the data is updated:** Nightly. Steps `silver_meta_entities`, `silver_insights_entity`, `gold_ad_performance`, `ad_asset_map`, `ad_product_map`, `cpis_sku_context`, `silver_cpis_daily`. Stock (`inventory_variant_current`) is refreshed hourly.
 - **Notes:** The campaign-to-product assignments are fixed in the code; changing them is a code change.
 
+**How it works**
+
+```flow
+(table) Campaign budgets and spend, CPM over the last 30 days, live creatives, stock and 30-day product sales
+The campaign-to-product plan is read from the code: each product is a hero, or in rotation A or B
+? Can the campaign take new creatives?
+- Not active: 0, "Paused"
+- It has products but none passes the stock rule: 0, "No SKU passes stock rule"
+- No CPM yet: 0, "No CPM yet"
+- Spent less in 7 days than one creative needs: 0, "Not spending"
+- Otherwise: Go on
+(rule) Creatives needed = weekly budget ÷ the cost of 50,000 impressions, kept between 3 and 50
+(rule) Gap = needed − live creatives still under test
+? How is the month spread over four weeks?
+- Every week: A quarter of the need
+- Weeks 1 and 2: Plus half of the gap each
+Within a week: heroes every week, rotation A in weeks 1 and 3, rotation B in weeks 2 and 4
+(screen) Creatives to make per campaign, per week and per product
+```
+
+**The rules**
+
+- **50,000 impressions** is what a creative needs to be judged. Its cost = 50 × the campaign's CPM.
+- **Weekly budget** = the campaign's daily budget × 7, or the sum of its active ad sets' budgets.
+- **Stock rule:** a product is eligible when it is a hero, or more than 65% of its variants are in stock.
+- **A live creative** is an asset whose ads in the campaign spent at least ₹100 in the last 7 days. It is **judged** once it has 50,000 lifetime impressions, and **under test** until then.
+- **Within a week**, a scheduled hero gets two creatives and any other scheduled product one; the rest are shared by each product's 30-day sales.
+- **Weeks** are the first four Mondays of the month. The month's figure is the sum of the four weeks.
+- **Choosing another month** only changes the week labels; the figures always use today's data.
+
 ### Meta Hypothesis
 
 - **What it answers:** The team's register of hypothesis tests and their results.
@@ -573,6 +1180,30 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **Queries:** `_HYPOTHESIS_SQL`, `_ENTITY_SEARCH_SQL`.
 - **Tables read:** `meta_hypothesis_tests`, `meta_campaigns`, `meta_adsets`.
 - **How the data is updated:** When someone saves the "Add hypothesis" form. It is not part of the nightly. The older sheet copy, [`scripts/ingest_meta_hypotheses.py`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/ingest_meta_hypotheses.py), is run by hand only.
+
+**How it works**
+
+```flow
+Someone fills in the "Add hypothesis" form
+The form's search finds the campaign or ad set in last night's copy of Meta
+? Is the form valid?
+- Hypothesis, category and primary KPI are filled in: Go on
+- Something required is missing or too long: Rejected with a message
+? Does the chosen campaign or ad set exist?
+- Yes: Saved with Meta's own name for it
+- No: Rejected
+(table) `meta_hypothesis_tests`: one row per test
+The kept answer is cleared, so the new row shows at once
+(screen) The register, with counts by category, status and result
+```
+
+**The rules**
+
+- **Status and result are typed in, not calculated.** The dashboard stores what the team records.
+- **A new test** starts as "Ongoing" and is dated the day it is saved.
+- **The counts by category, status and result** cover the whole register, whatever filters are applied to the list.
+- **Older rows** came from the team's sheet and were matched to a campaign or ad set by name.
+- **The Monthly Report** counts the tests dated in each month from this table.
 
 **Explore group**
 
@@ -585,6 +1216,29 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **Tables read:** `shopify_sales_daily`, `shopify_sales`, `shopify_orders`.
 - **How the data is updated:** Nightly. Steps `shopify_daily`, `silver_shopify`. The manual job "Shopify refresh (manual)" rebuilds the same tables on demand.
 
+**How it works**
+
+```flow
+(source) Shopify's own sales report, copied each night
+(table) `shopify_sales_daily`: one row per day, exactly as Shopify reports it
+? Include return orders?
+- No (the default): Shopify's daily report is used, so the page agrees with Shopify by construction
+- Yes: Figures are rebuilt from the order-level table `shopify_sales`; customer counts are not available in this view
+A comparison period of the same length, ending 364 days earlier, is read so weekdays line up
+Customers in the period are counted from the orders themselves
+(screen) Day-by-day table, totals, channel split and the comparison
+```
+
+**The rules**
+
+- **The Return Prime return channel is left out by default**, as Shopify's report does.
+- **New customers** are added across days, because a customer is new only once.
+- **Returning rate** = returning buyers ÷ all buyers in the period. It counts people, not orders.
+- **AOV** in the totals is weighted by orders, not averaged across days.
+- **Units per order** = units ordered ÷ orders.
+- **Channel share** = the channel's sales ÷ all sales.
+- **Two freshness dates:** the sales report's newest day, and the newest order. If fewer than 99% of the period's orders are matched, the order date is pulled back a day.
+
 ### Shopify Explorer
 
 - **What it answers:** Any cut of Shopify data: pick a dataset, then dimensions and measures.
@@ -593,6 +1247,34 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **Queries:** Built for each request from the choices made; there is no fixed query.
 - **Tables read:** `shopify_sessions`, `shopify_sales`, `shopify_orders`, `shopify_customer_analytics`, `shopify_discounts`, `shopify_inventory`.
 - **How the data is updated:** Nightly. Steps `shopify_daily`, `silver_shopify`.
+
+**How it works**
+
+```flow
+The page asks the backend which datasets, dimensions and measures can be picked
+You choose a dataset, dimensions, measures and dates
+? Is every choice on the allowed list?
+- Yes: Go on
+- No, or no measure chosen: Rejected
+The backend builds the query from its own fixed expressions; nothing you type becomes part of the query
+Rows are grouped by the dimensions, sorted by the first measure, and cut at 1,000
+(screen) The result table, ready to export
+```
+
+**The rules**
+
+| Dataset | Table |
+| --- | --- |
+| Sessions | `shopify_sessions` |
+| Sales | `shopify_sales` |
+| Orders | `shopify_orders` |
+| Customer analytics | `shopify_customer_analytics` |
+| Discounts | `shopify_discounts` |
+| Inventory | `shopify_inventory` |
+
+- **Measures** are counts or sums. There are no averages; divide two measures yourself.
+- **The date filter** applies only to datasets that have a day.
+- **At most 1,000 rows** come back (200 unless you ask for more). The answer is not kept; every run reads the tables.
 
 ### Meta Explorer
 
@@ -603,6 +1285,33 @@ All requests go to the backend under `/admin/analytics`. Query names are in `app
 - **Tables read:** `ad_lifecycle`, `adset_insights`, `campaign_insights`.
 - **How the data is updated:** Nightly. Steps `meta_insights_lifetime`, `silver_insights_tables`, `ad_lifecycle`.
 - **Notes:** Demographic and placement breakdowns are not fetched from Meta.
+
+**How it works**
+
+```flow
+The page asks the backend what can be picked
+(rule) The list is read from the tables' own columns each time: number columns are measures; text, date and yes/no columns are dimensions
+You choose a level (ad, ad set or campaign), dimensions, measures and dates
+? Is every choice on the list?
+- Yes: Go on
+- No, or no measure chosen: Rejected
+The backend builds the query; every measure is a sum
+Rows are grouped, sorted by the first measure, and cut at 1,000
+(screen) The result table, ready to export
+```
+
+**The rules**
+
+| Level | Table | Dates |
+| --- | --- | --- |
+| Ad | `ad_lifecycle` | None; figures are since 1 January 2026 |
+| Ad set | `adset_insights` | Filtered on the row's start date |
+| Campaign | `campaign_insights` | Filtered on the row's start date |
+
+- **Every measure is summed.** Summing a ratio column (ROAS, CTR, frequency) gives a meaningless number; sum the parts and divide.
+- **Reach must not be added** across rows.
+- **A new column in a table appears here by itself**, with no code change.
+- **At most 1,000 rows** come back (200 unless you ask for more). The answer is not kept.
 
 ## 7. Daily and weekly routine
 
