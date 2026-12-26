@@ -160,6 +160,91 @@ async function search(terms: string[]): Promise<Hit[]> {
   return hits.sort((a, b) => inHeading(a) - inHeading(b));
 }
 
+/** Colour and label for each kind of box in a flowchart. */
+const FLOW_KIND: Record<string, { label: string; box: string }> = {
+  source: { label: "Source", box: "border-info-mid bg-info-bg" },
+  step: { label: "", box: "border-border-primary bg-bg-white" },
+  rule: { label: "Rule", box: "border-warning-border bg-warning-bg" },
+  decision: { label: "Decision", box: "border-dashed border-text-secondary bg-bg-white" },
+  table: { label: "Table", box: "border-border-mid bg-bg-muted" },
+  screen: { label: "On screen", box: "border-success-mid bg-success-bg" },
+};
+
+/** Text with `code` spans, for inside a flowchart box. */
+function flowText(text: string) {
+  return text.split("`").map((part, i) =>
+    i % 2 === 1 ? (
+      <code key={i} className="rounded bg-bg-muted px-1 py-0.5 font-mono text-[0.88em]">
+        {part}
+      </code>
+    ) : (
+      part
+    ),
+  );
+}
+
+/** A flowchart drawn from a fenced `flow` block in the markdown.
+ *
+ *  One box per line, joined top to bottom by arrows. `(source)`, `(rule)`,
+ *  `(table)` or `(screen)` in front of a line sets the kind of box; `? ` makes
+ *  it a decision, and the `- label: outcome` lines under it are its branches,
+ *  drawn side by side. Rendered on the server as plain HTML, so the charts
+ *  are searchable and need no diagram library in the browser. */
+function Flow({ text }: { text: string }) {
+  const nodes: { kind: string; text: string; branches: { label: string; text: string }[] }[] = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const branch = /^- ([^:]+): (.+)$/.exec(line);
+    if (branch && nodes.length > 0) {
+      nodes[nodes.length - 1].branches.push({ label: branch[1], text: branch[2] });
+      continue;
+    }
+    const kind = /^\((\w+)\) (.+)$/.exec(line);
+    nodes.push(
+      line.startsWith("? ")
+        ? { kind: "decision", text: line.slice(2), branches: [] }
+        : { kind: kind && FLOW_KIND[kind[1]] ? kind[1] : "step", text: kind && FLOW_KIND[kind[1]] ? kind[2] : line, branches: [] },
+    );
+  }
+  return (
+    <figure className="my-5 rounded-md border border-border-soft bg-bg-muted/40 px-4 py-5" aria-label="Flowchart">
+      <ol className="mx-auto flex max-w-[620px] flex-col items-center">
+        {nodes.map((n, i) => (
+          <li key={i} className="flex w-full flex-col items-center">
+            {i > 0 && (
+              <span aria-hidden className="py-0.5 text-[15px] leading-none text-text-tertiary">
+                ↓
+              </span>
+            )}
+            <div className={`w-full rounded-md border px-3.5 py-2 text-center text-[13px] leading-snug text-text-primary ${FLOW_KIND[n.kind].box}`}>
+              {FLOW_KIND[n.kind].label && (
+                <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-text-tertiary">
+                  {FLOW_KIND[n.kind].label}
+                </span>
+              )}
+              {flowText(n.text)}
+            </div>
+            {n.branches.length > 0 && (
+              <ul className="mt-1.5 flex w-full flex-wrap justify-center gap-2">
+                {n.branches.map((b, j) => (
+                  <li
+                    key={j}
+                    className="min-w-[130px] flex-1 rounded-md border border-border-primary bg-bg-white px-3 py-1.5 text-center text-[12.5px] leading-snug text-text-primary"
+                  >
+                    <span className="mb-0.5 block text-[10.5px] font-semibold text-text-secondary">↳ {b.label}</span>
+                    {flowText(b.text)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ol>
+    </figure>
+  );
+}
+
 export const metadata = {
   title: "Documentation",
   description: DOCS[0].blurb,
@@ -437,11 +522,17 @@ export default async function DocsPage({
                   </code>
                 );
               },
-              pre: ({ children }) => (
-                <pre className="my-4 overflow-x-auto rounded-md bg-slate-900 p-4 font-mono text-[12.5px] leading-relaxed text-slate-100">
-                  {children}
-                </pre>
-              ),
+              pre: ({ children }) => {
+                // A fenced `flow` block is a flowchart, not code to show.
+                const code = (children as { props?: { className?: string; children?: unknown } })?.props;
+                return code?.className?.includes("language-flow") ? (
+                  <Flow text={String(code.children)} />
+                ) : (
+                  <pre className="my-4 overflow-x-auto rounded-md bg-slate-900 p-4 font-mono text-[12.5px] leading-relaxed text-slate-100">
+                    {children}
+                  </pre>
+                );
+              },
             }}
           >
             {body}

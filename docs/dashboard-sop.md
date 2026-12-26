@@ -171,9 +171,9 @@ So within one column you may add orders; across the two columns you may not.
 
 | Term | Meaning |
 | --- | --- |
-| Kept | Introduced and closed by the same source |
-| Handed off | Introduced here, closed elsewhere |
-| Captured | Closed here, introduced elsewhere |
+| Paired | Both the first click and the last click resolve; only these orders are in the table |
+| Unpaired | Only one end resolves; reported as a count beside the table |
+| Reattributed | The first source differs from the last source |
 
 ### Messy UTM values
 
@@ -216,7 +216,7 @@ Do not mix the two systems: a "Winner" is an ad; "Scale" is an ad set or campaig
 2. The nightly copies the registers into the `content_*` tables.
 3. An ad is linked to its asset by finding the asset id in the ad's name. Ids that were mistyped are recovered where the intent is clear.
 4. The result is `ad_asset_map`: one row per ad with its asset.
-5. An asset is **New** or an **Iteration** by its creation date in the register, never by an ad's date. A copy of an ad does not make an asset new.
+5. An asset is **New** when its first ad that is not a copy was created in the chosen dates. A copy of an ad does not make an asset new.
 6. An asset is **untested** when its id appears in no ad name.
 
 An ad named without its asset id therefore makes its creative look untested. Ad naming is part of the data.
