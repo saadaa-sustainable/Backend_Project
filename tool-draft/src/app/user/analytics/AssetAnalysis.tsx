@@ -62,6 +62,10 @@ const money = (n: number | null | undefined) => {
 const day = (s: string | null) =>
   s ? new Date(`${s}T00:00:00`).toLocaleDateString("en-GB",
       { day: "2-digit", month: "short", year: "numeric" }) : "—";
+const times = (n: number | null | undefined) => (n == null ? "—" : `${n.toFixed(2)}x`);
+/** How many of the asset's ads the first-click ROAS is built from. */
+const fcShare = (r: AssetAnalysisRow) =>
+  r.ads ? `${r.fc_ads ?? 0}/${r.ads} · ${Math.round(((r.fc_ads ?? 0) / r.ads) * 100)}%` : "—";
 const spanDays = (a: string | null, b: string | null) =>
   a && b ? Math.round((+new Date(b) - +new Date(a)) / 86_400_000) : null;
 
@@ -166,9 +170,10 @@ function AssetCard({
         </div>
 
         <div className="mt-2.5 grid w-full grid-cols-3 border-t border-border-soft">
-          {([["Spend", money(r.spend)], ["ROAS", r.roas == null ? "—" : `${r.roas.toFixed(2)}x`],
-             ["Ads", num(r.ads)]] as const).map(([k, v], i) => (
-            <div key={k} className={`px-3 py-2 ${i ? "border-l border-border-soft" : ""}`}>
+          {([["Spend", money(r.spend)], ["ROAS", times(r.roas)], ["Ads", num(r.ads)],
+             ["Frequency", times(r.frequency)], ["1st-click ROAS", times(r.fc_roas)],
+             ["1st-click ads", fcShare(r)]] as const).map(([k, v], i) => (
+            <div key={k} className={`px-3 py-2 ${i % 3 ? "border-l border-border-soft" : ""} ${i > 2 ? "border-t border-border-soft" : ""}`}>
               <div className="text-[9px] font-semibold uppercase tracking-[0.07em] text-text-tertiary">{k}</div>
               <div className="mt-0.5 font-mono text-[14px] text-text-primary tabular-nums">{v}</div>
             </div>
@@ -363,7 +368,7 @@ export function AssetAnalysis() {
           </select>
         </FilterCell>
       </FilterRule>
-      <p className="text-[12px] text-text-secondary">Active assets have at least one active mapped ad, including older iterations and zero-spend ads. Ad created filters launch dates; metrics describe the selected ads’ lifetime.</p>
+      <p className="text-[12px] text-text-secondary">Active assets have at least one active mapped ad, including older iterations and zero-spend ads. Ad created filters launch dates; metrics describe the selected ads’ lifetime. Frequency is lifetime impressions over reach. 1st-click ROAS uses only the ads that have first-click orders (their revenue over their spend); 1st-click ads shows how many of the asset’s ads that is.</p>
 
       {error && (
         <div role="alert" className="border border-error-mid bg-error-bg p-3 text-sm text-error-text">{error}</div>
@@ -482,12 +487,13 @@ export function AssetAnalysis() {
 
       {view === "table" && (
         <div className="-mx-1 overflow-x-auto px-1">
-          <table className="w-full min-w-[1040px] border-collapse">
+          <table className="w-full min-w-[1320px] border-collapse">
             <thead>
               <tr className="border-b border-border-primary bg-bg-muted">
                 {([["Preview", "left"], ["Asset", "left"], ["Current result", "left"], ["First win", "right"],
                    ["Iterations", "right"], ["Lane", "left"], ["Spend", "right"],
-                   ["ROAS", "right"], ["NCP", "right"], ["Cost / NCP", "right"],
+                   ["ROAS", "right"], ["Frequency", "right"], ["1st-click ROAS", "right"],
+                   ["1st-click ads", "right"], ["NCP", "right"], ["Cost / NCP", "right"],
                    ["Last tested", "right"]] as const).map(([h, a]) => (
                   <th key={h} className={`px-3 py-2.5 text-[10px] font-semibold uppercase tracking-[0.07em] text-text-tertiary ${
                     a === "right" ? "text-right" : "text-left"}`}>
@@ -519,6 +525,9 @@ export function AssetAnalysis() {
                   <td className="px-3 py-2 text-right font-mono text-[12.5px] tabular-nums">
                     {r.roas == null ? "—" : r.roas.toFixed(2)}
                   </td>
+                  <td className="px-3 py-2 text-right font-mono text-[12.5px] tabular-nums">{times(r.frequency)}</td>
+                  <td className="px-3 py-2 text-right font-mono text-[12.5px] tabular-nums">{times(r.fc_roas)}</td>
+                  <td className="px-3 py-2 text-right font-mono text-[12.5px] tabular-nums">{fcShare(r)}</td>
                   <td className="px-3 py-2 text-right font-mono text-[12.5px] tabular-nums">{num(r.ncp)}</td>
                   <td className="px-3 py-2 text-right font-mono text-[12.5px] tabular-nums">
                     {r.cost_per_ncp == null ? "—" : `₹${nf.format(Math.round(r.cost_per_ncp))}`}

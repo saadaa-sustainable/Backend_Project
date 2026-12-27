@@ -3325,6 +3325,11 @@ export interface AssetAnalysisRow {
   purchases: number;
   roas: number | null;
   cost_per_ncp: number | null;
+  /** Lifetime impressions / reach, summed over the asset's ads. */
+  frequency?: number | null;
+  /** Ads with a first-click order: the only ads fc_roas is built from. */
+  fc_ads?: number;
+  fc_roas?: number | null;
   /** Same preview source Creative Testing reads, so a card is a card. */
   preview_url: string | null;
   thumbnail_url: string | null;
@@ -3404,6 +3409,10 @@ export interface AssetIteration {
   gold_refreshed_at: string | null;
   match_source: string | null;
   name_conflict: boolean | null;
+  reach?: number | null;
+  /** Null where no order has this ad as its first click. */
+  fc_revenue?: number | null;
+  fc_orders?: number | null;
 }
 
 export function fetchAssetIterations(

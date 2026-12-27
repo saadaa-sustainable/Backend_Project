@@ -13118,6 +13118,7 @@ WITH it AS (
          COALESCE(m.spend, 0) AS spend, COALESCE(m.impressions, 0) AS impressions,
          COALESCE(m.conv_value, 0) AS conv_value, COALESCE(m.ncp_count, 0) AS ncp,
          COALESCE(m.ftewv_count, 0) AS ftewv, COALESCE(m.purchases, 0) AS purchases,
+         COALESCE(m.reach, 0) AS reach, m.fc_revenue, COALESCE(m.fc_orders, 0) AS fc_orders,
          row_number() OVER (PARTITION BY m.asset_id
                             ORDER BY m.ad_created_date ASC NULLS LAST, m.ad_id) AS iter_no,
          row_number() OVER (PARTITION BY m.asset_id
@@ -13149,7 +13150,14 @@ roll AS (
          sum(i.conv_value)  AS conv_value,
          sum(i.ncp)         AS ncp,
          sum(i.ftewv)       AS ftewv,
-         sum(i.purchases)   AS purchases
+         sum(i.purchases)   AS purchases,
+         sum(i.reach)       AS reach,
+         -- First click is judged on the ads that HAVE first-click orders
+         -- only: revenue and spend from the same ads, and fc_ads says how
+         -- many of the asset's ads that is.
+         count(*)          FILTER (WHERE i.fc_orders > 0) AS fc_ads,
+         sum(i.fc_revenue) FILTER (WHERE i.fc_orders > 0) AS fc_revenue,
+         sum(i.spend)      FILTER (WHERE i.fc_orders > 0) AS fc_spend
     FROM it i GROUP BY i.asset_id
 ),
 prev AS (
@@ -13243,6 +13251,14 @@ class AssetAnalysisRow(BaseModel):
     purchases: float
     roas: float | None
     cost_per_ncp: float | None
+    #: Lifetime impressions / reach, both summed over the asset's ads. A
+    #: person reached by two of its ads counts twice, so this reads a
+    #: little LOW against a true de-duplicated frequency.
+    frequency: float | None = None
+    #: Ads with at least one first-click order -- the only ads the
+    #: first-click ROAS is built from (their revenue over their spend).
+    fc_ads: int = 0
+    fc_roas: float | None = None
     #: Same preview source Creative Testing uses, so a card is a card.
     preview_url: str | None
     thumbnail_url: str | None
@@ -13309,6 +13325,10 @@ class AssetIteration(BaseModel):
     gold_refreshed_at: datetime | None = None
     match_source: str | None = None
     name_conflict: bool | None = None
+    reach: float | None = None
+    #: None where no order has this ad as its first click.
+    fc_revenue: float | None = None
+    fc_orders: int | None = None
 
 
 class AssetIterationsResponse(BaseModel):
@@ -13393,6 +13413,9 @@ async def get_asset_analysis(
             ncp=ncp, ftewv=float(r["ftewv"] or 0), purchases=float(r["purchases"] or 0),
             roas=(conv / spend) if spend else None,
             cost_per_ncp=(spend / ncp) if ncp else None,
+            frequency=float(r["impressions"] or 0) / float(r["reach"]) if r["reach"] else None,
+            fc_ads=int(r["fc_ads"] or 0),
+            fc_roas=float(r["fc_revenue"] or 0) / float(r["fc_spend"]) if r["fc_spend"] else None,
             preview_url=r["preview_url"], thumbnail_url=r["thumbnail_url"],
         ))
 
@@ -13482,6 +13505,7 @@ async def get_asset_iterations(
              COALESCE(m.spend, 0) AS spend, COALESCE(m.impressions, 0) AS impressions,
              COALESCE(m.conv_value, 0) AS conv_value, COALESCE(m.ncp_count, 0) AS ncp,
              m.purchases, m.ftewv_count AS ftewv, m.link_clicks, m.match_source, m.name_conflict,
+             m.reach, m.fc_revenue, m.fc_orders,
              aps.shopify_orders, aps.shopify_revenue, aps.shopify_roas, aps.gold_refreshed_at,
              row_number() OVER (ORDER BY m.ad_created_date ASC NULLS LAST, m.ad_id) AS iter_no
         FROM public.ad_asset_map m
@@ -13508,6 +13532,7 @@ async def get_asset_iterations(
             shopify_orders=r["shopify_orders"], shopify_revenue=r["shopify_revenue"],
             shopify_roas=r["shopify_roas"], gold_refreshed_at=r["gold_refreshed_at"],
             match_source=r["match_source"], name_conflict=r["name_conflict"],
+            reach=r["reach"], fc_revenue=r["fc_revenue"], fc_orders=r["fc_orders"],
         ))
     return AssetIterationsResponse(asset_id=asset_id, iterations=out)
 
