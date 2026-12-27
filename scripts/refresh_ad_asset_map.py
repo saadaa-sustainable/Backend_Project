@@ -185,6 +185,11 @@ CREATE TABLE IF NOT EXISTS public.ad_asset_map (
     three_sec_plays   numeric,
     outbound_clicks   numeric,
     post_engagements  numeric,
+    -- Lifetime reach, and the orders this ad was the FIRST click of
+    -- (see ENRICH_SQL). Asset Analysis sums these per asset.
+    reach             numeric,
+    fc_revenue        numeric,
+    fc_orders         integer,
     refreshed_at      timestamptz NOT NULL DEFAULT now()
 );
 
@@ -203,7 +208,10 @@ ALTER TABLE public.ad_asset_map
     ADD COLUMN IF NOT EXISTS thruplays        numeric,
     ADD COLUMN IF NOT EXISTS three_sec_plays  numeric,
     ADD COLUMN IF NOT EXISTS outbound_clicks  numeric,
-    ADD COLUMN IF NOT EXISTS post_engagements numeric;
+    ADD COLUMN IF NOT EXISTS post_engagements numeric,
+    ADD COLUMN IF NOT EXISTS reach            numeric,
+    ADD COLUMN IF NOT EXISTS fc_revenue       numeric,
+    ADD COLUMN IF NOT EXISTS fc_orders        integer;
 
 -- Creative Testing filters on the ad's launch date inside a window.
 CREATE INDEX IF NOT EXISTS ix_ad_asset_map_created
@@ -369,6 +377,28 @@ ORDER BY ad_id, media_pri, asset_id
 """
 
 
+#: Lifetime reach and first-click orders per mapped ad. The first click is
+#: resolved the way the First Click section resolves it (utm_content can
+#: hold an ad NAME, which ad_token_resolution maps back to an id). An ad
+#: with no first-click order keeps NULLs -- "not captured", not zero.
+#: Both sources are refreshed later in the nightly than this step, so
+#: these lifetime figures trail by one day.
+ENRICH_SQL = """
+UPDATE public.ad_asset_map m
+   SET reach = al.reach, fc_revenue = fc.revenue, fc_orders = fc.orders
+  FROM public.ad_lifecycle al
+  LEFT JOIN (
+    SELECT COALESCE(r.resolved_ad_id, c.first_ad_id) AS ad_id,
+           SUM(c.revenue) AS revenue, COUNT(*) AS orders
+      FROM public.shopify_order_clicks c
+      LEFT JOIN public.ad_token_resolution r ON r.token = c.first_ad_id
+     WHERE c.first_ad_id IS NOT NULL
+     GROUP BY 1
+  ) fc ON fc.ad_id = al.ad_id
+ WHERE al.ad_id = m.ad_id
+"""
+
+
 #: An ad whose name resolves to MORE THAN ONE distinct registered asset.
 #: Real and observed: CTP-SMCTS+MU+NA+IHP+CPL010-0785-0736-7/08/26 carries
 #: two video codes concatenated. DISTINCT ON picks one by the ordering
@@ -458,6 +488,8 @@ def main() -> int:
 
             cur.execute(CONFLICT_SQL)
             conflicts = cur.rowcount
+
+            cur.execute(ENRICH_SQL)
 
             # Freshly TRUNCATEd + repopulated: without this the planner
             # has no stats and picks bad plans for downstream reads.

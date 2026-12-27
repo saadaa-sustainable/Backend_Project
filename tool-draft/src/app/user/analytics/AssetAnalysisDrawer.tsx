@@ -41,6 +41,7 @@ function MappedAd({ ad, assetId, latest }: { ad: AssetIteration; assetId: string
       </span>
       {ad.won && <span className="text-[11px] text-success-text">Won here</span>}
       {ad.iter_no === latest && <span className="text-[11px] text-text-secondary">Latest iteration</span>}
+      {(ad.fc_orders ?? 0) > 0 && <span className="text-[11px] text-text-secondary">In first-click ROAS</span>}
       <span className="basis-full text-text-secondary sm:ml-auto sm:basis-auto">Created {day(ad.ad_created_date)}</span>
     </div>
     <h4 className="mb-1 mt-2 break-words font-mono text-[13px] font-medium leading-normal">{ad.ad_name ?? ad.ad_id}</h4>
@@ -49,6 +50,8 @@ function MappedAd({ ad, assetId, latest }: { ad: AssetIteration; assetId: string
       ["Spend", money(ad.spend)], ["Impressions", number(ad.impressions)],
       ["Shopify ROAS", ratio(ad.shopify_roas)], ["Meta ROAS", ratio(ad.roas)],
       ["Shopify orders", number(ad.shopify_orders)], ["Meta purchases", number(ad.purchases)],
+      ["Frequency", ratio(divide(ad.impressions, ad.reach))], ["First-click ROAS", ratio(divide(ad.fc_revenue, ad.spend))],
+      ["First-click orders", number(ad.fc_orders)],
     ]} />
     <details>
       <summary className="w-fit cursor-pointer py-1 text-[12px] text-text-secondary hover:text-text-primary focus-visible:outline-2">More metrics and ad details</summary>
@@ -120,6 +123,10 @@ export function AssetAnalysisDrawer({ row, onClose }: { row: AssetAnalysisRow; o
   }, undefined);
   const sum = (key: "spend" | "conv_value" | "ncp") => ads?.length ? ads.reduce((n, ad) => n + ad[key], 0) : null;
   const spend = sum("spend"), conv = sum("conv_value"), ncp = sum("ncp");
+  // First click is judged on the ads that have first-click orders only.
+  const fcAds = ads?.filter((ad) => (ad.fc_orders ?? 0) > 0) ?? [];
+  const total = (list: AssetIteration[], key: "spend" | "impressions" | "reach" | "fc_revenue") =>
+    list.reduce((n, ad) => n + (ad[key] ?? 0), 0);
 
   return createPortal(<dialog ref={dialogRef} aria-labelledby={titleId}
     onCancel={(event) => { event.preventDefault(); onClose(); }}
@@ -141,6 +148,9 @@ export function AssetAnalysisDrawer({ row, onClose }: { row: AssetAnalysisRow; o
         { label: "NCP", value: number(ncp) }, { label: "Cost / NCP", value: cost(divide(spend, ncp)) },
         { label: "Mapped ads", value: ads ? number(ads.length) : "—" },
         { label: "Active ads", value: ads ? number(ads.filter(isActive).length) : "—" },
+        { label: "Lifetime frequency", value: ads ? ratio(divide(total(ads, "impressions"), total(ads, "reach"))) : "—" },
+        { label: "First-click ROAS", value: ratio(divide(total(fcAds, "fc_revenue"), total(fcAds, "spend"))) },
+        { label: "Ads in first click", value: ads?.length ? `${fcAds.length} of ${ads.length} · ${Math.round(fcAds.length / ads.length * 100)}%` : "—" },
       ]} />
       <section className="mt-5" aria-label="Mapped ads" aria-busy={!ads && !error}>
         <div className="flex flex-wrap items-center gap-3 border-b border-border-primary pb-2">
@@ -152,7 +162,7 @@ export function AssetAnalysisDrawer({ row, onClose }: { row: AssetAnalysisRow; o
         </div>
         <p className="mt-2 text-[12px] leading-relaxed text-text-secondary">
           Lifetime metrics · oldest ad first · {filter === "active" ? "active ads, including older iterations and zero-spend ads" : "includes paused and zero-spend ads"}.<br />
-          Asset totals above include all mapped ads. Meta ROAS uses Meta conversion value; Shopify ROAS uses the existing attribution summary. Missing values appear as —.
+          Asset totals above include all mapped ads. Meta ROAS uses Meta conversion value; Shopify ROAS uses the existing attribution summary. First-click ROAS counts only the ads marked “In first-click ROAS” — those with at least one first-click order — as their first-click revenue over their spend. Missing values appear as —.
         </p>
         {error && <p role="alert" className="py-5 text-[13px] text-error-text">{error}</p>}
         {!ads && !error && <p role="status" className="py-5 text-[13px] text-text-secondary">Loading mapped ad details…</p>}
