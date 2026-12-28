@@ -784,9 +784,9 @@ _ATTRIBUTION_INSERT = (
 )
 
 
-async def _refresh_order_attribution(session: AsyncSession) -> int:
+async def _match_orders(session: AsyncSession, orders: list) -> list[dict]:
+    """Run the cascade over `orders`; one attribution row per order."""
     universe = await _load_ad_universe(session)
-    orders = await _load_orders(session)
     match_order = _build_order_matcher(universe)
     # Google's own last-click pass. Loaded once; campaigns come from
     # Postgres and ads from the Google Ads API, and it degrades to
@@ -826,6 +826,33 @@ async def _refresh_order_attribution(session: AsyncSession) -> int:
 
     logger.info("google_attribution_applied", orders=google_matched,
                 source=google.source)
+    return rows
+
+
+async def refresh_recent_order_attribution(session: AsyncSession, order_ids: list[str]) -> int:
+    """Re-attribute just these orders, replacing their rows.
+
+    The hourly path. The nightly below still re-derives every order, so
+    anything this gets wrong against a stale ad roster is corrected then.
+    """
+    if not order_ids:
+        return 0
+    await ensure_attribution_tables(session)
+    orders = (await session.execute(
+        text(_ORDER_UTM_QUERY.replace("WHERE order_id > :after", "WHERE order_id = ANY(:ids)")
+                             .replace("LIMIT :batch", "")),
+        {"ids": order_ids})).fetchall()
+    rows = await _match_orders(session, orders)
+    await session.execute(text("DELETE FROM shopify_order_attribution WHERE order_id = ANY(:ids)"),
+                          {"ids": order_ids})
+    if rows:
+        await session.execute(text(_ATTRIBUTION_INSERT), rows)
+    await session.commit()
+    return len(rows)
+
+
+async def _refresh_order_attribution(session: AsyncSession) -> int:
+    rows = await _match_orders(session, await _load_orders(session))
     logger.info("order_attribution_writing_started", rows=len(rows))
     await session.execute(text("TRUNCATE shopify_order_attribution"))
     for start in range(0, len(rows), 10_000):

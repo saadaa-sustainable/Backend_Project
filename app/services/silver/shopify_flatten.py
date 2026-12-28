@@ -232,6 +232,33 @@ JOIN latest ON latest.id = a.id
 WHERE a.object_type = 'orders'
 """
 
+#: The same SELECT as _ORDERS_INSERT, fed only the bronze rows written
+#: since a moment. Built from that statement rather than copied, so a
+#: column added to the nightly flatten reaches the hourly one unasked.
+_RECENT_ORDERS = """
+    SELECT DISTINCT ON (source_id) source_id, id
+    FROM raw_dump_shopify
+    WHERE object_type = 'orders' AND source_id IS NOT NULL AND extracted_at >= :since
+    ORDER BY source_id, extracted_at DESC, id DESC
+"""
+_RECENT_ORDERS_INSERT = (f"WITH latest AS ({_RECENT_ORDERS})\n"
+                         + _ORDERS_INSERT[_ORDERS_INSERT.index("INSERT INTO shopify_orders"):])
+
+
+async def flatten_recent_orders(session: AsyncSession, since) -> list[str]:
+    """Re-flatten the orders ingested since `since`; returns their ids.
+
+    The nightly TRUNCATEs and rebuilds all of shopify_orders. This is the
+    hourly path: it replaces only the rows whose bronze has moved, in one
+    transaction, so a reader never sees an order missing.
+    """
+    ids = [r[0] for r in await session.execute(
+        text(f"SELECT source_id FROM ({_RECENT_ORDERS}) recent"), {"since": since})]
+    if ids:
+        await session.execute(text("DELETE FROM shopify_orders WHERE order_id = ANY(:ids)"), {"ids": ids})
+        await session.execute(text(_RECENT_ORDERS_INSERT), {"since": since})
+    return ids
+
 _CUSTOMERS_DDL = """
 CREATE TABLE IF NOT EXISTS shopify_customers (
     customer_id text PRIMARY KEY,
