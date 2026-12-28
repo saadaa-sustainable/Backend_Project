@@ -323,6 +323,10 @@ jobs:
           SHOPIFY_API_VERSION: ${{ secrets.SHOPIFY_API_VERSION }}
           GOOGLE_ADS_API: ${{ secrets.GOOGLE_ADS_API }}
           GOOGLE_ADS_OAUTH_TOKEN: ${{ secrets.GOOGLE_ADS_OAUTH_TOKEN }}
+          # The refresh script loads the app's settings, which will not
+          # start without the Meta token even though it makes no Meta call.
+          META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+          META_API_VERSION: ${{ secrets.META_API_VERSION }}
         run: |
           python scripts/ingest_shopify.py --object-types orders,discounts --date-start "$(date -u -d yesterday +%F)"
           python scripts/refresh_last_click_recent.py
