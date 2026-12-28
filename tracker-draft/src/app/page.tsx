@@ -40,7 +40,7 @@ const NAV: { group: string; items: Item[] }[] = [
     { id: "campaigns", label: "Campaigns", icon: RiFlagLine, dated: false, render: (p, open) => <CampaignsSection {...p} open={open} /> },
   ] },
   { group: "Marketing", items: [
-    { id: "offers", label: "Offers", icon: RiPriceTag3Line, dated: false, render: (p) => <OffersSection {...p} /> },
+    { id: "offers", label: "Offers", icon: RiPriceTag3Line, dated: true, render: (p) => <OffersSection {...p} /> },
     { id: "audience", label: "Audience", icon: RiGroupLine, dated: true, render: (p) => <AudienceSection {...p} /> },
     { id: "budget", label: "Budget Board", icon: RiWalletLine, dated: true, render: (p) => <BudgetSection {...p} /> },
     { id: "utm", label: "Last Click UTM", icon: RiLinksLine, dated: true, render: (p) => <UtmSection {...p} /> },
@@ -94,7 +94,7 @@ function TrackerDraft({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
     : cmpMode === "week" ? `&compare_to=${shift(shown.end, -7)}${wide ? `&compare_from=${shift(shown.start, -7)}` : ""}`
     : cmpMode === "custom" && cmpRange ? `&compare_to=${cmpRange.end}${cmpRange.start !== cmpRange.end ? `&compare_from=${cmpRange.start}` : ""}`
     : "";
-  const win: Win = { day: period ? period.end : null, from: period && wide ? period.start : null, cmp, tick };
+  const win: Win = { day: period ? period.end : null, from: period && wide ? period.start : null, cmp, cmpMode, cmpRange, tick };
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
