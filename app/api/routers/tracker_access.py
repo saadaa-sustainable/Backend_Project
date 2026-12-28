@@ -38,7 +38,7 @@ from app.config import get_settings
 router = APIRouter(prefix="/admin/analytics/tracker-access", tags=["analytics"])
 
 #: Section ids, as the tracker page names them (tracker-draft/src/app/page.tsx).
-SECTIONS = ("tracker", "pnl", "quantity", "campaigns", "offers", "audience", "budget",
+SECTIONS = ("tracker", "pnl", "quantity", "campaigns", "offers", "audience", "budget", "utm",
             "pages", "ads", "inventory", "coins", "b2g1", "sources")
 
 #: One statement each: asyncpg runs a single command per execute.

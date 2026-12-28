@@ -202,6 +202,13 @@ export function HourlySection(w: Win) {
   ];
   const custSales = (t?.new_customer_revenue ?? 0) + (t?.returning_customer_revenue ?? 0);
   const custSalesThen = (c?.new_customer_revenue ?? 0) + (c?.returning_customer_revenue ?? 0);
+  // One card per ad account: its audience types added together. Spend comes from the hourly
+  // rows, so it has the comparison day's same hours to be measured against.
+  const sumSpan = (span: Record<string, Rec> | undefined) => Object.values(span ?? {}).reduce(
+    (n: Rec, o) => ({ spend: n.spend + (o.spend || 0), value: n.value + (o.value || 0), impr: n.impr + (o.impr || 0), reach: n.reach + (o.reach || 0) }),
+    { spend: 0, value: 0, impr: 0, reach: 0 });
+  const metaNow = (t?.meta_spend_by_account ?? {}) as Record<string, number>, metaThen = (c?.meta_spend_by_account ?? {}) as Record<string, number>;
+  const metaNowTotal = Object.values(metaNow).reduce((n, v) => n + v, 0);
   const columns: Col[] = [
     { h: "Hour", cell: (r) => <>{hh(r.hour_of_day)}{r.hour_of_day === data?.latest_hour && <Chip variant="subtle" color="blue" className="ms-2">live</Chip>}</> },
     ...COLUMNS.map(([k, label, format, good, points]): Col => ({ h: label, cell: (r) => {
@@ -375,6 +382,36 @@ export function HourlySection(w: Win) {
                       })}</tbody>
                     </table>
                   )}
+                </section>
+              );
+            })}
+          </div>
+        </Block>
+      )}
+      {audAccounts.length > 1 && metaNowTotal > 0 && (
+        <Block title="Meta spend by account" note={`Day to date${cmpLabel ? ` · spend against ${cmpLabel}, same hours` : ""} · ROAS as Meta reports it`}>
+          <div className="grid gap-px overflow-hidden rounded-2xl border border-border-table bg-separator-border md:grid-cols-2">
+            {audAccounts.map(([acct, a]) => {
+              const o = sumSpan(a.today), w = sumSpan(a.d7), p = sumSpan(a.p7);
+              const spend = metaNow[acct] ?? o.spend, was = metaThen[acct];
+              const roas = o.spend ? o.value / o.spend : null, r7 = w.spend ? w.value / w.spend : null, rp7 = p.spend ? p.value / p.spend : null;
+              const ds = change(spend, was, "none"), d = change(roas, r7, "up"), d7 = change(r7, rp7, "up");
+              return (
+                <section key={acct} className="flex flex-col gap-1 bg-background-full p-4">
+                  <p className="text-body-medium text-text-secondary" title={acct}>{acctLabel(acct)}</p>
+                  <p className="flex flex-wrap items-center gap-2">
+                    <span className={`text-title-2-medium tabular-nums ${TONE.meta}`}>{inr(spend)}</span>
+                    {ds && <Chip variant="subtle" color={ds.color}>{ds.text}</Chip>}
+                    <Chip variant="subtle" color="neutral">{Math.round((spend / metaNowTotal) * 100)}% of Meta</Chip>
+                  </p>
+                  {([[cmpLabel ? `Spend on ${cmpLabel}, same hours` : "Spend on the comparison day", was == null ? "—" : inr(was)],
+                     ["ROAS (Meta-reported)", <>{roas == null ? "—" : x2(roas)} {d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}</>],
+                     ["7-day ROAS", <>{r7 == null ? "—" : x2(r7)} {d7 && <Chip variant="subtle" color={d7.color}>{d7.text}</Chip>}</>],
+                     ["7 days earlier", rp7 == null ? "—" : x2(rp7)]] as [string, React.ReactNode][]).map(([k, v]) => (
+                    <p key={k} className="flex items-center justify-between gap-3 text-body-2-medium text-text-tertiary tabular-nums">
+                      <span>{k}</span><span className="flex items-center gap-2 text-text-secondary">{v}</span>
+                    </p>
+                  ))}
                 </section>
               );
             })}
