@@ -19,6 +19,18 @@ import { Block, DataTable, Kpis, Loaded } from "@/components/tracker/kit";
 import { apiUrl, inr, num, useApi, wakeFetch, type Rec, type Win } from "@/lib/tracker";
 import { cx } from "@/utils/cx";
 
+// One colour per channel and per step, the same in the tile and in the table's chips. Meta and Google keep the tracker's own source colours.
+const CHANNEL_COLOR: Record<string, ChipColor> = {
+  Meta: "blue", Google: "yellow", "Organic (IG)": "rose", Retention: "purple", "Brand Collab": "orange", AI: "cyan", "Organic (Direct)": "lime", Loyalty: "gray", Other: "neutral",
+};
+// Written out in full: Tailwind only keeps class names it can read in the source.
+const ACCENT: Record<ChipColor, [bar: string, figure: string]> = {
+  blue: ["border-t-status-blue-text", "text-status-blue-text"], yellow: ["border-t-status-yellow-text", "text-status-yellow-text"],
+  rose: ["border-t-status-rose-text", "text-status-rose-text"], purple: ["border-t-status-purple-text", "text-status-purple-text"],
+  orange: ["border-t-status-orange-text", "text-status-orange-text"], cyan: ["border-t-status-cyan-text", "text-status-cyan-text"],
+  lime: ["border-t-status-lime-text", "text-status-lime-text"], gray: ["border-t-text-primary", "text-text-primary"],
+  neutral: ["border-t-text-tertiary", "text-text-secondary"], soft: ["border-t-text-tertiary", "text-text-secondary"],
+};
 const CHANNELS = ["Meta", "Google", "Organic (IG)", "Retention", "Brand Collab", "AI", "Organic (Direct)", "Loyalty", "Other"] as const;
 // The cascade in the order it is tried; first hit wins, so the steps add up to the order count.
 const TIERS = ["ad_direct", "adset_scoped", "edit_name_match", "ad_name_match", "adset_name_miss", "campaign_scoped", "campaign_only", "unmatched"] as const;
@@ -34,7 +46,7 @@ const TIER: Record<Tier, { label: string; step: string; title: string; on: strin
     hint: "Global ad-name match: exact, then punctuation-normalised, then substring. Ties broken by spend." },
   adset_name_miss: { label: "Adset · Name Miss", step: "—", title: "ADSET · NAME MISS", on: "utm_term", color: "yellow",
     hint: "The adset matched, but utm_content matched no ad name inside it. Adset and campaign are attributed; the ad is not." },
-  campaign_scoped: { label: "Campaign Scoped", step: "STEP 4", title: "CAMPAIGN-SCOPED NAME", on: "utm_content", color: "purple",
+  campaign_scoped: { label: "Campaign Scoped", step: "STEP 4", title: "CAMPAIGN-SCOPED NAME", on: "utm_content", color: "rose",
     hint: "utm_campaign names a known campaign and utm_content narrows to one ad inside it." },
   campaign_only: { label: "Campaign Only", step: "STEP 5", title: "CAMPAIGN ONLY", on: "utm_campaign", color: "orange",
     hint: "The campaign is known but no ad could be resolved." },
@@ -82,19 +94,19 @@ const CSV: [string, (r: Rec) => unknown][] = [
 ];
 
 /** A figure that is also a filter: press to select, as the dashboard's tiles do. */
-function Tile({ eyebrow, label, value, sub, badge, hint, selected, dim, onPress }: {
-  eyebrow?: string; label: string; value: string; sub: string; badge?: string; hint?: string; selected: boolean; dim: boolean; onPress: () => void;
+function Tile({ color, eyebrow, label, value, sub, badge, hint, selected, dim, onPress }: {
+  color: ChipColor; eyebrow?: string; label: string; value: string; sub: string; badge?: string; hint?: string; selected: boolean; dim: boolean; onPress: () => void;
 }) {
   return (
     <button type="button" aria-pressed={selected} title={hint} onClick={onPress}
-            className={cx("flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-2xl border p-4 text-start outline-none focus-visible:ring-2 focus-visible:ring-border-focus",
-                          selected ? "border-border-focus bg-background-secondary-default" : "border-border-table bg-background-full hover:bg-background-secondary-default", dim && "opacity-50")}>
+            className={cx("flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-2xl border border-t-4 p-4 text-start outline-none focus-visible:ring-2 focus-visible:ring-border-focus",
+                          selected ? "border-border-focus bg-background-secondary-default" : "border-border-table bg-background-full hover:bg-background-secondary-default", ACCENT[color][0], dim && "opacity-50")}>
       {eyebrow && <span className="text-caption-1-medium text-text-tertiary">{eyebrow}</span>}
       <span className="flex items-center justify-between gap-2">
         <span className={cx("text-body-medium text-text-secondary", !eyebrow && "truncate")}>{label}</span>
-        {badge && <Chip variant="subtle" color="neutral">{badge}</Chip>}
+        {badge && <Chip variant="subtle" color={color}>{badge}</Chip>}
       </span>
-      <span className="text-title-2-medium tabular-nums text-text-primary">{value}</span>
+      <span className={cx("text-title-2-medium tabular-nums", ACCENT[color][1])}>{value}</span>
       <span className="truncate text-body-2-medium tabular-nums text-text-tertiary">{sub}</span>
     </button>
   );
@@ -237,7 +249,7 @@ export function UtmSection(w: Win) {
                aside={<Button variant="ghost" size="small" onClick={() => { setChannel(""); setDrill(false); }}>all channels · {num(allOrders)} orders · {inr(allSales)}</Button>}>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             {CHANNELS.map((ch) => ({ ch, c: counts[ch] ?? { count: 0, sales: 0 } })).sort((a, b) => b.c.count - a.c.count).map(({ ch, c }) => (
-              <Tile key={ch} label={ch} value={num(c.count)} sub={inr(c.sales)} badge={`${(allOrders ? (c.count / allOrders) * 100 : 0).toFixed(1)}%`}
+              <Tile key={ch} color={CHANNEL_COLOR[ch]} label={ch} value={num(c.count)} sub={inr(c.sales)} badge={`${(allOrders ? (c.count / allOrders) * 100 : 0).toFixed(1)}%`}
                     dim={!c.count} selected={channel === ch}
                     onPress={() => { if (channel === ch) setDrill((v) => !v); else { setChannel(ch); setDrill(true); setPage(0); } }} />
             ))}
@@ -272,7 +284,7 @@ export function UtmSection(w: Win) {
             {STEP_TILES.map((t) => {
               const c = steps[t] ?? { count: 0, sales: 0 }, share = `${(scopeOrders ? (c.count / scopeOrders) * 100 : 0).toFixed(1)}%`;
               return (
-                <Tile key={t} eyebrow={TIER[t].step} label={TIER[t].title} hint={TIER[t].hint} value={mode === "#" ? num(c.count) : share}
+                <Tile key={t} color={TIER[t].color} eyebrow={TIER[t].step} label={TIER[t].title} hint={TIER[t].hint} value={mode === "#" ? num(c.count) : share}
                       sub={`${mode === "#" ? share : num(c.count)} · ${inr(c.sales)}`} dim={!c.count} selected={tier === t}
                       onPress={() => { if (tier === t) { setTier(""); return; } setTier(t); setPage(0); if (scope !== "All") { setChannel(scope); setDrill(false); } }} />
               );
@@ -348,7 +360,7 @@ export function UtmSection(w: Win) {
               )}
             </div>
             {(channel || tier) && <span className="flex flex-wrap gap-1">
-              {channel && <Chip variant="subtle" color="blue">{channel}</Chip>}
+              {channel && <Chip variant="subtle" color={CHANNEL_COLOR[channel] ?? "neutral"}>{channel}</Chip>}
               {tier && <Chip variant="subtle" color={TIER[tier].color}>{TIER[tier].label}</Chip>}
             </span>}
             <Button variant="ghost" size="small" className="ms-auto" onClick={clear}>Clear filters</Button>
