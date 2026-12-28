@@ -13196,12 +13196,13 @@ roll AS (
          sum(i.ncp)         AS ncp,
          sum(i.ftewv)       AS ftewv,
          sum(i.purchases)   AS purchases,
+         sum(i.reach)       AS reach,
          -- People counted once across the asset's ads, from Meta
-         -- (scripts/fetch_asset_reach.py). Used only while it covers
-         -- exactly the ads in this rollup; a date filter or a new ad
-         -- falls back to the ads' reach added up, which reads high.
+         -- (scripts/fetch_asset_reach.py). NULL unless it covers exactly
+         -- the ads in this rollup: a date filter or a newly launched ad
+         -- would divide these impressions by another set's reach.
          CASE WHEN max(ar.ads) = count(*) FILTER (WHERE i.impressions > 0)
-              THEN max(ar.reach) ELSE sum(i.reach) END AS reach,
+              THEN max(ar.reach) END AS dedup_reach,
          -- First click is judged on the ads that HAVE first-click orders
          -- only: revenue and spend from the same ads, and fc_ads says how
          -- many of the asset's ads that is.
@@ -13348,10 +13349,13 @@ class AssetAnalysisRow(BaseModel):
     purchases: float
     roas: float | None
     cost_per_ncp: float | None
-    #: Lifetime impressions over the asset's de-duplicated reach: a person
-    #: who saw several of its ads counts once. Falls back to the ads'
-    #: reach added up (which reads LOW) where Meta's figure is missing.
+    #: Lifetime impressions / reach, both summed over the asset's ads. A
+    #: person reached by two of its ads counts twice, so this reads LOW.
     frequency: float | None = None
+    #: Lifetime impressions over Meta's de-duplicated reach for the
+    #: asset's ads: that person counts once. None where Meta's figure
+    #: does not cover exactly these ads.
+    dedup_frequency: float | None = None
     #: Ads with at least one first-click order -- the only ads the
     #: first-click ROAS is built from (their revenue over their spend).
     fc_ads: int = 0
@@ -13544,6 +13548,7 @@ async def get_asset_analysis(
             roas=(conv / spend) if spend else None,
             cost_per_ncp=(spend / ncp) if ncp else None,
             frequency=float(r["impressions"] or 0) / float(r["reach"]) if r["reach"] else None,
+            dedup_frequency=float(r["impressions"] or 0) / float(r["dedup_reach"]) if r["dedup_reach"] else None,
             fc_ads=int(r["fc_ads"] or 0),
             fc_roas=float(r["fc_revenue"] or 0) / float(r["fc_spend"]) if r["fc_spend"] else None,
             preview_url=r["preview_url"], thumbnail_url=r["thumbnail_url"],

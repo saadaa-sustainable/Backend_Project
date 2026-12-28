@@ -198,7 +198,8 @@ export function AssetAnalysisDrawer({ row, onClose, scorecard = false }: { row: 
         { label: "NCP", value: number(ncp) }, { label: "Cost / NCP", value: cost(divide(spend, ncp)) },
         { label: "Mapped ads", value: ads ? number(ads.length) : "—" },
         { label: "Active ads", value: ads ? number(ads.filter(isActive).length) : "—" },
-        { label: "Lifetime frequency", value: ads ? ratio(divide(total(ads, "impressions"), reach ?? total(ads, "reach"))) : "—" },
+        { label: "Avg. frequency", value: ads ? ratio(divide(total(ads, "impressions"), total(ads, "reach"))) : "—" },
+        { label: "Impressions / Meta dedup. reach", value: ads ? ratio(divide(total(ads, "impressions"), reach)) : "—" },
         { label: "First-click ROAS", value: ratio(divide(total(fcAds, "fc_revenue"), total(fcAds, "spend"))) },
         { label: "Ads in first click", value: ads?.length ? `${fcAds.length} of ${ads.length} · ${Math.round(fcAds.length / ads.length * 100)}%` : "—" },
       ]} />
@@ -213,7 +214,7 @@ export function AssetAnalysisDrawer({ row, onClose, scorecard = false }: { row: 
         </div>
         <p className="mt-2 text-[12px] leading-relaxed text-text-secondary">
           Lifetime metrics · oldest ad first · {filter === "active" ? "active ads, including older iterations and zero-spend ads" : "includes paused and zero-spend ads"}.<br />
-          Asset totals above include all mapped ads. Meta ROAS uses Meta conversion value; Shopify ROAS uses the existing attribution summary. Lifetime frequency counts a person once across the asset’s ads. First-click ROAS counts only the ads marked “In first-click ROAS” — those with at least one first-click order — as their first-click revenue over their spend. Missing values appear as —.
+          Asset totals above include all mapped ads. Meta ROAS uses Meta conversion value; Shopify ROAS uses the existing attribution summary. Avg. frequency adds the ads’ reach up; Impressions / Meta dedup. reach counts a person once across the asset’s ads. First-click ROAS counts only the ads marked “In first-click ROAS” — those with at least one first-click order — as their first-click revenue over their spend. Missing values appear as —.
         </p>
         {error && <p role="alert" className="py-5 text-[13px] text-error-text">{error}</p>}
         {!ads && !error && <p role="status" className="py-5 text-[13px] text-text-secondary">Loading mapped ad details…</p>}

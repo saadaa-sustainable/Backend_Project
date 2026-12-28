@@ -3336,8 +3336,10 @@ export interface AssetAnalysisRow {
   purchases: number;
   roas: number | null;
   cost_per_ncp: number | null;
-  /** Lifetime impressions over the asset's de-duplicated reach. */
+  /** Lifetime impressions / reach, both summed over the asset's ads. */
   frequency?: number | null;
+  /** Lifetime impressions over Meta's de-duplicated reach for the asset's ads. */
+  dedup_frequency?: number | null;
   /** Ads with a first-click order: the only ads fc_roas is built from. */
   fc_ads?: number;
   fc_roas?: number | null;
