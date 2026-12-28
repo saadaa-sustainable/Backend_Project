@@ -5771,6 +5771,11 @@ class CpisUtmRow(BaseModel):
     # not just what spent but what's still spending.
     active_creative_count: int | None
     winning_creative_count: int | None
+    #: The same counts over the distinct assets those ads run.
+    name_matched_assets: int | None = None
+    utm_matched_assets: int | None = None
+    active_asset_count: int | None = None
+    winning_asset_count: int | None = None
     # Current daily burn: spend on this SKU's name-matched ads over the
     # last seven days with data, divided by seven.
     active_spend_per_day: float | None
@@ -6727,6 +6732,9 @@ async def get_cpis_utm(
         -- Days where the ad ran but drove no SKU orders -> excluded.
         SELECT usa.master_sku,
                COUNT(DISTINCT usa.ad_id)          AS utm_matched_ads,
+               -- The same ads counted as the assets they run. One map
+               -- row per ad, so the join cannot fan the sums out.
+               COUNT(DISTINCT am.asset_id)        AS utm_matched_assets,
                COALESCE(SUM(idba.spend), 0)       AS utm_matched_spend,
                COALESCE(SUM(idba.ncp_count), 0)   AS utm_matched_ncp,
                COALESCE(SUM(idba.conv_value), 0)  AS utm_matched_conv_value
@@ -6734,6 +6742,7 @@ async def get_cpis_utm(
         LEFT JOIN public.insights_daily_by_ad idba
           ON idba.ad_id = usa.ad_id
          AND idba.day   = usa.day
+        LEFT JOIN public.ad_asset_map am ON am.ad_id = usa.ad_id
         GROUP BY usa.master_sku
       ),
       -- WHICH ADS CARRY A SKU'S CODE IN THEIR NAME.
@@ -6803,6 +6812,16 @@ async def get_cpis_utm(
                  WHERE al.ad_effective_status = 'ACTIVE'
                    AND al.category IN ('Winner', 'Incremental Winner')
                )                                                 AS winning_creative_count,
+               -- Asset level: the same three counts over the assets
+               -- those ads run. An ad with no mapped asset counts in none.
+               COUNT(DISTINCT am.asset_id)                       AS name_matched_assets,
+               COUNT(DISTINCT am.asset_id) FILTER (
+                 WHERE al.ad_effective_status = 'ACTIVE'
+               )                                                 AS active_asset_count,
+               COUNT(DISTINCT am.asset_id) FILTER (
+                 WHERE al.ad_effective_status = 'ACTIVE'
+                   AND al.category IN ('Winner', 'Incremental Winner')
+               )                                                 AS winning_asset_count,
                -- Every named ad, paused or not: an ad paused yesterday
                -- still spent this week, and one active now may have
                -- started this week.
@@ -6812,6 +6831,7 @@ async def get_cpis_utm(
         LEFT JOIN ad_lifecycle al ON al.ad_id = nm.ad_id
         LEFT JOIN insights_windowed iw
           ON iw.ad_id = al.ad_id
+        LEFT JOIN public.ad_asset_map am ON am.ad_id = al.ad_id
         GROUP BY p.master_sku
       ),
       -- Per-SKU untested-asset counts. Merchant lens: "for SKU SDCP,
@@ -7053,6 +7073,10 @@ async def get_cpis_utm(
              END AS name_matched_nc_roas,
              na.active_creative_count::integer,
              na.winning_creative_count::integer,
+             na.name_matched_assets::integer,
+             ua.utm_matched_assets::integer AS utm_matched_assets,
+             na.active_asset_count::integer,
+             na.winning_asset_count::integer,
              -- Current burn: the last seven days of spend over seven,
              -- or over the window's length when it is shorter. It was
              -- 30 days of spend on ads active TODAY over 30, which read
