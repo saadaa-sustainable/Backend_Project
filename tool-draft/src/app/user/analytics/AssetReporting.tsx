@@ -5,9 +5,10 @@
  *
  * The asset is judged as ONE ad (all its ads combined, the API's
  * `overall` basis) and asked, in order: enough reach, does it sell, does
- * it bring cheap new visits. The chart is that flow with live counts;
- * picking a result lists its assets, and opening one shows its benchmark
- * scorecard. Same endpoint, cards and drawer as Asset Analysis.
+ * it bring cheap new visits. The tabs are the results of that flow, each
+ * with its definition and live count; the flow chart itself sits behind
+ * a disclosure. Opening an asset shows its benchmark scorecard. Same
+ * endpoint, cards and drawer as Asset Analysis.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -24,14 +25,15 @@ const nf = new Intl.NumberFormat("en-IN");
 /** The six results of the flow. `values` are the framework's stored
  *  names; "No result" is the two that never reached a verdict. */
 const RESULTS = [
-  { key: "iw", x: 70, name: "Incremental Winner", sub: ["Sells and brings", "cheap new visits"], values: ["Incremental Winner"], ink: "#2F6B3A" },
-  { key: "w", x: 210, name: "Winner", sub: ["Sells"], values: ["Winner"], ink: "#2F6B3A" },
-  { key: "p0", x: 350, name: "P0", sub: ["Pre-click winner,", "no sales yet"], values: ["P0 analysis"], ink: "#1D4E89" },
-  { key: "p1", x: 490, name: "P1", sub: ["Failed result"], values: ["P1 analysis"], ink: "#9E0C24" },
-  { key: "p2", x: 690, name: "P2", sub: ["Some signal,", "result awaited"], values: ["P2 analysis"], ink: "#8E6608" },
-  { key: "none", x: 830, name: "No result", sub: ["Not enough data,", "or nothing to show"], values: ["Result Awaited", "Discarded"], ink: "#6B7280" },
+  { key: "iw", x: 70, name: "Incremental Winner", rule: "Reach, sells, cheap new visits", sub: ["Sells and brings", "cheap new visits"], values: ["Incremental Winner"], ink: "#2F6B3A" },
+  { key: "w", x: 210, name: "Winner", rule: "Reach and sells", sub: ["Sells"], values: ["Winner"], ink: "#2F6B3A" },
+  { key: "p0", x: 350, name: "P0", rule: "Reach and cheap new visits, no sales", sub: ["Pre-click winner,", "no sales yet"], values: ["P0 analysis"], ink: "#1D4E89" },
+  { key: "p1", x: 490, name: "P1", rule: "Reach, but no sales and no cheap visits", sub: ["Failed result"], values: ["P1 analysis"], ink: "#9E0C24" },
+  { key: "p2", x: 690, name: "P2", rule: "No reach yet, ROAS ≥ 3.0", sub: ["Some signal,", "result awaited"], values: ["P2 analysis"], ink: "#8E6608" },
+  { key: "none", x: 830, name: "No result", rule: "No reach and no sales signal", sub: ["Not enough data,", "or nothing to show"], values: ["Result Awaited", "Discarded"], ink: "#6B7280" },
 ] as const;
 type ResultKey = (typeof RESULTS)[number]["key"];
+const ALL: ResultKey[] = RESULTS.map((r) => r.key);
 
 const QUESTIONS: [number, number, number, string, string][] = [
   // x, y, width, question, rule
@@ -51,14 +53,14 @@ const EDGES = [
 
 export function AssetReporting() {
   const [product, setProduct] = useState("");
-  const [picked, setPicked] = useState<ResultKey>("w");
+  const [picked, setPicked] = useState<ResultKey | "all">("all");
   const [open, setOpen] = useState<AssetAnalysisRow | null>(null);
   const [response, setResponse] = useState<{ params: AssetAnalysisParams; data: AssetAnalysisResponse | null; error: string | null } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const closeDrawer = useCallback(() => setOpen(null), []);
-  const result = RESULTS.find((r) => r.key === picked)!;
+  const result = RESULTS.find((r) => r.key === picked);
   const params = useMemo<AssetAnalysisParams>(() => ({
-    basis: "overall", product: product || undefined, result: result.values.join(","), limit: 200,
+    basis: "overall", product: product || undefined, result: result?.values.join(","), limit: 200,
   }), [product, result]);
   const data = response?.params === params ? response.data : null;
   const error = response?.params === params ? response.error : null;
@@ -105,7 +107,7 @@ export function AssetReporting() {
     <div className="flex flex-col gap-3">
       <FilterRule
         actions={<span className="font-mono text-[11.5px] text-text-tertiary">
-          {counts ? `${show(add("iw", "w", "p0", "p1", "p2", "none"))} assets` : "loading…"}
+          {counts ? `${show(add(...ALL))} assets` : "loading…"}
         </span>}
       >
         <FilterCell label="Product" htmlFor="ar-product">
@@ -115,13 +117,33 @@ export function AssetReporting() {
           </select>
         </FilterCell>
       </FilterRule>
-      <p className="text-[12px] text-text-secondary">Each asset is judged on all its ads combined, lifetime, and lands in one result. Pick a result box to list its assets; open an asset to see its benchmark scorecard.</p>
+      <p className="text-[12px] text-text-secondary">Each asset is judged on all its ads combined, lifetime, and lands in one result. Pick a result to list its assets; open an asset to see its benchmark scorecard.</p>
 
       {error && <div role="alert" className="border border-error-mid bg-error-bg p-3 text-sm text-error-text">{error}</div>}
 
-      <div className="overflow-x-auto border border-border-primary bg-bg-white p-3">
+      <div role="tablist" aria-label="Result" className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+        {([{ key: "all", name: "All assets", rule: "Every result", ink: "#111111" }, ...RESULTS] as const).map((r) => {
+          const on = r.key === picked;
+          return (
+            <button key={r.key} type="button" role="tab" aria-selected={on} onClick={() => setPicked(r.key)}
+              className={`overflow-hidden border bg-bg-white text-left transition-colors hover:border-text-tertiary focus-visible:outline-2 focus-visible:outline-text-primary ${
+                on ? "border-text-primary" : "border-border-primary"}`}>
+              <div style={{ height: 3, backgroundColor: r.ink }} />
+              <div className="px-3 py-2.5">
+                <div className="text-[10px] font-semibold uppercase leading-[1.35] tracking-[0.07em] text-text-tertiary">{r.name}</div>
+                <div className="mt-1 text-[24px] font-medium leading-none tabular-nums text-text-primary">{show(r.key === "all" ? add(...ALL) : n(r.key))}</div>
+                <div className="mt-1.5 text-[11px] leading-[1.4] text-text-secondary">{r.rule}</div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      <details className="text-[12px] text-text-secondary">
+        <summary className="w-fit cursor-pointer py-1 hover:text-text-primary focus-visible:outline-2">How a result is decided</summary>
+        <div className="mt-2 overflow-x-auto border border-border-primary bg-bg-white p-3">
         <svg viewBox="0 0 900 624" className="block h-auto w-full min-w-[760px] text-text-primary" role="group"
-          aria-label="Result flow: reach, then sales, then cheap new visits. Pick a result to list its assets.">
+          aria-label="Result flow: reach, then sales, then cheap new visits.">
           <defs>
             <marker id="ar-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
               <path d="M0 0 L10 5 L0 10 z" fill="currentColor" opacity=".55" />
@@ -133,7 +155,7 @@ export function AssetReporting() {
 
           <rect x="400" y="10" width="240" height="44" rx="22" fill="none" stroke="currentColor" strokeWidth="1.2" />
           <text x="520" y="29" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="currentColor">Asset, all its ads combined</text>
-          <text x="520" y="45" textAnchor="middle" fontSize="11" fill="currentColor" opacity=".7">{show(add("iw", "w", "p0", "p1", "p2", "none"))} assets</text>
+          <text x="520" y="45" textAnchor="middle" fontSize="11" fill="currentColor" opacity=".7">{show(add(...ALL))} assets</text>
 
           {QUESTIONS.map(([x, y, w, q, rule]) => <g key={`${x}-${y}`}>
             <rect x={x} y={y} width={w} height="52" rx="6" fill="none" stroke="currentColor" strokeWidth="1.2" />
@@ -157,12 +179,13 @@ export function AssetReporting() {
 
           <rect x="6" y="570" width="888" height="44" rx="8" fill="none" stroke="currentColor" strokeWidth="1.2" />
           <text x="450" y="589" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="currentColor">4. Benchmark scorecard</text>
-          <text x="450" y="605" textAnchor="middle" fontSize="11" fill="currentColor" opacity=".7">Open any asset below: 12 checks on attention, click, delivery and sales, each marked pass or fail</text>
+          <text x="450" y="605" textAnchor="middle" fontSize="11" fill="currentColor" opacity=".7">Open any asset: 12 checks on attention, click, delivery and sales, each marked pass or fail</text>
         </svg>
       </div>
+      </details>
 
       <div className="flex flex-wrap items-baseline gap-3 border-b border-border-primary pb-2">
-        <h3 className="text-[15px] font-semibold text-text-primary">{result.name}{result.sub.length ? ` · ${result.sub.join(" ")}` : ""}</h3>
+        <h3 className="text-[15px] font-semibold text-text-primary">{result ? `${result.name} · ${result.sub.join(" ")}` : "All assets"}</h3>
         <span role="status" className="text-[12px] text-text-secondary">
           {loading ? "Loading…" : `Showing ${nf.format(data?.rows.length ?? 0)} of ${nf.format(data?.total ?? 0)} assets, highest spend first`}
         </span>
