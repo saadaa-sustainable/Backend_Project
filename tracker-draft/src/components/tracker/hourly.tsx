@@ -244,7 +244,7 @@ export function HourlySection(w: Win) {
         <Block title="Funnel and share of sale" note={`Sessions to orders, and where the sales came from${cmpLabel ? ` · against ${cmpLabel}, same hours` : ""}`}>
           <div className="grid gap-6 lg:grid-cols-2">
             {/* The taper is the funnel's shape, not a scale: each stage says how much of the one above it kept going. */}
-            <div className="flex flex-col items-center gap-1 rounded-2xl border border-border-table p-4" role="img"
+            <div className="flex min-w-0 flex-col items-center gap-1 rounded-2xl border border-border-table p-4" role="img"
                  aria-label={funnel.map(([label, k]) => `${label} ${num(t[k])}`).join(", ")}>
               {funnel.map(([label, k, rate, from], i) => {
                 const d = change(t[k], c?.[k], "up"), step = from ? ratio(t[k], t[from]) : null, stepThen = from ? ratio(c?.[k], c?.[from]) : null;
@@ -272,7 +272,7 @@ export function HourlySection(w: Win) {
                 Sessions to orders {pct2(ratio(t.orders, t.sessions))} · Total sales <span className={TONE.shopify}>{inr(t.revenue)}</span>
               </p>
             </div>
-            <div className="flex flex-col gap-4">
+            <div className="flex min-w-0 flex-col gap-4">
               <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-body-2-medium tabular-nums text-text-secondary">
                 <thead><tr className="text-text-tertiary">
                   {["Channel", "Sessions", "Orders", "Conversion", "Sales", "Share of sale"].map((h, i) => <th key={h} className={`pb-2 font-normal ${i ? "ps-3 text-end" : "text-start"}`}>{h}</th>)}
