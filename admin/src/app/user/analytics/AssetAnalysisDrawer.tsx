@@ -137,7 +137,7 @@ export function AssetAnalysisDrawer({ row, onClose }: { row: AssetAnalysisRow; o
         <AssetPreviewCell asset={row} variant="compact" appearance="standard" />
         <div className="min-w-0 flex-1">
           <h3 id={titleId} className="break-words font-mono text-[20px] font-semibold">{row.asset_id}</h3>
-          <p className="mt-1.5 text-[12px] text-text-secondary">Current result: {ads ? newestAd?.category ?? "Unrated" : "—"}</p>
+          <p className="mt-1.5 text-[12px] text-text-secondary">Current result: {ads ? newestAd?.category ?? "Unrated" : "—"}{row.overall_result ? ` · Overall result (all ads combined): ${row.overall_result}` : ""}</p>
           {firstWin && <p className="mt-1 text-[12px] text-success-text">First won at iteration {firstWin.iter_no} · {day(firstWin.ad_created_date)}</p>}
           <p className="mt-1.5 text-[12px] text-text-secondary">{row.media ?? "—"} · {row.account_name ?? "—"}</p>
         </div>
