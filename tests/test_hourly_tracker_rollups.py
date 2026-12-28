@@ -18,6 +18,7 @@ from app.api.routers.analytics import (
     _totals,
 )
 from scripts.fetch_hourly_tracker import (
+    channel_label,
     distribute_daily,
     is_excluded_order,
     is_pnl_excluded,
@@ -490,3 +491,8 @@ def test_mer_cac_asp_and_discount_rate():
     old = _derive_hourly({**_blank(), "pnl_orders": 100})
     t = _totals(date(2026, 10, 30), [r, old])
     assert (t.mer, t.cac, t.discount_rate) == (2.0, 100.0, 0.25)
+
+
+def test_channel_label_folds_meta_and_google_and_keeps_the_rest():
+    assert [channel_label(x) for x in ("META", "facebook", "ig", "google", "yt_ads", "KwikEngage", None, "direct")] == [
+        "meta", "meta", "meta", "google", "google", "kwikengage", "(direct)", "(direct)"]

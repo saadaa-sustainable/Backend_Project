@@ -169,18 +169,31 @@ export function HourlySection(w: Win) {
   // the comparison takes the same hours of its day, as the tiles above do.
   const hoursIn = new Set(rows.map((r) => r.hour_of_day));
   const cmpRows = (data?.compare_rows ?? []).filter((r) => hoursIn.has(r.hour_of_day));
-  const add = (list: Bucket[], k: string) => list.reduce((n, r) => n + (r[k] ?? 0), 0);
+  // One row per utm_source; the ingest has already folded Meta's and Google's spellings into one each.
+  type ByChannel = Record<string, number> | null | undefined;
   const channelsOf = (list: Bucket[]) => {
-    const g = (k: string) => add(list, k);
-    return [
-      { name: "Meta", sessions: g("sessions_meta"), orders: g("orders_meta") as number | null, sales: g("revenue_meta") },
-      { name: "Google", sessions: g("sessions_google"), orders: null, sales: g("revenue_google") },
-      { name: "Other paid", sessions: g("sessions_paid") - g("sessions_meta") - g("sessions_google"), orders: null, sales: g("revenue_paid") - g("revenue_meta") - g("revenue_google") },
-      { name: "Direct and organic", sessions: g("sessions_direct"), orders: g("orders_direct") as number | null, sales: g("revenue_attributed") - g("revenue_paid") },
-    ];
+    const out: Record<string, { sessions: number; orders: number; sales: number }> = {};
+    const put = (m: ByChannel, f: "sessions" | "orders" | "sales") => {
+      for (const [k, v] of Object.entries(m ?? {})) (out[k] ??= { sessions: 0, orders: 0, sales: 0 })[f] += v ?? 0;
+    };
+    for (const r of list as (Bucket & { sessions_by_channel?: ByChannel; orders_by_channel?: ByChannel; revenue_by_channel?: ByChannel })[]) {
+      put(r.sessions_by_channel, "sessions"); put(r.orders_by_channel, "orders"); put(r.revenue_by_channel, "sales");
+    }
+    return out;
   };
-  const chNow = channelsOf(rows), chThen = c ? channelsOf(cmpRows) : null;
-  const chSales = chNow.reduce((n, x) => n + x.sales, 0), chSalesThen = chThen?.reduce((n, x) => n + x.sales, 0) ?? 0;
+  const TOP_CHANNELS = 6;
+  const byNow = channelsOf(rows), byThen = c ? channelsOf(cmpRows) : null;
+  const total = (m: Record<string, { sales: number }>) => Object.values(m).reduce((n, x) => n + x.sales, 0);
+  const chSales = total(byNow), chSalesThen = byThen ? total(byThen) : 0;
+  const ranked = Object.entries(byNow).sort((x, y) => y[1].sales - x[1].sales || y[1].sessions - x[1].sessions);
+  const tail = ranked.slice(TOP_CHANNELS);
+  const sumOf = (names: string[], m: typeof byNow) => names.reduce((n, k) => ({
+    sessions: n.sessions + (m[k]?.sessions ?? 0), orders: n.orders + (m[k]?.orders ?? 0), sales: n.sales + (m[k]?.sales ?? 0) }), { sessions: 0, orders: 0, sales: 0 });
+  // The tail's comparison is the same sources on the other day, not that day's own tail.
+  const chNow = [
+    ...ranked.slice(0, TOP_CHANNELS).map(([name, x]) => ({ name, ...x, then: byThen?.[name]?.sales ?? 0 })),
+    ...(tail.length ? [{ name: `${tail.length} other sources`, ...sumOf(tail.map(([k]) => k), byNow), then: byThen ? sumOf(tail.map(([k]) => k), byThen).sales : 0 }] : []),
+  ];
   const share = (v: number, of: number) => (of > 0 ? v / of : null);
   const ratio = (x: number | null | undefined, of: number | null | undefined) => (x != null && of ? x / of : null);
   const pct2 = (v: number | null) => (v == null ? "—" : `${(v * 100).toFixed(2)}%`);
@@ -278,23 +291,24 @@ export function HourlySection(w: Win) {
             <div className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border-table p-4">
               <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-body-2-medium tabular-nums text-text-secondary">
                 <thead><tr className="text-text-tertiary">
-                  {["Channel", "Sessions", "Orders", "Conversion", "Sales", "Share of sale", ""].map((h, i) => <th key={i} className={`pb-1.5 font-normal ${i ? "ps-4 text-end" : "text-start"}`}>{h}</th>)}
+                  {["utm_source", "Sessions", "Orders", "Conversion", "Sales", "Share of sale", ""].map((h, i) => <th key={i} className={`pb-1.5 font-normal ${i ? "ps-4 text-end" : "text-start"}`}>{h}</th>)}
                 </tr></thead>
                 <tbody>
-                  {chNow.map((x, i) => {
-                    const sh = share(x.sales, chSales), shThen = chThen ? share(chThen[i].sales, chSalesThen) : null, d = change(sh, shThen, "up", true);
+                  {chNow.map((x) => {
+                    const sh = share(x.sales, chSales), shThen = byThen && chSalesThen ? share(x.then, chSalesThen) : null, d = change(sh, shThen, "up", true);
                     return (
                       <tr key={x.name} className="border-t border-separator-border">
                         <td className="py-1.5 text-start text-text-primary">{x.name}</td>
                         <td className="ps-4 text-end">{num(x.sessions)}</td>
-                        <td className="ps-4 text-end">{x.orders == null ? "—" : num(x.orders)}</td>
-                        <td className="ps-4 text-end">{x.orders == null ? "—" : pct2(ratio(x.orders, x.sessions))}</td>
+                        <td className="ps-4 text-end">{num(x.orders)}</td>
+                        <td className="ps-4 text-end">{pct2(ratio(x.orders, x.sessions))}</td>
                         <td className="ps-4 text-end">{inr(x.sales)}</td>
                         <td className="ps-4 text-end">{sh == null ? "—" : pct(sh)}</td>
                         <td className="w-px ps-2 text-end">{d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}</td>
                       </tr>
                     );
                   })}
+                  {!chNow.length && <tr className="border-t border-separator-border"><td colSpan={7} className="py-1.5 text-start text-text-tertiary">No breakdown by source is stored for these hours yet.</td></tr>}
                   <tr className="border-t border-separator-border text-text-primary">
                     <td className="py-1.5 text-start">Attributed sales</td><td /><td /><td /><td className="ps-4 text-end">{inr(chSales)}</td><td className="ps-4 text-end">100%</td><td />
                   </tr>
@@ -316,7 +330,7 @@ export function HourlySection(w: Win) {
                   })}
                 </tbody>
               </table></div>
-              <p className="mt-auto text-caption-1-medium text-text-tertiary">Channel sales go by each order&apos;s last-click source, so they add up to attributed sales, not to Total sales. Orders by channel are counted for Meta and for direct only.</p>
+              <p className="mt-auto text-caption-1-medium text-text-tertiary">Each order counts under its last-click utm_source, so sales add up to attributed sales, not to Total sales. meta and google include every spelling of each (facebook, ig, yt_ads and the like).</p>
             </div>
           </div>
         </Block>

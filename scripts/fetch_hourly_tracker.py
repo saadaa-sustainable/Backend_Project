@@ -120,6 +120,10 @@ CREATE TABLE IF NOT EXISTS {TABLE} (
     sessions_with_cart      integer,
     -- Meta spend of the hour by ad account name; sums to meta_spend.
     meta_spend_by_account   jsonb,
+    -- Sessions, orders and sales per channel_label(utm_source).
+    sessions_by_channel     jsonb,
+    orders_by_channel       jsonb,
+    revenue_by_channel      jsonb,
 
     -- Revenue. `revenue` is ShopifyQL's hour total and is the
     -- authoritative one; the per-channel figures come from the orders
@@ -336,6 +340,9 @@ MIGRATIONS = [
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS sessions_by_source jsonb",
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS sessions_with_cart integer",
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS meta_spend_by_account jsonb",
+    f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS sessions_by_channel jsonb",
+    f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS orders_by_channel jsonb",
+    f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS revenue_by_channel jsonb",
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS orders_paid integer",
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS orders_direct integer",
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS orders_excluded integer",
@@ -384,10 +391,14 @@ MIGRATIONS = [
     f"ALTER TABLE IF EXISTS {TABLE} ADD COLUMN IF NOT EXISTS pnl_cancelled_refunded numeric",
 ]
 
+JSON_COLUMNS = {"sessions_by_source", "meta_spend_by_account",
+                "sessions_by_channel", "orders_by_channel", "revenue_by_channel"}
+
 COLUMNS = [
     "hour", "day_ist", "hour_of_day",
     "sessions", "sessions_paid", "sessions_direct", "sessions_meta", "sessions_google",
     "sessions_by_source", "sessions_with_cart", "meta_spend_by_account",
+    "sessions_by_channel", "orders_by_channel", "revenue_by_channel",
     "revenue", "orders", "revenue_shopifyql",
     "shopify_total_sales", "shopify_returns", "qty_ordered", "basket_mix",
     "shopify_gross_sales", "shopify_discounts", "shopify_shipping",
@@ -489,6 +500,20 @@ def is_direct(src: str | None) -> bool:
 def source_label(src: str) -> str:
     """The key a utm_source is counted under in sessions_by_source."""
     return src.strip().lower()
+
+
+def channel_label(src: str | None) -> str:
+    """The row a utm_source is shown under in the tracker's channel table.
+
+    Every spelling of Meta is one row and every spelling of Google is
+    one row, by the same tests the meta / google columns use, so the
+    table agrees with them. Anything else keeps its own utm_source.
+    """
+    if is_meta(src):
+        return "meta"
+    if is_google(src):
+        return "google"
+    return "(direct)" if is_direct(src) else source_label(src)
 
 
 def is_excluded_order(cancelled_at: str | None, tags: list[str] | None) -> bool:
@@ -944,7 +969,8 @@ async def fetch_sessions(client, store, day: date) -> dict[datetime, dict]:
         src, n = row.get("utm_source"), int(float(row.get("sessions") or 0))
         b = out.setdefault(hour, dict(sessions=0, sessions_paid=0, sessions_direct=0,
                                       sessions_meta=0, sessions_google=0,
-                                      sessions_by_source={}, sessions_with_cart=0))
+                                      sessions_by_source={}, sessions_by_channel={},
+                                      sessions_with_cart=0))
         b["sessions_with_cart"] += int(float(row.get("sessions_with_cart_additions") or 0))
         # Null and the literal strings Shopify uses for "no source" all
         # mean the same thing to a reader, so they collapse to one key
@@ -953,6 +979,8 @@ async def fetch_sessions(client, store, day: date) -> dict[datetime, dict]:
         # and META/Meta/meta are one source, not three.
         label = "(direct)" if is_direct(src) else source_label(src)
         b["sessions_by_source"][label] = b["sessions_by_source"].get(label, 0) + n
+        ch = channel_label(src)
+        b["sessions_by_channel"][ch] = b["sessions_by_channel"].get(ch, 0) + n
         b["sessions"] += n
         if is_direct(src):
             b["sessions_direct"] += n
@@ -1256,6 +1284,7 @@ async def fetch_orders(client, store, day: date,
             b = out.setdefault(hour, dict(revenue=0.0, orders=0, revenue_meta=0.0,
                                           revenue_google=0.0, revenue_paid=0.0,
                                           orders_meta=0, orders_paid=0, orders_direct=0,
+                                          orders_by_channel={}, revenue_by_channel={},
                                           orders_excluded=0, revenue_excluded=0.0,
                                           new_customers=0, new_customer_revenue=0.0,
                                           pnl_sales=0.0, pnl_orders=0, pnl_qty=0,
@@ -1356,6 +1385,9 @@ async def fetch_orders(client, store, day: date,
 
             b["revenue"] += price
             b["orders"] += 1
+            ch = channel_label(src)
+            b["orders_by_channel"][ch] = b["orders_by_channel"].get(ch, 0) + 1
+            b["revenue_by_channel"][ch] = round(b["revenue_by_channel"].get(ch, 0.0) + price, 2)
             if is_meta(src):
                 b["revenue_meta"] += price
                 b["orders_meta"] += 1
@@ -1840,7 +1872,7 @@ def write(rows: list[dict], coin_rows: list[dict] | None = None) -> int:
     import psycopg2.extras  # noqa: PLC0415
 
     tuples = [
-        tuple(json.dumps(r.get(c)) if c in ("sessions_by_source", "meta_spend_by_account") and r.get(c) is not None
+        tuple(json.dumps(r.get(c)) if c in JSON_COLUMNS and r.get(c) is not None
               else r.get(c) for c in COLUMNS)
         for r in rows
     ]
