@@ -13196,14 +13196,22 @@ roll AS (
          sum(i.ncp)         AS ncp,
          sum(i.ftewv)       AS ftewv,
          sum(i.purchases)   AS purchases,
-         sum(i.reach)       AS reach,
+         -- People counted once across the asset's ads, from Meta
+         -- (scripts/fetch_asset_reach.py). Used only while it covers
+         -- exactly the ads in this rollup; a date filter or a new ad
+         -- falls back to the ads' reach added up, which reads high.
+         CASE WHEN max(ar.ads) = count(*) FILTER (WHERE i.impressions > 0)
+              THEN max(ar.reach) ELSE sum(i.reach) END AS reach,
          -- First click is judged on the ads that HAVE first-click orders
          -- only: revenue and spend from the same ads, and fc_ads says how
          -- many of the asset's ads that is.
          count(*)          FILTER (WHERE i.fc_orders > 0) AS fc_ads,
          sum(i.fc_revenue) FILTER (WHERE i.fc_orders > 0) AS fc_revenue,
          sum(i.spend)      FILTER (WHERE i.fc_orders > 0) AS fc_spend
-    FROM it i GROUP BY i.asset_id
+    FROM it i
+    LEFT JOIN (SELECT asset_id, sum(ads) AS ads, sum(reach) AS reach
+                 FROM public.asset_reach GROUP BY asset_id) ar ON ar.asset_id = i.asset_id
+   GROUP BY i.asset_id
 ),
 prev AS (
   -- The SAME preview source Creative Testing reads (_CT_ASSET_DATES):
@@ -13340,9 +13348,9 @@ class AssetAnalysisRow(BaseModel):
     purchases: float
     roas: float | None
     cost_per_ncp: float | None
-    #: Lifetime impressions / reach, both summed over the asset's ads. A
-    #: person reached by two of its ads counts twice, so this reads a
-    #: little LOW against a true de-duplicated frequency.
+    #: Lifetime impressions over the asset's de-duplicated reach: a person
+    #: who saw several of its ads counts once. Falls back to the ads'
+    #: reach added up (which reads LOW) where Meta's figure is missing.
     frequency: float | None = None
     #: Ads with at least one first-click order -- the only ads the
     #: first-click ROAS is built from (their revenue over their spend).
@@ -13436,6 +13444,9 @@ class AssetIteration(BaseModel):
 class AssetIterationsResponse(BaseModel):
     asset_id: str
     iterations: list[AssetIteration]
+    #: The asset's de-duplicated reach, or None where it does not cover
+    #: exactly these ads -- the reader then adds the ads' own reach.
+    reach: float | None = None
 
 
 def _asset_params(
@@ -13634,6 +13645,9 @@ async def get_asset_iterations(
              m.reach, m.fc_revenue, m.fc_orders,
              m.thruplays, m.three_sec_plays, m.outbound_clicks, m.post_engagements,
              atc.add_to_cart, atc.atc_spend, atc.daily_outbound_clicks, atc.daily_impressions,
+             -- The asset's de-duplicated reach, the same on every row.
+             (SELECT sum(ar.reach) FROM public.asset_reach ar WHERE ar.asset_id = m.asset_id) AS asset_reach,
+             (SELECT sum(ar.ads)   FROM public.asset_reach ar WHERE ar.asset_id = m.asset_id) AS asset_reach_ads,
              aps.shopify_orders, aps.shopify_revenue, aps.shopify_roas, aps.gold_refreshed_at,
              row_number() OVER (ORDER BY m.ad_created_date ASC NULLS LAST, m.ad_id) AS iter_no
         FROM public.ad_asset_map m
@@ -13655,7 +13669,9 @@ async def get_asset_iterations(
     """
     res = await session.execute(text(sql), {"asset_id": asset_id})
     out: list[AssetIteration] = []
+    stored: dict[str, object] = {}
     for r in res.mappings():
+        stored = {"reach": r.get("asset_reach"), "reach_ads": r.get("asset_reach_ads")}
         spend = float(r["spend"] or 0)
         conv = float(r["conv_value"] or 0)
         out.append(AssetIteration(
@@ -13677,7 +13693,11 @@ async def get_asset_iterations(
             add_to_cart=r["add_to_cart"], atc_spend=r["atc_spend"],
             daily_outbound_clicks=r["daily_outbound_clicks"], daily_impressions=r["daily_impressions"],
         ))
-    return AssetIterationsResponse(asset_id=asset_id, iterations=out)
+    delivered = sum(1 for ad in out if ad.impressions > 0)
+    return AssetIterationsResponse(
+        asset_id=asset_id, iterations=out,
+        reach=float(stored["reach"]) if stored.get("reach") and stored.get("reach_ads") == delivered else None,
+    )
 
 
 # ----------------------------------------------------------------------

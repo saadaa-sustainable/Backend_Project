@@ -410,7 +410,7 @@ export function AssetAnalysis() {
           </select>
         </FilterCell>
       </FilterRule>
-      <p className="text-[12px] text-text-secondary">Active assets have at least one active mapped ad, including older iterations and zero-spend ads. Ad created filters launch dates; metrics describe the selected ads’ lifetime. Current result is the newest ad’s verdict; switch to Overall result to judge all of an asset’s ads combined by the same rules. Product is taken from the asset’s ads. Frequency is lifetime impressions over reach. 1st-click ROAS uses only the ads that have first-click orders (their revenue over their spend); 1st-click ads shows how many of the asset’s ads that is.</p>
+      <p className="text-[12px] text-text-secondary">Active assets have at least one active mapped ad, including older iterations and zero-spend ads. Ad created filters launch dates; metrics describe the selected ads’ lifetime. Current result is the newest ad’s verdict; switch to Overall result to judge all of an asset’s ads combined by the same rules. Product is taken from the asset’s ads. Frequency is lifetime impressions over de-duplicated reach: a person who saw several of the asset’s ads counts once. 1st-click ROAS uses only the ads that have first-click orders (their revenue over their spend); 1st-click ads shows how many of the asset’s ads that is.</p>
 
       {error && (
         <div role="alert" className="border border-error-mid bg-error-bg p-3 text-sm text-error-text">{error}</div>

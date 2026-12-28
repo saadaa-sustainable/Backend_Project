@@ -475,6 +475,10 @@ PHASE_SILVER = [
     # how an asset can be reached, never what assets exist.
     ("asset_id_recovery",     ["scripts/recover_asset_ids.py"],              600),
     ("ad_asset_map",          ["scripts/refresh_ad_asset_map.py"],           600),
+    # Each asset's de-duplicated reach, one Meta call per asset that is
+    # still running. Needs the map above. Asset Analysis falls back to
+    # the summed reach for any asset this did not measure.
+    ("asset_reach",           ["scripts/fetch_asset_reach.py"],             1800),
     # 900 -> 3600 (2026-09-04). refresh_shopify_silver.py TRUNCATEs and
     # re-INSERTs all EIGHT silver tables from ~4.9M bronze rows every
     # run -- sessions 1.37M, inventory 1.38M, customers 984k, orders
