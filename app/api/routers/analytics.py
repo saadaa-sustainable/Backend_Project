@@ -3490,8 +3490,8 @@ async def get_google_campaign_roas(
         "  SELECT matched_campaign_id AS cid, COUNT(*) AS n, COALESCE(SUM(total_price), 0) AS sales"
         "    FROM shopify_order_attribution"
         "   WHERE utm_source ILIKE '%google%' AND matched_campaign_id IS NOT NULL"
-        "     AND (CAST(:from_date AS date) IS NULL OR created_at >= CAST(:from_date AS date))"
-        "     AND (CAST(:to_date AS date) IS NULL OR created_at < (CAST(:to_date AS date) + 1))"
+        "     AND (CAST(:from_date AS date) IS NULL OR created_at >= (CAST(:from_date AS date)::timestamp AT TIME ZONE 'Asia/Kolkata'))"
+        "     AND (CAST(:to_date AS date) IS NULL OR created_at < ((CAST(:to_date AS date) + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'))"
         "   GROUP BY 1) o "
         "LEFT JOIN ("
         "  SELECT campaign_id::text AS cid, SUM(spend) AS spend FROM google_ads_spend_daily"
@@ -3503,7 +3503,10 @@ async def get_google_campaign_roas(
         roas=(float(sales) / float(spend) if spend else None)) for cid, n, sales, spend in rows}
 
 
-@cached_analytics(until_nightly=True)
+# Five minutes, not until the nightly: the hourly run rewrites today's
+# orders, and an until-nightly answer here froze the tiles and the total
+# under the tracker's own five-minute routes.
+@cached_analytics(ttl=300.0)
 async def _last_click_tiles(session: AsyncSession, from_date: date | None, to_date: date | None):
     """The tiles and per-source drill-down for one date window.
 
@@ -3516,10 +3519,10 @@ async def _last_click_tiles(session: AsyncSession, from_date: date | None, to_da
     tile_where: list[str] = []
     tile_params: dict[str, object] = {}
     if from_date:
-        tile_where.append("created_at >= :from_date")
+        tile_where.append("created_at >= (CAST(:from_date AS date)::timestamp AT TIME ZONE 'Asia/Kolkata')")
         tile_params["from_date"] = from_date
     if to_date:
-        tile_where.append("created_at < (CAST(:to_date AS date) + 1)")
+        tile_where.append("created_at < ((CAST(:to_date AS date) + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')")
         tile_params["to_date"] = to_date
     tile_where_sql = f"WHERE {' AND '.join(tile_where)}" if tile_where else ""
 
@@ -3591,7 +3594,7 @@ async def _last_click_tiles(session: AsyncSession, from_date: date | None, to_da
     return channel_counts, tier_summary, tier_by_channel, channel_sources
 
 
-@cached_analytics(until_nightly=True)
+@cached_analytics(ttl=300.0)
 async def _last_click_counts(
     session: AsyncSession, where_sql: str, params: dict[str, object],
     facet_sql: str, facet_params: dict[str, object],
@@ -3656,7 +3659,7 @@ async def get_last_click_utm(
     only_matched: bool = Query(default=False, description="Only rows where has_match=true."),
     only_unmatched: bool = Query(default=False, description="Only rows where has_match=false."),
     search: str | None = Query(default=None, description="Case-insensitive substring over order name, utm_content, utm_term and matched ad name; exact match on matched_ad_id."),
-    from_date: date | None = Query(default=None, description="Only orders with created_at >= this date."),
+    from_date: date | None = Query(default=None, description="Only orders placed on or after this IST day."),
     to_date: date | None = Query(default=None, description="Only orders with created_at <= this date (inclusive)."),
     sort: Literal["created_at", "total_price", "customer_num_orders"] = Query(default="created_at"),
     limit: int = Query(default=100, ge=1, le=1000),
@@ -3673,9 +3676,9 @@ async def get_last_click_utm(
         k: v for k, v in (("from_date", from_date), ("to_date", to_date)) if v}
     # apply date bounds on the joined row query too
     if from_date:
-        where_clauses.append("soa.created_at >= :from_date")
+        where_clauses.append("soa.created_at >= (CAST(:from_date AS date)::timestamp AT TIME ZONE 'Asia/Kolkata')")
     if to_date:
-        where_clauses.append("soa.created_at < (CAST(:to_date AS date) + 1)")
+        where_clauses.append("soa.created_at < ((CAST(:to_date AS date) + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')")
     if tier:
         where_clauses.append("soa.tier = :tier")
         params["tier"] = tier
@@ -3868,8 +3871,8 @@ _NAME_MISS_SQL = (
     # CAST on the IS NULL side too: asyncpg infers each placeholder's type
     # from its context, and a bare `:p IS NULL` gives it none --
     # "could not determine data type of parameter $1".
-    "     AND (CAST(:from_date AS date) IS NULL OR created_at >= CAST(:from_date AS date)) "
-    "     AND (CAST(:to_date   AS date) IS NULL OR created_at <  (CAST(:to_date AS date) + 1)) "
+    "     AND (CAST(:from_date AS date) IS NULL OR created_at >= (CAST(:from_date AS date)::timestamp AT TIME ZONE 'Asia/Kolkata')) "
+    "     AND (CAST(:to_date   AS date) IS NULL OR created_at <  ((CAST(:to_date AS date) + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')) "
     "   GROUP BY utm_content, utm_term "
     "), universe AS ( "
     "  SELECT COALESCE(al.ad_id, a.ad_id)         AS ad_id, "
@@ -3903,8 +3906,8 @@ _NAME_MISS_SUMMARY_SQL = (
     "         COALESCE(SUM(total_price), 0)::float AS sales "
     "    FROM shopify_order_attribution "
     "   WHERE tier = 'adset_name_miss' "
-    "     AND (CAST(:from_date AS date) IS NULL OR created_at >= CAST(:from_date AS date)) "
-    "     AND (CAST(:to_date   AS date) IS NULL OR created_at <  (CAST(:to_date AS date) + 1)) "
+    "     AND (CAST(:from_date AS date) IS NULL OR created_at >= (CAST(:from_date AS date)::timestamp AT TIME ZONE 'Asia/Kolkata')) "
+    "     AND (CAST(:to_date   AS date) IS NULL OR created_at <  ((CAST(:to_date AS date) + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')) "
     "   GROUP BY utm_content, utm_term "
     "), universe AS ( "
     "  SELECT COALESCE(al.adset_id, a.adset_id) AS adset_id "
