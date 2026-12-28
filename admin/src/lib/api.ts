@@ -1727,6 +1727,11 @@ export interface CpisUtmRow {
   name_matched_nc_roas: number | null;
   active_creative_count: number | null;
   winning_creative_count: number | null;
+  /** The same counts over the distinct assets those ads run. */
+  name_matched_assets?: number | null;
+  utm_matched_assets?: number | null;
+  active_asset_count?: number | null;
+  winning_asset_count?: number | null;
   active_spend_per_day: number | null;
   lc_avg_order_value: number | null;
   lc_avg_qty_per_order: number | null;

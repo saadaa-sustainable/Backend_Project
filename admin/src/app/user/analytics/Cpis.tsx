@@ -365,6 +365,15 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
   // Both columns come from the same /cpis-utm response -- no refetch.
   const [spendMatchMode, setSpendMatchMode] =
     useState<"ad_name" | "utm_id">("utm_id");
+  // Count the matched ads, or the distinct assets those ads run. Same
+  // response either way -- no refetch.
+  const [level, setLevel] = useState<"ad" | "asset">("ad");
+  const byAsset = level === "asset";
+  const matchCount = (row: CpisUtmRow) => spendMatchMode === "ad_name"
+    ? (byAsset ? row.name_matched_assets : row.name_matched_ads)
+    : (byAsset ? row.utm_matched_assets : row.utm_matched_ads);
+  const activeCount = (row: CpisUtmRow) => byAsset ? row.active_asset_count : row.active_creative_count;
+  const winnerCount = (row: CpisUtmRow) => byAsset ? row.winning_asset_count : row.winning_creative_count;
   // Date range picker -- same pattern as Ads Analyse (2026-09-01):
   // a preset <select> plus two <input type="date"> fields always
   // visible. When both dates are filled, the /cpis-utm endpoint hits
@@ -569,8 +578,8 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
       ["Selling Price", row.selling_price], ["COGS", row.cogs], ["Gross Margin %", row.gross_margin_pct],
       ["Contribution", row.contribution_margin], ["LOG & RTN", row.logistics_return],
       ["Variants", row.variant_count], ["In-Stock", row.available_variant_count],
-      [`Match Ads (${byName ? "name" : "id"})`, byName ? row.name_matched_ads : row.utm_matched_ads],
-      ["Active", row.active_creative_count], ["Winners", row.winning_creative_count],
+      [`Match ${byAsset ? "Assets" : "Ads"} (${byName ? "name" : "id"})`, matchCount(row)],
+      [byAsset ? "Active Assets" : "Active", activeCount(row)], [byAsset ? "Winner Assets" : "Winners", winnerCount(row)],
       ...(content ? CONTENT_COLS.map(([h, , k]): [string, unknown] => [h, content[row.master_sku]?.[k]]) : []),
       ["Untested Video", row.untested_video_ct], ["Untested Graphic", row.untested_graphic_ct], ["Untested Influencer", null],
       ["Idle Video", row.tested_idle_video_ct], ["Idle Graphic", row.tested_idle_graphic_ct], ["Idle Influencer", row.tested_idle_influencer_ct],
@@ -620,6 +629,19 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
           "cpis-match", reachable from the ? on this title. It was four
           lines of standing text above the controls, read once. */}
       <SectionHeader title="CPIS" helpId="cpis-match">
+        <div className="flex items-center gap-1.5">
+          <FieldLabel className="!inline">Level</FieldLabel>
+          <Segmented
+            options={[
+              { value: "ad", label: "Ad", title: "The Match, Active and Winners columns count ads." },
+              { value: "asset", label: "Asset",
+                title: "The Match, Active and Winners columns count the distinct assets those ads run. "
+                  + "Several ads of one asset count once. An ad with no mapped asset is not counted." },
+            ]}
+            value={level}
+            onChange={(v) => setLevel(v as typeof level)}
+          />
+        </div>
         {/* Attribution mode selects its own population and cached response. */}
         <div className="flex items-center gap-1.5">
           <FieldLabel className="!inline">Spend</FieldLabel>
@@ -944,18 +966,19 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
                 <th
                   className="border-l border-border-soft px-3 py-3 text-right"
                   title={
-                    spendMatchMode === "ad_name"
+                    (byAsset ? "Distinct assets run by: " : "")
+                    + (spendMatchMode === "ad_name"
                       ? "Ads whose ad_name contains this SKU code (word-boundary regex). Strict."
-                      : "Ads whose id appeared in this SKU's UTM-attributed orders (order.utm_content -> ad_id). Broad."
+                      : "Ads whose id appeared in this SKU's UTM-attributed orders (order.utm_content -> ad_id). Broad.")
                   }
                 >
-                  Match Ads
+                  {byAsset ? "Match Assets" : "Match Ads"}
                   <span className="ml-1 text-[10px] text-text-tertiary">
                     ({spendMatchMode === "ad_name" ? "name" : "id"})
                   </span>
                 </th>
-                <th className="px-3 py-3 text-right" title="Active name-matched ads (ad_effective_status = ACTIVE). Signals how much creative is currently spending on this SKU family.">Active</th>
-                <th className="px-3 py-3 text-right" title="Active ads categorised as Winner or Incremental Winner. Direct signal for 'creative worth scaling right now'.">Winners</th>
+                <th className="px-3 py-3 text-right" title={byAsset ? "Distinct assets with an active name-matched ad." : "Active name-matched ads (ad_effective_status = ACTIVE). Signals how much creative is currently spending on this SKU family."}>{byAsset ? "Active Assets" : "Active"}</th>
+                <th className="px-3 py-3 text-right" title={byAsset ? "Distinct assets with an active ad categorised as Winner or Incremental Winner." : "Active ads categorised as Winner or Incremental Winner. Direct signal for 'creative worth scaling right now'."}>{byAsset ? "Winner Assets" : "Winners"}</th>
                 {/* Untested-asset backlog per media -- lets a merchant see
                     which SKUs have inventory ready to test. Bulk source:
                     the three CTD content register tables. Influencer is
@@ -1234,21 +1257,21 @@ function CpisView({ content }: { content?: Record<string, ContentPipelineSku> })
                   {/* NAME-MATCHED group -- "Match Ads" swaps between
                       name-matched and utm-matched based on toggle. */}
                   <td className="border-l border-border-soft px-3 py-2.5 text-right font-mono text-[12px] text-text-secondary">
-                    {(spendMatchMode === "ad_name" ? row.name_matched_ads : row.utm_matched_ads) ?? "—"}
+                    {matchCount(row) ?? "—"}
                   </td>
                   <td className="px-3 py-2.5 text-right font-mono text-[12px] text-text-primary">
-                    {row.active_creative_count ?? "—"}
+                    {activeCount(row) ?? "—"}
                   </td>
                   <td className="px-3 py-2.5 text-right font-mono text-[12px]">
-                    {row.winning_creative_count !== null ? (
+                    {winnerCount(row) != null ? (
                       <span
                         className={
-                          row.winning_creative_count > 0
+                          (winnerCount(row) ?? 0) > 0
                             ? "text-success-text font-semibold"
                             : "text-text-tertiary"
                         }
                       >
-                        {row.winning_creative_count}
+                        {winnerCount(row)}
                       </span>
                     ) : (
                       "—"
