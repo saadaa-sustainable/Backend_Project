@@ -16867,6 +16867,9 @@ class QuantityResponse(QuantityTotals):
     #: this one has reached. None when there is nothing to compare
     #: against, or when the caller asked for no comparison.
     compare: QuantityTotals | None = None
+    #: The comparison window's own hours, clamped the same way, so the
+    #: table can set each hour against its counterpart.
+    compare_hours: list[QuantityHour] = []
 
 
 _QUANTITY_SQL = """
@@ -17015,8 +17018,9 @@ async def get_quantity(
         raw_base = [r for r in raw_base
                     if r["day_ist"] != newest or r["hour_of_day"] <= latest]
     covered_base = sorted({r["day_ist"] for r in raw_base})
-    cmp_totals = (_quantity_totals(_merge_hours(raw_base), covered_base)
-                  if raw_base else None)
+    base_rows = _merge_hours(raw_base)
+    cmp_totals = _quantity_totals(base_rows, covered_base) if raw_base else None
+    cmp_hours = _quantity_hours(base_rows)[0] if raw_base else []
 
     hours, total_mix = _quantity_hours(rows)
     tot = _quantity_totals(rows, covered)
@@ -17026,12 +17030,12 @@ async def get_quantity(
             hours=[], qty=0, orders=0, qty_per_order=None, sales=0.0, aov=None,
             customers=0, new_customers=0, returning_customers=0,
             returning_rate=None, sales_returning=0.0, sales_first_time=0.0,
-            mix={}, pnl_qty=0, compare=cmp_totals)
+            mix={}, pnl_qty=0, compare=cmp_totals, compare_hours=cmp_hours)
     # The totals stay flat on the response as well as nested, because
     # every existing reader of this endpoint takes them from the top
     # level and a rename would break all of them for no gain.
     return QuantityResponse(
-        hours=hours, compare=cmp_totals,
+        hours=hours, compare=cmp_totals, compare_hours=cmp_hours,
         **tot.model_dump(exclude={"hours"}))
 
 
