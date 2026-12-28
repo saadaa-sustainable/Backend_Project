@@ -3312,6 +3312,8 @@ export interface AssetAnalysisRow {
   current_result: string | null;
   /** The framework's verdict on all the asset's ads combined. */
   overall_result?: string | null;
+  /** The newest ad's verdict, whatever the basis. */
+  newest_result?: string | null;
   /** Master SKUs the asset's ads sell. */
   products?: string[];
   first_win_iter: number | null;
