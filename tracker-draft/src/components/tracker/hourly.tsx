@@ -242,80 +242,81 @@ export function HourlySection(w: Win) {
       )}
       {t && t.sessions != null && (
         <Block title="Funnel and share of sale" note={`Sessions to orders, and where the sales came from${cmpLabel ? ` · against ${cmpLabel}, same hours` : ""}`}>
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
             {/* The taper is the funnel's shape, not a scale: each stage says how much of the one above it kept going. */}
-            <div className="flex min-w-0 flex-col items-center gap-1 rounded-2xl border border-border-table p-4" role="img"
+            <div className="flex min-w-0 flex-col justify-center gap-1 rounded-2xl border border-border-table p-4" role="img"
                  aria-label={funnel.map(([label, k]) => `${label} ${num(t[k])}`).join(", ")}>
               {funnel.map(([label, k, rate, from], i) => {
                 const d = change(t[k], c?.[k], "up"), step = from ? ratio(t[k], t[from]) : null, stepThen = from ? ratio(c?.[k], c?.[from]) : null;
                 const dStep = change(step, stepThen, "up", true);
+                // Each stage starts as wide as the one above it ended, so the sides run in one line.
+                const top = 100 - i * 24, inset = (12 / top) * 100;
                 return (
-                  <div key={k} className="flex w-full flex-col items-center gap-1">
+                  <div key={k} className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-center gap-x-4 gap-y-1">
                     {rate && (
-                      <p className="flex items-center gap-2 text-body-2-medium tabular-nums text-text-secondary">
-                        ↓ {step == null ? "—" : pct(step)} {rate} {dStep && <Chip variant="subtle" color={dStep.color}>{dStep.text}</Chip>}
+                      <p className="col-span-2 grid grid-cols-subgrid items-center text-body-2-medium tabular-nums text-text-secondary">
+                        <span className="text-center">↓ {step == null ? "—" : pct(step)} {rate}</span>
+                        <span>{dStep && <Chip variant="subtle" color={dStep.color}>{dStep.text}</Chip>}</span>
                       </p>
                     )}
-                    <div className={`flex min-h-[72px] flex-col items-center justify-center px-4 py-2 text-white ${["bg-blue-700", "bg-blue-600", "bg-blue-500"][i]}`}
-                         style={{ width: `${100 - i * 22}%`, clipPath: "polygon(0 0, 100% 0, 92% 100%, 8% 100%)" }}>
-                      <span className="text-body-2-medium">{label}</span>
-                      <span className="text-title-2-medium tabular-nums">{t[k] == null ? "—" : num(t[k])}</span>
+                    <div className={`mx-auto flex h-14 flex-col items-center justify-center text-white ${["bg-blue-700", "bg-blue-600", "bg-blue-500"][i]}`}
+                         style={{ width: `${top}%`, clipPath: `polygon(0 0, 100% 0, ${100 - inset}% 100%, ${inset}% 100%)` }}>
+                      <span className="text-caption-1-medium">{label}</span>
+                      <span className="text-headline-medium tabular-nums">{t[k] == null ? "—" : num(t[k])}</span>
                     </div>
-                    <p className="flex items-center gap-2 text-caption-1-medium tabular-nums text-text-tertiary">
-                      {c && <span>{c[k] == null ? "—" : num(c[k])} on {cmpLabel}</span>}
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption-1-medium tabular-nums text-text-tertiary">
                       {d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}
+                      {c && <span>{c[k] == null ? "—" : num(c[k])} on {cmpLabel}</span>}
                     </p>
                   </div>
                 );
               })}
-              <p className="mt-2 text-body-2-medium tabular-nums text-text-secondary">
+              <p className="mt-2 text-center text-body-2-medium tabular-nums text-text-secondary">
                 Sessions to orders {pct2(ratio(t.orders, t.sessions))} · Total sales <span className={TONE.shopify}>{inr(t.revenue)}</span>
               </p>
             </div>
-            <div className="flex min-w-0 flex-col gap-4">
+            <div className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border-table p-4">
               <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-body-2-medium tabular-nums text-text-secondary">
                 <thead><tr className="text-text-tertiary">
-                  {["Channel", "Sessions", "Orders", "Conversion", "Sales", "Share of sale"].map((h, i) => <th key={h} className={`pb-2 font-normal ${i ? "ps-3 text-end" : "text-start"}`}>{h}</th>)}
+                  {["Channel", "Sessions", "Orders", "Conversion", "Sales", "Share of sale", ""].map((h, i) => <th key={i} className={`pb-1.5 font-normal ${i ? "ps-4 text-end" : "text-start"}`}>{h}</th>)}
                 </tr></thead>
                 <tbody>
                   {chNow.map((x, i) => {
                     const sh = share(x.sales, chSales), shThen = chThen ? share(chThen[i].sales, chSalesThen) : null, d = change(sh, shThen, "up", true);
                     return (
                       <tr key={x.name} className="border-t border-separator-border">
-                        <td className="py-2 text-start text-text-primary">{x.name}</td>
-                        <td className="text-end">{num(x.sessions)}</td>
-                        <td className="text-end">{x.orders == null ? "—" : num(x.orders)}</td>
-                        <td className="text-end">{x.orders == null ? "—" : pct2(ratio(x.orders, x.sessions))}</td>
-                        <td className="text-end">{inr(x.sales)}</td>
-                        <td className="text-end"><span className="inline-flex items-center justify-end gap-2">{sh == null ? "—" : pct(sh)} {d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}</span></td>
+                        <td className="py-1.5 text-start text-text-primary">{x.name}</td>
+                        <td className="ps-4 text-end">{num(x.sessions)}</td>
+                        <td className="ps-4 text-end">{x.orders == null ? "—" : num(x.orders)}</td>
+                        <td className="ps-4 text-end">{x.orders == null ? "—" : pct2(ratio(x.orders, x.sessions))}</td>
+                        <td className="ps-4 text-end">{inr(x.sales)}</td>
+                        <td className="ps-4 text-end">{sh == null ? "—" : pct(sh)}</td>
+                        <td className="w-px ps-2 text-end">{d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}</td>
                       </tr>
                     );
                   })}
                   <tr className="border-t border-separator-border text-text-primary">
-                    <td className="py-2 text-start">Attributed sales</td><td /><td /><td /><td className="text-end">{inr(chSales)}</td><td className="text-end">100%</td>
+                    <td className="py-1.5 text-start">Attributed sales</td><td /><td /><td /><td className="ps-4 text-end">{inr(chSales)}</td><td className="ps-4 text-end">100%</td><td />
                   </tr>
-                </tbody>
-              </table></div>
-              {custSales > 0 && (
-                <div className="flex flex-col gap-2">
-                  <p className="text-body-medium text-text-secondary">New and returning customers</p>
-                  {([["New customers", t.new_customer_revenue, c?.new_customer_revenue], ["Returning customers", t.returning_customer_revenue, c?.returning_customer_revenue]] as [string, number | null, number | null | undefined][]).map(([label, v, was]) => {
+                  {custSales > 0 && ([["New customers", t.new_customer_revenue, c?.new_customer_revenue], ["Returning customers", t.returning_customer_revenue, c?.returning_customer_revenue]] as [string, number | null, number | null | undefined][]).map(([label, v, was], i) => {
                     const sh = share(v ?? 0, custSales), d = change(sh, c && custSalesThen ? share(was ?? 0, custSalesThen) : null, "up", true);
                     return (
-                      <div key={label} className="flex flex-col gap-1">
-                        <p className="flex items-center justify-between gap-3 text-body-2-medium tabular-nums text-text-secondary">
-                          <span>{label}</span>
-                          <span className="flex items-center gap-2">{v == null ? "—" : inr(v)} · {sh == null ? "—" : pct(sh)} {d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}</span>
-                        </p>
-                        <div className="h-1.5 overflow-hidden rounded-full bg-background-secondary-default" aria-hidden>
-                          <div className="h-full rounded-full bg-green-700" style={{ width: `${(sh ?? 0) * 100}%` }} />
-                        </div>
-                      </div>
+                      <tr key={label} className={i ? "border-t border-separator-border" : "border-t-4 border-separator-border"}>
+                        <td className="py-1.5 text-start text-text-primary">{label}</td>
+                        <td colSpan={3} className="ps-4">
+                          <div className="h-1.5 overflow-hidden rounded-full bg-background-secondary-default" aria-hidden>
+                            <div className="h-full rounded-full bg-green-700" style={{ width: `${(sh ?? 0) * 100}%` }} />
+                          </div>
+                        </td>
+                        <td className="ps-4 text-end">{v == null ? "—" : inr(v)}</td>
+                        <td className="ps-4 text-end">{sh == null ? "—" : pct(sh)}</td>
+                        <td className="w-px ps-2 text-end">{d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}</td>
+                      </tr>
                     );
                   })}
-                </div>
-              )}
-              <p className="text-caption-1-medium text-text-tertiary">Channel sales go by each order&apos;s last-click source, so they add up to attributed sales, not to Total sales. Orders by channel are counted for Meta and for direct only.</p>
+                </tbody>
+              </table></div>
+              <p className="mt-auto text-caption-1-medium text-text-tertiary">Channel sales go by each order&apos;s last-click source, so they add up to attributed sales, not to Total sales. Orders by channel are counted for Meta and for direct only.</p>
             </div>
           </div>
         </Block>
