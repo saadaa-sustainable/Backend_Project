@@ -20,6 +20,7 @@ export type Tab =
   | "blended-mer"
   | "creative-testing"
   | "asset-analysis"
+  | "asset-reporting"
   | "ads-analyse"
   | "last-click-utm"
   | "first-click"
@@ -53,7 +54,7 @@ export const GROUPS: Group[] = [
   { key: "overview", label: "Overview",
     // Hourly Tracker leads because it is the section the page opens on.
     tabs: ["hourly-tracker", "hourly-landing", "landing-by-ads", "dashboard", "monthly-report", "live-pnl", "comparative", "blended-mer"] },
-  { key: "creative", label: "Creative", tabs: ["creative-testing", "asset-analysis", "untested-assets", "campaign-tracker", "instagram"] },
+  { key: "creative", label: "Creative", tabs: ["creative-testing", "asset-analysis", "asset-reporting", "untested-assets", "campaign-tracker", "instagram"] },
   { key: "attribution", label: "Attribution", tabs: ["last-click-utm", "first-click", "customer-journey", "landing-page"] },
   { key: "product", label: "Product", tabs: ["ads-analyse", "cpis", "cpis-v2", "meta-hypothesis"] },
   { key: "explore", label: "Explore", tabs: ["shopify-analytics", "shopify-explorer", "meta-explorer"] },

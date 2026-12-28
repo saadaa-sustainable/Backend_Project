@@ -13396,6 +13396,17 @@ class AssetIteration(BaseModel):
     #: None where no order has this ad as its first click.
     fc_revenue: float | None = None
     fc_orders: int | None = None
+    #: Raw counts behind the benchmark scorecard (Asset Reporting).
+    thruplays: float | None = None
+    three_sec_plays: float | None = None
+    outbound_clicks: float | None = None
+    post_engagements: float | None = None
+    add_to_cart: float | None = None
+    #: Spend over the same days `add_to_cart` covers.
+    atc_spend: float | None = None
+    #: Outbound clicks and impressions over the daily table's days.
+    daily_outbound_clicks: float | None = None
+    daily_impressions: float | None = None
 
 
 class AssetIterationsResponse(BaseModel):
@@ -13452,6 +13463,11 @@ async def get_asset_analysis(
                     "Lanes, result counts and `only` all follow it.",
     ),
     product: str | None = Query(default=None, description="Master SKU: assets with an ad selling it."),
+    result: str | None = Query(
+        default=None,
+        description="Comma-separated results (on the requested basis) to list. "
+                    "Narrows `rows` and `total` only, so `result_counts` keeps every result's size.",
+    ),
     sort: Literal["spend", "roas", "iterations", "last_tested", "ncp"] = Query(default="spend"),
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
@@ -13469,10 +13485,12 @@ async def get_asset_analysis(
       {_ASSET_ROLLUP}
       SELECT * FROM laned
        WHERE {_ASSET_WHERE} AND (CAST(:lane AS text) IS NULL OR lane = CAST(:lane AS text))
+         AND (CAST(:result AS text) IS NULL
+              OR current_result = ANY(string_to_array(CAST(:result AS text), ',')))
        ORDER BY {sort_sql}, asset_id
        LIMIT :limit OFFSET :offset
     """
-    res = await session.execute(text(rows_sql), {**params, "lane": lane, "limit": limit, "offset": offset})
+    res = await session.execute(text(rows_sql), {**params, "lane": lane, "result": result, "limit": limit, "offset": offset})
     rows: list[AssetAnalysisRow] = []
     for r in res.mappings():
         spend = float(r["spend"] or 0)
@@ -13550,7 +13568,8 @@ async def get_asset_analysis(
 
     return AssetAnalysisResponse(
         rows=rows,
-        total=lane_counts.get(lane, 0) if lane else total,
+        total=(sum(c.count for k, c in result_counts.items() if k in result.split(",")) if result
+               else lane_counts.get(lane, 0) if lane else total),
         totals=AssetAnalysisTotals(
             assets=total, ever_won=ever_won, won_then_fell=won_fell,
             spend=spend_t, conv_value=conv_t, ncp=ncp_t,
@@ -13589,11 +13608,24 @@ async def get_asset_iterations(
              COALESCE(m.conv_value, 0) AS conv_value, COALESCE(m.ncp_count, 0) AS ncp,
              m.purchases, m.ftewv_count AS ftewv, m.link_clicks, m.match_source, m.name_conflict,
              m.reach, m.fc_revenue, m.fc_orders,
+             m.thruplays, m.three_sec_plays, m.outbound_clicks, m.post_engagements,
+             atc.add_to_cart, atc.atc_spend, atc.daily_outbound_clicks, atc.daily_impressions,
              aps.shopify_orders, aps.shopify_revenue, aps.shopify_roas, aps.gold_refreshed_at,
              row_number() OVER (ORDER BY m.ad_created_date ASC NULLS LAST, m.ad_id) AS iter_no
         FROM public.ad_asset_map m
         LEFT JOIN public.ad_lifecycle al ON al.ad_id = m.ad_id
         LEFT JOIN public.ad_performance_summary aps ON aps.ad_id = m.ad_id
+        -- Add to cart is not on the map, and the map's outbound clicks
+        -- are far short of the daily ones. The daily table starts later
+        -- than some ads, so its own spend and impressions go with them:
+        -- each rate must divide like by like. One index scan per ad, one
+        -- asset only.
+        LEFT JOIN LATERAL (
+          SELECT sum(d.add_to_cart) AS add_to_cart, sum(d.spend) AS atc_spend,
+                 sum(d.outbound_clicks) AS daily_outbound_clicks,
+                 sum(d.impressions) AS daily_impressions
+            FROM public.insights_daily_by_ad d WHERE d.ad_id = m.ad_id
+        ) atc ON true
        WHERE m.asset_id = :asset_id
        ORDER BY iter_no
     """
@@ -13616,6 +13648,10 @@ async def get_asset_iterations(
             shopify_roas=r["shopify_roas"], gold_refreshed_at=r["gold_refreshed_at"],
             match_source=r["match_source"], name_conflict=r["name_conflict"],
             reach=r["reach"], fc_revenue=r["fc_revenue"], fc_orders=r["fc_orders"],
+            thruplays=r["thruplays"], three_sec_plays=r["three_sec_plays"],
+            outbound_clicks=r["outbound_clicks"], post_engagements=r["post_engagements"],
+            add_to_cart=r["add_to_cart"], atc_spend=r["atc_spend"],
+            daily_outbound_clicks=r["daily_outbound_clicks"], daily_impressions=r["daily_impressions"],
         ))
     return AssetIterationsResponse(asset_id=asset_id, iterations=out)
 

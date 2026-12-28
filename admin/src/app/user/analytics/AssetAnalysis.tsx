@@ -128,7 +128,7 @@ const LANE_RULE: Record<string, string> = {
 
 /* ── the card ─────────────────────────────────────────────────── */
 
-function AssetCard({
+export function AssetCard({
   r, onOpen, showPreview = false,
 }: { r: AssetAnalysisRow; onOpen: () => void; showPreview?: boolean }) {
   const winnerNow = r.current_result === "Winner" || r.current_result === "Incremental Winner";

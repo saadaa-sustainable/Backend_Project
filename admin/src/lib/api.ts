@@ -3377,6 +3377,8 @@ export interface AssetAnalysisParams {
   basis?: "current" | "overall";
   /** Master SKU. */
   product?: string;
+  /** Comma-separated results to list; counts keep every result's size. */
+  result?: string;
   search?: string;
   only?: "ever_won" | "won_fell" | "never";
   sort?: "spend" | "roas" | "iterations" | "last_tested" | "ncp";
@@ -3424,6 +3426,17 @@ export interface AssetIteration {
   /** Null where no order has this ad as its first click. */
   fc_revenue?: number | null;
   fc_orders?: number | null;
+  /** Raw counts behind the benchmark scorecard. */
+  thruplays?: number | null;
+  three_sec_plays?: number | null;
+  outbound_clicks?: number | null;
+  post_engagements?: number | null;
+  add_to_cart?: number | null;
+  /** Spend over the same days add_to_cart covers. */
+  atc_spend?: number | null;
+  /** Outbound clicks and impressions over the daily data's days. */
+  daily_outbound_clicks?: number | null;
+  daily_impressions?: number | null;
 }
 
 export function fetchAssetIterations(
