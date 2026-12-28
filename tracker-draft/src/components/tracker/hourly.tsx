@@ -165,6 +165,43 @@ export function HourlySection(w: Win) {
   const acctSpend = (a: Rec) => Object.values((a.today ?? {}) as Record<string, Rec>).reduce((s, c) => s + (c.spend ?? 0), 0);
   const audAccounts = Object.entries((aud?.accounts ?? {}) as Record<string, Rec>).sort((a, b) => acctSpend(b[1]) - acctSpend(a[1]));
   const audTotal = audSegs.reduce((n, [, o]) => n + (o.spend || 0), 0);
+  // Funnel and share of sale. The channel figures exist per hour only, so they are added up here;
+  // the comparison takes the same hours of its day, as the tiles above do.
+  const hoursIn = new Set(rows.map((r) => r.hour_of_day));
+  const cmpRows = (data?.compare_rows ?? []).filter((r) => hoursIn.has(r.hour_of_day));
+  // One row per utm_source; the ingest has already folded Meta's and Google's spellings into one each.
+  type ByChannel = Record<string, number> | null | undefined;
+  const channelsOf = (list: Bucket[]) => {
+    const out: Record<string, { sessions: number; orders: number; sales: number }> = {};
+    const put = (m: ByChannel, f: "sessions" | "orders" | "sales") => {
+      for (const [k, v] of Object.entries(m ?? {})) (out[k] ??= { sessions: 0, orders: 0, sales: 0 })[f] += v ?? 0;
+    };
+    for (const r of list as (Bucket & { sessions_by_channel?: ByChannel; orders_by_channel?: ByChannel; revenue_by_channel?: ByChannel })[]) {
+      put(r.sessions_by_channel, "sessions"); put(r.orders_by_channel, "orders"); put(r.revenue_by_channel, "sales");
+    }
+    return out;
+  };
+  const TOP_CHANNELS = 6;
+  const byNow = channelsOf(rows), byThen = c ? channelsOf(cmpRows) : null;
+  const total = (m: Record<string, { sales: number }>) => Object.values(m).reduce((n, x) => n + x.sales, 0);
+  const chSales = total(byNow), chSalesThen = byThen ? total(byThen) : 0;
+  const ranked = Object.entries(byNow).sort((x, y) => y[1].sales - x[1].sales || y[1].sessions - x[1].sessions);
+  const tail = ranked.slice(TOP_CHANNELS);
+  const sumOf = (names: string[], m: typeof byNow) => names.reduce((n, k) => ({
+    sessions: n.sessions + (m[k]?.sessions ?? 0), orders: n.orders + (m[k]?.orders ?? 0), sales: n.sales + (m[k]?.sales ?? 0) }), { sessions: 0, orders: 0, sales: 0 });
+  // The tail's comparison is the same sources on the other day, not that day's own tail.
+  const chNow = [
+    ...ranked.slice(0, TOP_CHANNELS).map(([name, x]) => ({ name, ...x, then: byThen?.[name]?.sales ?? 0 })),
+    ...(tail.length ? [{ name: `${tail.length} other sources`, ...sumOf(tail.map(([k]) => k), byNow), then: byThen ? sumOf(tail.map(([k]) => k), byThen).sales : 0 }] : []),
+  ];
+  const share = (v: number, of: number) => (of > 0 ? v / of : null);
+  const ratio = (x: number | null | undefined, of: number | null | undefined) => (x != null && of ? x / of : null);
+  const pct2 = (v: number | null) => (v == null ? "—" : `${(v * 100).toFixed(2)}%`);
+  const funnel: [label: string, key: string, rate: string | null, from: string | null][] = [
+    ["Sessions", "sessions", null, null], ["Added to cart", "sessions_with_cart", "of sessions", "sessions"], ["Orders", "orders", "of carts", "sessions_with_cart"],
+  ];
+  const custSales = (t?.new_customer_revenue ?? 0) + (t?.returning_customer_revenue ?? 0);
+  const custSalesThen = (c?.new_customer_revenue ?? 0) + (c?.returning_customer_revenue ?? 0);
   // One card per ad account: its audience types added together. Spend comes from the hourly
   // rows, so it has the comparison day's same hours to be measured against.
   const sumSpan = (span: Record<string, Rec> | undefined) => Object.values(span ?? {}).reduce(
@@ -221,6 +258,88 @@ export function HourlySection(w: Win) {
             label, tone: tone(k), value: t[k] == null ? "—" : format(t[k]), delta: change(t[k], c?.[k], good, points),
             note: c ? (c[k] == null ? "—" : format(c[k])) : undefined,
           }))} />
+        </Block>
+      )}
+      {t && t.sessions != null && (
+        <Block title="Funnel and share of sale" note={`Sessions to orders, and where the sales came from${cmpLabel ? ` · against ${cmpLabel}, same hours` : ""}`}>
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+            {/* The taper is the funnel's shape, not a scale: each stage says how much of the one above it kept going. */}
+            <div className="flex min-w-0 flex-col justify-center gap-1 rounded-2xl border border-border-table p-4" role="img"
+                 aria-label={funnel.map(([label, k]) => `${label} ${num(t[k])}`).join(", ")}>
+              {funnel.map(([label, k, rate, from], i) => {
+                const d = change(t[k], c?.[k], "up"), step = from ? ratio(t[k], t[from]) : null, stepThen = from ? ratio(c?.[k], c?.[from]) : null;
+                const dStep = change(step, stepThen, "up", true);
+                // Each stage starts as wide as the one above it ended, so the sides run in one line.
+                const top = 100 - i * 24, inset = (12 / top) * 100;
+                return (
+                  <div key={k} className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-center gap-x-4 gap-y-1">
+                    {rate && (
+                      <p className="col-span-2 grid grid-cols-subgrid items-center text-body-2-medium tabular-nums text-text-secondary">
+                        <span className="text-center">↓ {step == null ? "—" : pct(step)} {rate}</span>
+                        <span>{dStep && <Chip variant="subtle" color={dStep.color}>{dStep.text}</Chip>}</span>
+                      </p>
+                    )}
+                    <div className={`mx-auto flex h-14 flex-col items-center justify-center text-white ${["bg-blue-700", "bg-blue-600", "bg-blue-500"][i]}`}
+                         style={{ width: `${top}%`, clipPath: `polygon(0 0, 100% 0, ${100 - inset}% 100%, ${inset}% 100%)` }}>
+                      <span className="text-caption-1-medium">{label}</span>
+                      <span className="text-headline-medium tabular-nums">{t[k] == null ? "—" : num(t[k])}</span>
+                    </div>
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption-1-medium tabular-nums text-text-tertiary">
+                      {d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}
+                      {c && <span>{c[k] == null ? "—" : num(c[k])} on {cmpLabel}</span>}
+                    </p>
+                  </div>
+                );
+              })}
+              <p className="mt-2 text-center text-body-2-medium tabular-nums text-text-secondary">
+                Sessions to orders {pct2(ratio(t.orders, t.sessions))} · Total sales <span className={TONE.shopify}>{inr(t.revenue)}</span>
+              </p>
+            </div>
+            <div className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border-table p-4">
+              <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-body-2-medium tabular-nums text-text-secondary">
+                <thead><tr className="text-text-tertiary">
+                  {["utm_source", "Sessions", "Orders", "Conversion", "Sales", "Share of sale", ""].map((h, i) => <th key={i} className={`pb-1.5 font-normal ${i ? "ps-4 text-end" : "text-start"}`}>{h}</th>)}
+                </tr></thead>
+                <tbody>
+                  {chNow.map((x) => {
+                    const sh = share(x.sales, chSales), shThen = byThen && chSalesThen ? share(x.then, chSalesThen) : null, d = change(sh, shThen, "up", true);
+                    return (
+                      <tr key={x.name} className="border-t border-separator-border">
+                        <td className="py-1.5 text-start text-text-primary">{x.name}</td>
+                        <td className="ps-4 text-end">{num(x.sessions)}</td>
+                        <td className="ps-4 text-end">{num(x.orders)}</td>
+                        <td className="ps-4 text-end">{pct2(ratio(x.orders, x.sessions))}</td>
+                        <td className="ps-4 text-end">{inr(x.sales)}</td>
+                        <td className="ps-4 text-end">{sh == null ? "—" : pct(sh)}</td>
+                        <td className="w-px ps-2 text-end">{d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}</td>
+                      </tr>
+                    );
+                  })}
+                  {!chNow.length && <tr className="border-t border-separator-border"><td colSpan={7} className="py-1.5 text-start text-text-tertiary">No breakdown by source is stored for these hours yet.</td></tr>}
+                  <tr className="border-t border-separator-border text-text-primary">
+                    <td className="py-1.5 text-start">Attributed sales</td><td /><td /><td /><td className="ps-4 text-end">{inr(chSales)}</td><td className="ps-4 text-end">100%</td><td />
+                  </tr>
+                  {custSales > 0 && ([["New customers", t.new_customer_revenue, c?.new_customer_revenue], ["Returning customers", t.returning_customer_revenue, c?.returning_customer_revenue]] as [string, number | null, number | null | undefined][]).map(([label, v, was], i) => {
+                    const sh = share(v ?? 0, custSales), d = change(sh, c && custSalesThen ? share(was ?? 0, custSalesThen) : null, "up", true);
+                    return (
+                      <tr key={label} className={i ? "border-t border-separator-border" : "border-t-4 border-separator-border"}>
+                        <td className="py-1.5 text-start text-text-primary">{label}</td>
+                        <td colSpan={3} className="ps-4">
+                          <div className="h-1.5 overflow-hidden rounded-full bg-background-secondary-default" aria-hidden>
+                            <div className="h-full rounded-full bg-green-700" style={{ width: `${(sh ?? 0) * 100}%` }} />
+                          </div>
+                        </td>
+                        <td className="ps-4 text-end">{v == null ? "—" : inr(v)}</td>
+                        <td className="ps-4 text-end">{sh == null ? "—" : pct(sh)}</td>
+                        <td className="w-px ps-2 text-end">{d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table></div>
+              <p className="mt-auto text-caption-1-medium text-text-tertiary">Each order counts under its last-click utm_source, so sales add up to attributed sales, not to Total sales. meta and google include every spelling of each (facebook, ig, yt_ads and the like).</p>
+            </div>
+          </div>
         </Block>
       )}
       {audTotal > 0 && (

@@ -14390,8 +14390,13 @@ SELECT hour, day_ist, hour_of_day,
        ql_sales_returning AS returning_customer_revenue,
        meta_spend, meta_impressions, kwikchat_spend,
        google_spend, google_spend_as_of,
-       ga4_sessions, ga4_revenue, ga4_active_users
-  FROM public.hourly_campaign_tracker
+       ga4_sessions, ga4_revenue, ga4_active_users,
+       -- Read through the row's JSON so the query still answers in the
+       -- gap between this code deploying and the hourly job adding them.
+       to_jsonb(t) -> 'sessions_by_channel' AS sessions_by_channel,
+       to_jsonb(t) -> 'orders_by_channel'   AS orders_by_channel,
+       to_jsonb(t) -> 'revenue_by_channel'  AS revenue_by_channel
+  FROM public.hourly_campaign_tracker t
  WHERE day_ist = ANY(:days)
  ORDER BY hour
 """
@@ -14441,6 +14446,11 @@ class HourlyRow(BaseModel):
     atc_rate: float | None = None
     #: Meta ad account name -> spend; sums to meta_spend.
     meta_spend_by_account: dict[str, float] | None = None
+    #: Channel (meta, google, (direct), else the utm_source itself) ->
+    #: sessions, orders and sales. None for hours stored before they were kept.
+    sessions_by_channel: dict[str, int] | None = None
+    orders_by_channel: dict[str, int] | None = None
+    revenue_by_channel: dict[str, float] | None = None
     #: Summed from order totals -- the same basis the Overview divides
     #: by, so the channel figures below reconcile to it exactly.
     revenue: float | None
@@ -14858,8 +14868,9 @@ class HourlyTrackerResponse(BaseModel):
 
 #: Columns that are not quantities and must not be summed when several
 #: days are folded onto one hour-of-day.
-_HOUR_KEYS = {"hour", "day_ist", "hour_of_day", "sessions_by_source", "meta_spend_by_account",
-              "google_spend_as_of"}
+_BY_KEY = ("sessions_by_source", "meta_spend_by_account",
+           "sessions_by_channel", "orders_by_channel", "revenue_by_channel")
+_HOUR_KEYS = {"hour", "day_ist", "hour_of_day", "google_spend_as_of", *_BY_KEY}
 
 
 def _day_span(start: date, end: date, cap: int = 120) -> list[date]:
@@ -14931,10 +14942,8 @@ def _merge_hours(rows: list[dict]) -> list[dict]:
         for k in ("hour", "day_ist"):
             if k in r:
                 acc[k] = r[k]
-        acc["sessions_by_source"] = _add(acc.get("sessions_by_source"),
-                                         r.get("sessions_by_source"))
-        acc["meta_spend_by_account"] = _add(acc.get("meta_spend_by_account"),
-                                            r.get("meta_spend_by_account"))
+        for k in _BY_KEY:
+            acc[k] = _add(acc.get(k), r.get(k))
         # The oldest export wins: it is the one that bounds how much of
         # the window Google spend can honestly describe.
         a, b = acc.get("google_spend_as_of"), r.get("google_spend_as_of")
