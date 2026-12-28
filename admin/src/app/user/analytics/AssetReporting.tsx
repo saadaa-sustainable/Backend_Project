@@ -126,9 +126,9 @@ export function AssetReporting() {
           const on = r.key === picked;
           return (
             <button key={r.key} type="button" role="tab" aria-selected={on} onClick={() => setPicked(r.key)}
-              className={`overflow-hidden border bg-bg-white text-left transition-colors hover:border-text-tertiary focus-visible:outline-2 focus-visible:outline-text-primary ${
+              className={`flex flex-col overflow-hidden border bg-bg-white text-left transition-colors hover:border-text-tertiary focus-visible:outline-2 focus-visible:outline-text-primary ${
                 on ? "border-text-primary" : "border-border-primary"}`}>
-              <div style={{ height: 3, backgroundColor: r.ink }} />
+              <div className="w-full shrink-0" style={{ height: 3, backgroundColor: r.ink }} />
               <div className="px-3 py-2.5">
                 <div className="text-[10px] font-semibold uppercase leading-[1.35] tracking-[0.07em] text-text-tertiary">{r.name}</div>
                 <div className="mt-1 text-[24px] font-medium leading-none tabular-nums text-text-primary">{show(r.key === "all" ? add(...ALL) : n(r.key))}</div>
