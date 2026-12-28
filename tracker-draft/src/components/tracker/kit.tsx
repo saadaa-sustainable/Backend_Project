@@ -20,11 +20,14 @@ export function Kpis({ items }: { items: Kpi[] }) {
       {items.map((k) => (
         <section key={k.label} className="-mb-px -me-px flex min-w-0 flex-col gap-0.5 border-b border-e border-separator-border p-4">
           <p className="truncate text-body-medium text-text-secondary">{k.label}</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <p className={cx("text-title-2-medium whitespace-nowrap tabular-nums", k.tone ?? "text-text-primary")}>{k.value}</p>
-            {k.delta && <Chip variant="bold" color={k.delta.color}>{k.delta.text}</Chip>}
-          </div>
-          {k.note && <p className="text-body-2-medium text-text-tertiary tabular-nums">{k.note}</p>}
+          <p className={cx("text-title-2-medium whitespace-nowrap tabular-nums", k.tone ?? "text-text-primary")}>{k.value}</p>
+          {/* The change sits under the figure, so a long figure cannot push it onto a line of its own in one cell only. */}
+          {(k.delta || k.note) && (
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-body-2-medium text-text-tertiary tabular-nums">
+              {k.delta && <Chip variant="bold" color={k.delta.color}>{k.delta.text}</Chip>}
+              {k.note}
+            </p>
+          )}
         </section>
       ))}
     </div>

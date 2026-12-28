@@ -267,13 +267,15 @@ export function OffersSection(w: P) {
   const cw = d ? cmpWin({ ...w, from: null }, d.day) : null;
   const c = useApi(cw ? `tracker/offers?day=${cw.day}` : null, w.tick).data;
   const prev = c ? ((c.days as Rec[])[c.days.length - 1] ?? {}) : null, live = isLive(w, d?.day);
-  const on = cw ? `on ${nice(cw.day)}` : "", note = c ? cmpNote(cw && { ...cw, from: null }, live) : null;
+  const on = cw ? `on ${nice(cw.day)}` : "";
+  // The picker can sit on a day whose orders are not all in yet; say which day is on screen.
+  const note = [!w.day && d ? `Showing ${nice(d.day)}, the latest day with all its orders loaded.` : null, c ? cmpNote(cw && { ...cw, from: null }, live) : null].filter(Boolean).join(" ") || null;
   const rate = (r: Rec | null, a: string, b: string, plus = false) => (r ? ratio(r[a], r[b] + (plus ? r[a] : 0)) : null);
   return (
     <Loaded state={s}>
       {d && <>
         <Kpis items={[
-          { label: `Sales · ${last.day ? nice(last.day) : ""}`, value: inr(last.sales), ...versus(last.sales, prev?.sales, inr, on, !live) },
+          { label: "Sales", value: inr(last.sales), ...versus(last.sales, prev?.sales, inr, on, !live) },
           { label: "Orders", value: num(last.orders), ...versus(last.orders, prev?.orders, num, on, !live) },
           { label: "Discount given", value: inr(last.given), ...versus(last.given, prev?.given, inr, on, !live) },
           { label: "Discount rate", value: pct(rate(last, "given", "sales", true)), ...versus(rate(last, "given", "sales", true), rate(prev, "given", "sales", true), pct, on) },
