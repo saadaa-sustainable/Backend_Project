@@ -162,7 +162,7 @@ export function LandingPagesSection(w: P) {
   // The tables have no hourly rows to cut, so on a running day only their rates are judged.
   const fair = !isLive(w), by = (list: Rec[] | undefined, k: string) => new Map((list ?? []).map((r) => [r[k] ?? "", r]));
   const wasPage = by(c?.pages, "landing_page_path"), wasSrc = by(c?.sources, "source");
-  const vs = (m: Map<unknown, Rec>, id: string, k: string, format: (v: number) => string, ok = fair) => (r: Rec) => <Vs now={r[k]} then={m.get(r[id] ?? "")?.[k]} format={format} fair={ok} />;
+  const vs = (m: Map<unknown, Rec>, id: string, k: string, format: (v: number) => string, ok = fair) => function cell(r: Rec) { return <Vs now={r[k]} then={m.get(r[id] ?? "")?.[k]} format={format} fair={ok} />; };
   return (
     <Loaded state={s}>
       {d && <>
@@ -223,7 +223,7 @@ export function LandingAdsSection(w: P) {
   const note = c ? `${cmpNote(cw, live, sameHours)}${sameHours ? " The three sales figures and the tables show that day in full, so their counts carry no change." : ""}` : null;
   const by = (list: Rec[] | undefined, k: string) => new Map((list ?? []).map((r) => [r[k] ?? "", r]));
   const wasAd = by(c?.ads, "ad_id"), wasPage = by(c?.pages, "landing_page_path");
-  const vs = (m: Map<unknown, Rec>, id: string, k: string, format: (v: number) => string, ok = !live) => (r: Rec) => <Vs now={r[k]} then={m.get(r[id] ?? "")?.[k]} format={format} fair={ok} />;
+  const vs = (m: Map<unknown, Rec>, id: string, k: string, format: (v: number) => string, ok = !live) => function cell(r: Rec) { return <Vs now={r[k]} then={m.get(r[id] ?? "")?.[k]} format={format} fair={ok} />; };
   return (
     <Loaded state={s}>
       {d && <>
