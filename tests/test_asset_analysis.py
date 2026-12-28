@@ -92,7 +92,9 @@ def empty_asset_results():
     totals.mappings.return_value.all.return_value = []
     accounts = MagicMock()
     accounts.all.return_value = [("Account",)]
-    return [rows, totals, mapped_result([]), accounts]
+    products = MagicMock()
+    products.all.return_value = []
+    return [rows, totals, mapped_result([]), accounts, products]
 
 
 async def test_active_status_is_shared_by_rows_kpis_and_cache_and_supports_pagination(client, session):
@@ -107,11 +109,11 @@ async def test_active_status_is_shared_by_rows_kpis_and_cache_and_supports_pagin
     assert row_params["limit"] == 1000
     assert row_params["offset"] == 0
     await client.get("/admin/analytics/asset-analysis", params={"status": "active", "account_name": "Account", "limit": 1000})
-    assert session.execute.await_count == 4
+    assert session.execute.await_count == 5
     await client.get("/admin/analytics/asset-analysis", params={"limit": 1000})
-    assert session.execute.call_args_list[4].args[1]["status"] is None
+    assert session.execute.call_args_list[5].args[1]["status"] is None
     await client.get("/admin/analytics/asset-analysis", params={"status": "active", "limit": 1000, "offset": 1000})
-    assert session.execute.call_args_list[8].args[1]["offset"] == 1000
+    assert session.execute.call_args_list[10].args[1]["offset"] == 1000
 
     # Check the SQL grammar and keep status qualification OUTSIDE iteration
     # numbering so older active ads still qualify an asset whose newest ad paused.
@@ -151,3 +153,24 @@ async def test_kpi_median_uses_all_assets_without_double_counting_the_total_row(
     assert data["totals"]["median_iterations"] == 2
     assert data["totals"]["spend"] == 200
     assert sum(data["lane_counts"].values()) == 6
+
+
+async def test_result_narrows_rows_and_total_but_not_the_counts(client, session):
+    results = empty_asset_results()
+    results[2] = mapped_result([
+        dict(current_result="Result Awaited", n=2, spend=10),
+        dict(current_result="Discarded", n=5, spend=20),
+        dict(current_result="Winner", n=3, spend=30),
+    ])
+    session.execute.side_effect = results
+    response = await client.get("/admin/analytics/asset-analysis",
+                                params={"basis": "overall", "result": "Result Awaited,Discarded"})
+    assert response.status_code == 200, response.text
+    row_query, row_params = session.execute.call_args_list[0].args
+    assert row_params["result"] == "Result Awaited,Discarded"
+    assert "string_to_array" in str(row_query)
+    # The counts queries never see the result filter.
+    assert "result" not in session.execute.call_args_list[1].args[1]
+    data = response.json()
+    assert data["total"] == 7
+    assert data["result_counts"]["Winner"]["count"] == 3

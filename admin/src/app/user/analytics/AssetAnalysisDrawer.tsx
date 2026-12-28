@@ -79,7 +79,55 @@ function MappedAd({ ad, assetId, latest }: { ad: AssetIteration; assetId: string
   </article>;
 }
 
-export function AssetAnalysisDrawer({ row, onClose }: { row: AssetAnalysisRow; onClose: () => void }) {
+/** The benchmarks of the Winning Content deck, on all the asset's ads
+ *  combined. A cost range passes at or under its top; ROAS passes at or
+ *  above its bottom. A check with no data (a graphic has no video plays)
+ *  is neither pass nor fail. */
+function Scorecard({ ads }: { ads: AssetIteration[] }) {
+  const t = (key: "spend" | "impressions" | "conv_value" | "reach" | "purchases" | "link_clicks" | "thruplays"
+    | "three_sec_plays" | "post_engagements" | "add_to_cart" | "atc_spend" | "daily_outbound_clicks" | "daily_impressions") =>
+    ads.reduce((n, ad) => n + Number(ad[key] ?? 0), 0);
+  const pct = (n: number | null) => n == null ? "—" : `${n.toFixed(2)}%`;
+  const imp = t("impressions"), spend = t("spend");
+  const check = (group: string, label: string, benchmark: string, value: number | null,
+    show: (n: number | null) => string, pass: (n: number) => boolean) =>
+    ({ group, label, benchmark, shown: show(value), pass: value == null ? null : pass(value) });
+  const checks = [
+    check("Attention", "Hook rate", "≥ 25%", t("three_sec_plays") ? divide(t("three_sec_plays"), imp, 100) : null, pct, (n) => n >= 25),
+    check("Attention", "Hold rate", "≥ 30%", divide(t("thruplays"), t("three_sec_plays"), 100), pct, (n) => n >= 30),
+    check("Attention", "Thruplay rate", "≥ 10%", t("thruplays") ? divide(t("thruplays"), imp, 100) : null, pct, (n) => n >= 10),
+    check("Attention", "Engagement rate", "≥ 5%", divide(t("post_engagements"), imp, 100), pct, (n) => n >= 5),
+    check("Click", "Outbound CTR", "≥ 1.5%", divide(t("daily_outbound_clicks"), t("daily_impressions"), 100), pct, (n) => n >= 1.5),
+    check("Click", "Cost per click", "< ₹10", divide(spend, t("link_clicks")), cost, (n) => n < 10),
+    check("Delivery", "Impressions", "> 50,000", ads.length ? imp : null, number, (n) => n > 50000),
+    check("Delivery", "CPM", "₹150 to ₹250", divide(spend, imp, 1000), cost, (n) => n <= 250),
+    check("Delivery", "Frequency", "< 2", divide(imp, t("reach")), ratio, (n) => n < 2),
+    check("Sales", "Cost per add to cart", "₹80 to ₹100", divide(t("atc_spend"), t("add_to_cart")), cost, (n) => n <= 100),
+    check("Sales", "Cost per purchase", "₹350 to ₹400", divide(spend, t("purchases")), cost, (n) => n <= 400),
+    check("Sales", "ROAS", "3.5x to 6x", divide(t("conv_value"), spend), ratio, (n) => n >= 3.5),
+  ];
+  const judged = checks.filter((c) => c.pass != null);
+  return <section className="mt-5" aria-label="Benchmark scorecard">
+    <div className="flex flex-wrap items-baseline gap-3 border-b border-border-primary pb-2">
+      <h4 className="text-[15px] font-semibold">Benchmark scorecard</h4>
+      <span className="text-[12px] text-text-secondary">{judged.filter((c) => c.pass).length} of {judged.length} checks passed · all ads combined, lifetime</span>
+    </div>
+    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+      {checks.map((c) => <div key={c.label} className="border border-border-primary px-3 py-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] text-text-secondary">{c.group} · {c.label}</span>
+          <span className={`px-1.5 py-0.5 text-[10px] font-semibold uppercase ${c.pass == null ? "bg-bg-muted text-text-secondary"
+            : c.pass ? "bg-success-bg text-success-text" : "bg-error-bg text-error-text"}`}>{c.pass == null ? "No data" : c.pass ? "Pass" : "Fail"}</span>
+        </div>
+        <div className="mt-1 font-mono text-[15px] tabular-nums text-text-primary">{c.shown}</div>
+        <div className="mt-0.5 text-[11px] text-text-tertiary">Benchmark {c.benchmark}</div>
+      </div>)}
+    </div>
+    <p className="mt-2 text-[12px] leading-relaxed text-text-secondary">A cost passes at or under the top of its range; ROAS passes at or above the bottom. Outbound CTR and cost per add to cart use daily data, which starts on 29 Dec 2025. Video checks show No data for an asset with no video plays.</p>
+  </section>;
+}
+
+export function AssetAnalysisDrawer({ row, onClose, scorecard = false }: { row: AssetAnalysisRow; onClose: () => void; scorecard?: boolean }) {
   const [ads, setAds] = useState<AssetIteration[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("all");
@@ -152,6 +200,7 @@ export function AssetAnalysisDrawer({ row, onClose }: { row: AssetAnalysisRow; o
         { label: "First-click ROAS", value: ratio(divide(total(fcAds, "fc_revenue"), total(fcAds, "spend"))) },
         { label: "Ads in first click", value: ads?.length ? `${fcAds.length} of ${ads.length} · ${Math.round(fcAds.length / ads.length * 100)}%` : "—" },
       ]} />
+      {scorecard && ads && <Scorecard ads={ads} />}
       <section className="mt-5" aria-label="Mapped ads" aria-busy={!ads && !error}>
         <div className="flex flex-wrap items-center gap-3 border-b border-border-primary pb-2">
           <h4 className="text-[15px] font-semibold">Mapped ads</h4>

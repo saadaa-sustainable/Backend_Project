@@ -41,6 +41,7 @@ const LivePnlSection = dynamic(() => import("./LivePnlSection").then((m) => m.Li
 const ShopifyAnalytics = dynamic(() => import("./ShopifyAnalytics").then((m) => m.ShopifyAnalytics), { loading: TabLoading });
 const Help = dynamic(() => import("./Help").then((m) => m.Help), { loading: TabLoading });
 const AssetAnalysis = dynamic(() => import("./AssetAnalysis").then((m) => m.AssetAnalysis), { loading: TabLoading });
+const AssetReporting = dynamic(() => import("./AssetReporting").then((m) => m.AssetReporting), { loading: TabLoading });
 
 // Tab and the five groups it hangs under now live in sectionGroups.ts,
 // because the nav, the deep-link handler and the Help section all need
@@ -59,6 +60,7 @@ const TAB_META: Record<Tab, { label: string; render: () => React.ReactNode }> = 
   "blended-mer": { label: "Blended MER", render: () => <BlendedMerSection /> },
   "creative-testing": { label: "Creative Testing", render: () => <CreativeTesting /> },
   "asset-analysis": { label: "Asset Analysis", render: () => <AssetAnalysis /> },
+  "asset-reporting": { label: "Asset Reporting", render: () => <AssetReporting /> },
   "ads-analyse": { label: "Ads Analyse", render: () => <AdsAnalyse /> },
   "last-click-utm": { label: "Last Click UTM", render: () => <LastClickUtm /> },
   // Beside Last Click, deliberately: the pair is the comparison.
