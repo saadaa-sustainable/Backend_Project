@@ -304,6 +304,28 @@ jobs:
           python scripts/ingest_shopify.py --object-types products
           python scripts/refresh_inventory_tracker.py --source live
 
+      # Today's orders into the Last Click UTM tables. The nightly
+      # rebuilds both tables whole; this replaces only the orders that
+      # changed since yesterday, so the tracker's Last Click UTM section
+      # follows the day. --date-start is required: without it the ingest
+      # walks the store's full order history.
+      - name: Refresh Last Click UTM (recent orders)
+        # continue-on-error: the tracker row is already written, and the
+        # section keeps the last hour's reading if this fails.
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_SYNC: ${{ secrets.DATABASE_URL_SYNC }}
+          SHOP_NAME: ${{ secrets.SHOP_NAME }}
+          SHOP_DOMAIN: ${{ secrets.SHOP_DOMAIN }}
+          ADMIN_ACCESS_TOKEN: ${{ secrets.ADMIN_ACCESS_TOKEN }}
+          SHOPIFY_API_VERSION: ${{ secrets.SHOPIFY_API_VERSION }}
+          GOOGLE_ADS_API: ${{ secrets.GOOGLE_ADS_API }}
+          GOOGLE_ADS_OAUTH_TOKEN: ${{ secrets.GOOGLE_ADS_OAUTH_TOKEN }}
+        run: |
+          python scripts/ingest_shopify.py --object-types orders --date-start "$(date -u -d yesterday +%F)"
+          python scripts/refresh_last_click_recent.py
+
       - name: How far behind is it now?
         # The ingest exiting 0 does not prove the row landed, and a
         # tracker that silently stops is indistinguishable from a quiet
