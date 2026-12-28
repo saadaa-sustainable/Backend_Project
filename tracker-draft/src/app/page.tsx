@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { parseDate } from "@internationalized/date";
 import {
-  RiArchiveLine, RiBookOpenLine, RiCoinLine, RiShoppingBag3Line, RiFileLine, RiFlagLine, RiGroupLine, RiLineChartLine, RiMegaphoneLine,
+  RiArchiveLine, RiBookOpenLine, RiCoinLine, RiShoppingBag3Line, RiFileLine, RiFlagLine, RiGroupLine, RiLineChartLine, RiLinksLine, RiMegaphoneLine,
   RiLogoutBoxRLine, RiPriceTag3Line, RiRefreshLine, RiShieldUserLine, RiSideBarFill, RiSideBarLine, RiStackLine, RiTimeLine, RiWalletLine, type RemixiconComponentType,
 } from "@remixicon/react";
 
@@ -19,6 +19,7 @@ import {
 } from "@/components/tracker/sections";
 import { PnlSection } from "@/components/tracker/pnl";
 import { CampaignsSection } from "@/components/tracker/campaigns";
+import { UtmSection } from "@/components/tracker/utm";
 import { AccessGate, AccessSection, signOut } from "@/components/tracker/access";
 import { useAccess, type Me } from "@/lib/auth";
 import { useApi, type Win } from "@/lib/tracker";
@@ -42,6 +43,7 @@ const NAV: { group: string; items: Item[] }[] = [
     { id: "offers", label: "Offers", icon: RiPriceTag3Line, dated: false, render: (p) => <OffersSection {...p} /> },
     { id: "audience", label: "Audience", icon: RiGroupLine, dated: true, render: (p) => <AudienceSection {...p} /> },
     { id: "budget", label: "Budget Board", icon: RiWalletLine, dated: true, render: (p) => <BudgetSection {...p} /> },
+    { id: "utm", label: "Last Click UTM", icon: RiLinksLine, dated: true, render: (p) => <UtmSection {...p} /> },
   ] },
   { group: "Landing pages", items: [
     { id: "pages", label: "By page", icon: RiFileLine, dated: true, render: (p) => <LandingPagesSection {...p} /> },

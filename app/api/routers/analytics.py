@@ -3970,6 +3970,18 @@ async def get_name_misses(
     )
 
 
+# The same three reads for the live tracker, which shows today. The
+# dashboard's copies above are kept until the nightly ends; the hourly
+# run rewrites today's orders (scripts/refresh_last_click_recent.py), so
+# these keep an answer for five minutes instead.
+router.get("/tracker/last-click-utm", response_model=UtmOrderResponse)(
+    cached_analytics(ttl=300.0)(get_last_click_utm.__wrapped__))
+router.get("/tracker/last-click-utm/google-campaign-roas", response_model=dict[str, GoogleCampaignRoas])(
+    cached_analytics(ttl=300.0)(get_google_campaign_roas.__wrapped__))
+router.get("/tracker/last-click-utm/name-misses", response_model=NameMissResponse)(
+    cached_analytics(ttl=300.0)(get_name_misses.__wrapped__))
+
+
 # ----------------------------------------------------------------------
 # Customer Journey -- extends Last Click UTM's ad<->order match
 # (shopify_order_attribution) one hop further: order -> customer, via
