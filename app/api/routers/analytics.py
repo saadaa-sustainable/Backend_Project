@@ -13280,6 +13280,8 @@ class AssetAnalysisRow(BaseModel):
     current_result: str | None
     #: The combined verdict, whatever the basis.
     overall_result: str | None = None
+    #: The newest ad's verdict, whatever the basis.
+    newest_result: str | None = None
     #: Master SKUs the asset's ads sell. Empty where none is tied to one.
     products: list[str] = []
     #: The first iteration that reached winner grade, and when. None when
@@ -13464,7 +13466,7 @@ async def get_asset_analysis(
         rows.append(AssetAnalysisRow(
             asset_id=r["asset_id"], media=r["media"], account_name=r["account_name"],
             lane=r["lane"], current_result=r["current_result"],
-            overall_result=r["overall_result"], products=list(r["products"] or []),
+            overall_result=r["overall_result"], newest_result=r["newest_result"], products=list(r["products"] or []),
             first_win_iter=r["first_win_iter"], first_win_date=r["first_win_date"],
             iterations=int(r["iterations"] or 0), ads=int(r["ads"] or 0),
             latest_ad_name=r["latest_ad_name"],

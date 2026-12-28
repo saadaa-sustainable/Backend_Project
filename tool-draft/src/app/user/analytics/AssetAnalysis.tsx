@@ -42,6 +42,7 @@ import {
   type AssetAnalysisParams,
 } from "@/lib/api";
 import { DateRangePicker } from "@/components/DateRangePicker";
+import { ExportButton } from "@/components/ExportButton";
 import { AssetPreviewCell } from "./AssetPreview";
 import {
   FilterRule, FilterCell, Segmented, filterControlClass,
@@ -317,6 +318,27 @@ export function AssetAnalysis() {
               ]}
               value={view}
               onChange={(v) => setView(v as "board" | "cards" | "table")}
+            />
+            {/* Deliberately three columns: the sheet is the two verdicts
+                per asset, for whatever product and filters are picked. */}
+            <ExportButton
+              rows={(data?.rows ?? []) as unknown as Record<string, unknown>[]}
+              filename={`asset-results${product ? `_${product}` : ""}`}
+              columns={[
+                { key: "asset_id", label: "Asset" },
+                { key: "newest_result", label: "Current result" },
+                { key: "overall_result", label: "Overall result" },
+              ]}
+              disabled={loading || !data?.rows.length}
+              totalRows={data?.total}
+              fetchAll={async () => {
+                const all: Record<string, unknown>[] = [];
+                for (;;) {
+                  const page = await fetchAssetAnalysis({ ...params, limit: 1000, offset: all.length });
+                  all.push(...(page.rows as unknown as Record<string, unknown>[]));
+                  if (!page.rows.length || all.length >= page.total) return all;
+                }
+              }}
             />
             <button type="button" onClick={clearFilters} className="text-[12px] text-text-secondary hover:text-text-primary">Clear filters</button>
             <span className="font-mono text-[11.5px] text-text-tertiary">
