@@ -24,6 +24,19 @@ export function QuantitySection(w: P) {
   const s = useApi(`quantity${winQs(w, { range: true, cmp: true })}`, w.tick);
   const d = s.data, c = (d?.compare ?? {}) as Rec;
   const mix = Object.entries((d?.mix ?? {}) as Record<string, number>);
+  const cMix = (c.mix ?? {}) as Record<string, number>, hasCmp = !!d?.compare;
+  const cHour = new Map(((d?.compare_hours ?? []) as Rec[]).map((r) => [r.hour, r]));
+  // Stacked as on the hourly tracker: the figure, the comparison under it in grey, then the change.
+  const versus = (r: Rec, k: string, format: (v: number) => string) => {
+    const was = cHour.get(r.hour)?.[k], ch = delta(r[k], was);
+    return (
+      <span className="flex flex-col items-end whitespace-nowrap">
+        <span>{r[k] == null ? "—" : format(r[k])}</span>
+        {hasCmp && <span className="text-caption-1-medium text-text-tertiary">{was == null ? "—" : format(was)}</span>}
+        {hasCmp && ch && <span className={`text-caption-1-medium ${ch.color === "lime" ? "text-state-success-text" : ch.color === "rose" ? "text-text-error-primary" : "text-text-tertiary"}`}>{ch.text}</span>}
+      </span>
+    );
+  };
   return (
     <Loaded state={s}>
       {d && <>
@@ -35,24 +48,24 @@ export function QuantitySection(w: P) {
           { label: "New customers", value: num(d.new_customers), delta: delta(d.new_customers, c.new_customers) },
           { label: "Returning rate", value: pct(d.returning_rate), delta: delta(d.returning_rate, c.returning_rate, "none") },
         ]} />
-        <Block title="Units by basket size" note="How many of the day's units came from orders of each size">
+        <Block title="Units by basket size" note={`How many of the day's units came from orders of each size${hasCmp ? ` · against ${nice(c.day)}${c.day_count > 1 ? ` and the ${c.day_count - 1} days before` : ""}, same hours` : ""}`}>
           <div className="grid gap-4 rounded-2xl bg-background-secondary-default p-4 md:grid-cols-2">
             {mix.map(([size, units]) => (
               <Meter key={size} size="sm" label={`${size} ${size === "1" ? "unit" : "units"} per order`} value={d.qty ? (units / d.qty) * 100 : 0}
-                     valueLabel={`${num(units)} units · ${pct(ratio(units, d.qty))}`} />
+                     valueLabel={`${num(units)} units · ${pct(ratio(units, d.qty))}${hasCmp ? ` · was ${num(cMix[size] ?? 0)} · ${pct(ratio(cMix[size] ?? 0, c.qty))}` : ""}`} />
             ))}
           </div>
         </Block>
-        <Block title="Hour by hour">
+        <Block title="Hour by hour" note={hasCmp ? `Under each figure: ${nice(c.day)}, same hour` : undefined}>
           <DataTable label="Quantity by hour" rows={[...(d.hours ?? [])].reverse()} cols={[
             { h: "Hour (IST)", cell: (r) => hh(r.hour) },
-            { h: "Units", cell: (r) => num(r.qty) },
-            { h: "Orders", cell: (r) => num(r.orders) },
-            { h: "Units per order", cell: (r) => (r.qty_per_order == null ? "—" : Number(r.qty_per_order).toFixed(2)) },
-            { h: "Sales", cell: (r) => inr(r.sales) },
-            { h: "AOV", cell: (r) => inr(r.aov) },
-            { h: "New", cell: (r) => num(r.new_customers) },
-            { h: "Returning", cell: (r) => num(r.returning_customers) },
+            { h: "Units", cell: (r) => versus(r, "qty", num) },
+            { h: "Orders", cell: (r) => versus(r, "orders", num) },
+            { h: "Units per order", cell: (r) => versus(r, "qty_per_order", (v) => Number(v).toFixed(2)) },
+            { h: "Sales", cell: (r) => versus(r, "sales", inr) },
+            { h: "AOV", cell: (r) => versus(r, "aov", inr) },
+            { h: "New", cell: (r) => versus(r, "new_customers", num) },
+            { h: "Returning", cell: (r) => versus(r, "returning_customers", num) },
           ]} />
         </Block>
       </>}
