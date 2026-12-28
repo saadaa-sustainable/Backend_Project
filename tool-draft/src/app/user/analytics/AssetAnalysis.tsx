@@ -299,14 +299,21 @@ export function AssetAnalysis() {
       <FilterRule
         actions={
           <div className="flex flex-wrap items-center gap-3">
-            <Segmented
-              options={[
-                { value: "current", label: "Current result", title: "Each asset by the result of its newest ad." },
-                { value: "overall", label: "Overall result", title: "Each asset by all its ads combined, judged by the same rules as a single ad." },
-              ]}
-              value={basis}
-              onChange={(v) => setBasis(v as "current" | "overall")}
-            />
+            {/* Two separate choices, so each gets its own labelled box --
+                side by side and bare they read as one row of five. */}
+            <div className="flex items-center gap-1.5 rounded-md border border-border-primary bg-bg-white py-1 pl-3 pr-1">
+              <span className="text-[12px] text-text-tertiary">Result</span>
+              <Segmented
+                options={[
+                  { value: "current", label: "Current", title: "Each asset by the result of its newest ad." },
+                  { value: "overall", label: "Overall", title: "Each asset by all its ads combined, judged by the same rules as a single ad." },
+                ]}
+                value={basis}
+                onChange={(v) => setBasis(v as "current" | "overall")}
+              />
+            </div>
+            <div className="flex items-center gap-1.5 rounded-md border border-border-primary bg-bg-white py-1 pl-3 pr-1">
+              <span className="text-[12px] text-text-tertiary">View</span>
             <Segmented
               options={[
                 { value: "board", label: "Board", title: "Lanes as a queue: what to work on next." },
@@ -316,6 +323,7 @@ export function AssetAnalysis() {
               value={view}
               onChange={(v) => setView(v as "board" | "cards" | "table")}
             />
+            </div>
             <button type="button" onClick={clearFilters} className="text-[12px] text-text-secondary hover:text-text-primary">Clear filters</button>
             <span className="font-mono text-[11.5px] text-text-tertiary">
               {loading ? "loading…" : `${nf.format(data?.total ?? 0)} assets`}
@@ -347,7 +355,7 @@ export function AssetAnalysis() {
           </select>
         </FilterCell>
         <FilterCell label="Product" htmlFor="aa-product">
-          <select id="aa-product" value={product} onChange={(e) => setProduct(e.target.value)} className={filterControlClass}>
+          <select id="aa-product" value={product} onChange={(e) => setProduct(e.target.value)} className={`${filterControlClass} min-w-[8rem]`}>
             <option value="">All products</option>
             {(data?.products ?? []).map((sku) => <option key={sku} value={sku}>{sku}</option>)}
           </select>
