@@ -7,7 +7,7 @@ import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "@/components/base/table/table";
-import type { Delta, Rec } from "@/lib/tracker";
+import { delta, type Delta, type Rec } from "@/lib/tracker";
 import { cx } from "@/utils/cx";
 
 export type Kpi = { label: string; value: string; delta?: Delta; note?: string; /** Text colour of the figure, e.g. by data source. */ tone?: string };
@@ -31,6 +31,19 @@ export function Kpis({ items }: { items: Kpi[] }) {
         </section>
       ))}
     </div>
+  );
+}
+
+/** A table figure with its comparison under it: what it was, and the change. `fair` false leaves the change off
+ *  (a count still filling up against a finished day). With nothing to compare, it is the plain figure. */
+export function Vs({ now, then, format, fair = true }: { now: number | null | undefined; then: number | null | undefined; format: (v: number) => string; fair?: boolean }) {
+  if (then == null) return <>{format(now as number)}</>;
+  const d = fair ? delta(now, then) : undefined;
+  return (
+    <span className="inline-flex flex-col items-end gap-0.5">
+      <span>{format(now as number)}</span>
+      <span className="inline-flex items-center gap-1 text-caption-1-medium text-text-tertiary">{format(then)}{d && <Chip variant="subtle" color={d.color}>{d.text}</Chip>}</span>
+    </span>
   );
 }
 
