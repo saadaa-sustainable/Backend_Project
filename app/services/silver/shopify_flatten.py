@@ -21,7 +21,7 @@ as the primary key, same as any other object type.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import NamedTuple
 
 from sqlalchemy import text
@@ -236,7 +236,8 @@ def _recent(object_type: str) -> str:
     return f"""
     SELECT DISTINCT ON (source_id) source_id, id
     FROM raw_dump_shopify
-    WHERE object_type = '{object_type}' AND source_id IS NOT NULL AND extracted_at >= :since
+    WHERE object_type = '{object_type}' AND source_id IS NOT NULL
+      AND extracted_at >= :since AND extracted_at < :until
     ORDER BY source_id, extracted_at DESC, id DESC
 """
 
@@ -251,13 +252,16 @@ async def _flatten_recent(session: AsyncSession, object_type: str, table: str, k
     nightly's own with a narrower `latest`, so a column added there
     reaches this path unasked.
     """
-    recent = _recent(object_type)
+    # One fixed window for both statements. An ingest writing bronze while
+    # this runs would otherwise add a row between the DELETE and the INSERT,
+    # and the INSERT would then collide with a row that was never deleted.
+    recent, window = _recent(object_type), {"since": since, "until": datetime.now(timezone.utc)}
     ids = [r[0] for r in await session.execute(
-        text(f"SELECT source_id FROM ({recent}) recent"), {"since": since})]
+        text(f"SELECT source_id FROM ({recent}) recent"), window)]
     if ids:
         await session.execute(text(f"DELETE FROM {table} WHERE {key} = ANY(:ids)"), {"ids": ids})
         await session.execute(text(f"WITH latest AS ({recent})\n"
-                                   + insert_sql[insert_sql.index(f"INSERT INTO {table}"):]), {"since": since})
+                                   + insert_sql[insert_sql.index(f"INSERT INTO {table}"):]), window)
     return ids
 
 
