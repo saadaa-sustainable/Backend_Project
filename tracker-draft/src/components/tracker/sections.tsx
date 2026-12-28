@@ -5,7 +5,7 @@ import { Chip } from "@/components/base/badges/chip";
 import { Meter } from "@/components/base/meter/meter";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { Block, DataTable, Kpis, Loaded, Vs, chipFor } from "@/components/tracker/kit";
-import { cmpNote, cmpWin, delta, hh, inr, isLive, nice, num, pct, ratio, useApi, versus, winLabel, winQs, x2, type Rec, type Win } from "@/lib/tracker";
+import { cmpNote, cmpWin, delta, hh, inr, isLive, istToday, nice, num, pct, ratio, shiftDay, useApi, versus, winLabel, winQs, x2, type Rec, type Win } from "@/lib/tracker";
 
 type P = Win;
 
@@ -281,15 +281,13 @@ export function LandingAdsSection(w: P) {
 /* ---------------------------------------------------------------- Offers */
 
 export function OffersSection(w: P) {
-  // No day picked = the latest day whose orders are all in, which the API chooses.
   const s = useApi(`tracker/offers${winQs(w, {})}`, w.tick);
   const d = s.data, days = (d?.days ?? []) as Rec[], last = days[days.length - 1] ?? {};
   const cw = d ? cmpWin({ ...w, from: null }, d.day) : null;
   const c = useApi(cw ? `tracker/offers?day=${cw.day}` : null, w.tick).data;
   const prev = c ? ((c.days as Rec[])[c.days.length - 1] ?? {}) : null, live = isLive(w, d?.day);
   const on = cw ? `on ${nice(cw.day)}` : "";
-  // The picker can sit on a day whose orders are not all in yet; say which day is on screen.
-  const note = [!w.day && d ? `Showing ${nice(d.day)}, the latest day with all its orders loaded.` : null, c ? cmpNote(cw && { ...cw, from: null }, live) : null].filter(Boolean).join(" ") || null;
+  const note = c ? cmpNote(cw && { ...cw, from: null }, live) : null;
   const codeRow = (r: unknown[]): Rec => ({ code: r[0], orders: r[1], sales: r[2], given: r[3], units: r[4] });
   const wasCode = new Map<unknown, Rec>(((c?.rows ?? []) as unknown[][]).map((r) => [r[0], codeRow(r)]));
   const rate = (r: Rec | null, a: string, b: string, plus = false) => (r ? ratio(r[a], r[b] + (plus ? r[a] : 0)) : null);
@@ -391,25 +389,29 @@ export function AudienceSection(w: P) {
 /* ---------------------------------------------------------- Budget Board */
 
 export function BudgetSection(w: P) {
-  const s = useApi(`tracker/budget${winQs(w, {})}`, w.tick);
+  // A daily board: with no day picked it shows the last finished day, so a budget is read against a whole day's spend.
+  const day = w.day ?? shiftDay(istToday(), -1);
+  const s = useApi(`tracker/budget?day=${day}`, w.tick);
   const rows = (s.data?.rows ?? []) as Rec[];
   const daily = rows.filter((r) => !r.life);
   const sum = (list: Rec[], k: string) => list.reduce((a, r) => a + (Number(r[k]) || 0), 0);
-  const cw = cmpWin({ ...w, from: null }), c = useApi(cw ? `tracker/budget?day=${cw.day}` : null, w.tick).data;
+  const cw = cmpWin({ ...w, day, from: null }), c = useApi(cw ? `tracker/budget?day=${cw.day}` : null, w.tick).data;
   const was = (c?.rows ?? null) as Rec[] | null, wasDaily = was?.filter((r) => !r.life) ?? null;
   const then = (list: Rec[] | null, k: string) => (list ? sum(list, k) : null);
   const key = (r: Rec) => `${r.src}|${r.level}|${r.name}`, wasBy = new Map((was ?? []).map((r) => [key(r), r])), wasRow = (r: Rec) => wasBy.get(key(r));
-  const live = isLive(w), on = cw ? `on ${nice(cw.day)}` : "", note = c ? cmpNote(cw && { ...cw, from: null }, live) : null;
+  const live = isLive({ ...w, day }), on = cw ? `on ${nice(cw.day)}` : "";
+  const note = [w.day ? null : `Showing ${nice(day)}, the last finished day. The board moves on once a day; pick today in the calendar to see it part-way.`,
+    c ? cmpNote(cw && { ...cw, from: null }, live) : null].filter(Boolean).join(" ") || null;
   return (
     <Loaded state={s}>
       {s.data && <>
         <Kpis items={[
           { label: "Daily budget", value: inr(sum(daily, "budget")), delta: delta(sum(daily, "budget"), then(wasDaily, "budget")),
             note: [`${daily.length} with a daily budget`, was && `${inr(then(wasDaily, "budget"))} ${on}`].filter(Boolean).join(" · ") },
-          { label: "Spent so far", value: inr(sum(rows, "spend")), ...versus(sum(rows, "spend"), then(was, "spend"), inr, on, !live) },
+          { label: live ? "Spent so far" : "Spent", value: inr(sum(rows, "spend")), ...versus(sum(rows, "spend"), then(was, "spend"), inr, on, !live) },
           { label: "Budget used", value: pct(ratio(sum(daily, "spend"), sum(daily, "budget"))), ...versus(ratio(sum(daily, "spend"), sum(daily, "budget")), ratio(then(wasDaily, "spend"), then(wasDaily, "budget")), pct, on, !live) },
           { label: "Purchase value", value: inr(sum(rows, "value")), ...versus(sum(rows, "value"), then(was, "value"), inr, on, !live) },
-          { label: "ROAS today", value: x2(ratio(sum(rows, "value"), sum(rows, "spend"))), ...versus(ratio(sum(rows, "value"), sum(rows, "spend")), ratio(then(was, "value"), then(was, "spend")), x2, on) },
+          { label: live ? "ROAS today" : "ROAS · the day", value: x2(ratio(sum(rows, "value"), sum(rows, "spend"))), ...versus(ratio(sum(rows, "value"), sum(rows, "spend")), ratio(then(was, "value"), then(was, "spend")), x2, on) },
           { label: "ROAS · last 7 days", value: x2(ratio(sum(rows, "v7"), sum(rows, "sp7"))), ...versus(ratio(sum(rows, "v7"), sum(rows, "sp7")), ratio(then(was, "v7"), then(was, "sp7")), x2, on) },
         ]} />
         {note && <p className="text-body-2-medium text-text-tertiary">{note}</p>}
@@ -422,7 +424,7 @@ export function BudgetSection(w: P) {
             { h: "Budget", cell: (r) => (r.life ? `${inr(r.budget)} lifetime` : <Vs now={r.budget} then={wasRow(r)?.budget} format={inr} />) },
             { h: "Spent", cell: (r) => <Vs now={r.spend} then={wasRow(r)?.spend} format={inr} fair={!live} /> },
             { h: "Used", cell: (r) => (r.life ? "—" : pct(ratio(r.spend, r.budget), 0)) },
-            { h: "ROAS today", cell: (r) => { const p = wasRow(r); return <Vs now={ratio(r.value, r.spend)} then={p && ratio(p.value, p.spend)} format={x2} />; } },
+            { h: live ? "ROAS today" : "ROAS · the day", cell: (r) => { const p = wasRow(r); return <Vs now={ratio(r.value, r.spend)} then={p && ratio(p.value, p.spend)} format={x2} />; } },
             { h: "Spend · 7 days", cell: (r) => inr(r.sp7) },
             { h: "ROAS · 7 days", cell: (r) => x2(ratio(r.v7, r.sp7)) },
           ]} />

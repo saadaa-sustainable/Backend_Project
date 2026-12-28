@@ -232,32 +232,45 @@ JOIN latest ON latest.id = a.id
 WHERE a.object_type = 'orders'
 """
 
-#: The same SELECT as _ORDERS_INSERT, fed only the bronze rows written
-#: since a moment. Built from that statement rather than copied, so a
-#: column added to the nightly flatten reaches the hourly one unasked.
-_RECENT_ORDERS = """
+def _recent(object_type: str) -> str:
+    return f"""
     SELECT DISTINCT ON (source_id) source_id, id
     FROM raw_dump_shopify
-    WHERE object_type = 'orders' AND source_id IS NOT NULL AND extracted_at >= :since
+    WHERE object_type = '{object_type}' AND source_id IS NOT NULL AND extracted_at >= :since
     ORDER BY source_id, extracted_at DESC, id DESC
 """
-_RECENT_ORDERS_INSERT = (f"WITH latest AS ({_RECENT_ORDERS})\n"
-                         + _ORDERS_INSERT[_ORDERS_INSERT.index("INSERT INTO shopify_orders"):])
+
+
+async def _flatten_recent(session: AsyncSession, object_type: str, table: str, key: str,
+                          insert_sql: str, since) -> list[str]:
+    """Re-flatten the `object_type` rows ingested since `since`; returns their keys.
+
+    The nightly TRUNCATEs and rebuilds the whole table. This is the
+    hourly path: it replaces only the rows whose bronze has moved, in one
+    transaction, so a reader never sees a row missing. The INSERT is the
+    nightly's own with a narrower `latest`, so a column added there
+    reaches this path unasked.
+    """
+    recent = _recent(object_type)
+    ids = [r[0] for r in await session.execute(
+        text(f"SELECT source_id FROM ({recent}) recent"), {"since": since})]
+    if ids:
+        await session.execute(text(f"DELETE FROM {table} WHERE {key} = ANY(:ids)"), {"ids": ids})
+        await session.execute(text(f"WITH latest AS ({recent})\n"
+                                   + insert_sql[insert_sql.index(f"INSERT INTO {table}"):]), {"since": since})
+    return ids
 
 
 async def flatten_recent_orders(session: AsyncSession, since) -> list[str]:
-    """Re-flatten the orders ingested since `since`; returns their ids.
+    return await _flatten_recent(session, "orders", "shopify_orders", "order_id", _ORDERS_INSERT, since)
 
-    The nightly TRUNCATEs and rebuilds all of shopify_orders. This is the
-    hourly path: it replaces only the rows whose bronze has moved, in one
-    transaction, so a reader never sees an order missing.
-    """
-    ids = [r[0] for r in await session.execute(
-        text(f"SELECT source_id FROM ({_RECENT_ORDERS}) recent"), {"since": since})]
-    if ids:
-        await session.execute(text("DELETE FROM shopify_orders WHERE order_id = ANY(:ids)"), {"ids": ids})
-        await session.execute(text(_RECENT_ORDERS_INSERT), {"since": since})
-    return ids
+
+async def flatten_recent_discounts(session: AsyncSession, since) -> list[str]:
+    """Discount rows only ever gain keys here; one that Shopify stops
+    reporting stays until the nightly rebuild drops it."""
+    return await _flatten_recent(session, "discounts", "shopify_discounts", "discount_key",
+                                 _DISCOUNTS_INSERT, since)
+
 
 _CUSTOMERS_DDL = """
 CREATE TABLE IF NOT EXISTS shopify_customers (

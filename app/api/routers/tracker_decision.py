@@ -192,18 +192,14 @@ _ORDER_OFFERS = """
 
 
 @router.get("/offers")
-@cached_analytics(until_nightly=True)
+@cached_analytics(ttl=300.0)
 async def get_tracker_offers(session: SessionDep, day: date | None = Query(default=None)) -> dict:
-    """Offer-wise breakup of one closed day, and seven days of discounting.
+    """Offer-wise breakup of one day, and seven days of discounting.
 
-    Defaults to the latest day whose orders have all been loaded, since
-    discount codes arrive with the nightly order load and not hourly.
+    Defaults to today: the hourly run loads the day's orders and their
+    discount rows, so the day is as current as the last hour.
     """
-    if day is None:
-        last = (await session.execute(text(
-            "SELECT (MAX(created_at) AT TIME ZONE 'Asia/Kolkata')::date FROM public.shopify_orders"
-        ))).scalar()
-        day = (last or _today()) - timedelta(days=1)
+    day = day or _today()
     first = day - timedelta(days=6)
     start = lambda d: datetime(d.year, d.month, d.day, tzinfo=IST)  # noqa: E731
     p = {"lo": start(first), "hi": start(day + timedelta(days=1)), "day": day,

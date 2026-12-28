@@ -308,8 +308,9 @@ jobs:
       # rebuilds both tables whole; this replaces only the orders that
       # changed since yesterday, so the tracker's Last Click UTM section
       # follows the day. --date-start is required: without it the ingest
-      # walks the store's full order history.
-      - name: Refresh Last Click UTM (recent orders)
+      # walks the store's full order history. Discounts ride along for
+      # the tracker's Offers section, which reads them beside the orders.
+      - name: Refresh Last Click UTM and Offers (recent orders)
         # continue-on-error: the tracker row is already written, and the
         # section keeps the last hour's reading if this fails.
         continue-on-error: true
@@ -323,7 +324,7 @@ jobs:
           GOOGLE_ADS_API: ${{ secrets.GOOGLE_ADS_API }}
           GOOGLE_ADS_OAUTH_TOKEN: ${{ secrets.GOOGLE_ADS_OAUTH_TOKEN }}
         run: |
-          python scripts/ingest_shopify.py --object-types orders --date-start "$(date -u -d yesterday +%F)"
+          python scripts/ingest_shopify.py --object-types orders,discounts --date-start "$(date -u -d yesterday +%F)"
           python scripts/refresh_last_click_recent.py
 
       - name: How far behind is it now?
