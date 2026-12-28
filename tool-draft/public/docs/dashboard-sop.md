@@ -46,7 +46,7 @@ The project began on 22 August 2026 and has about 780 commits and over 220 pull 
 | Mid October 2026 | The thirteen sections rebuilt on shared layouts and grouped into five groups; written explanations moved to Help. Asset Analysis, Customer Journey, Comparative Analysis and the Explorers. Google Ads spend added, making Blended MER possible. | Thirteen tabs no longer fitted one row, and MER could not be stated honestly without Google spend. |
 | Late October 2026 | Campaign Tracker. The Hourly Tracker, with its own hourly job. | The team needed to watch a sale day as it happened, not the morning after. |
 | November 2026 | Live P&L. Kwikchat spend and cancellations measured instead of assumed. Answers kept until the next nightly ends. A code clean-up and speed round. Return Prime returns. | Profit by the hour during the sale season, and a dashboard that stays fast under load. |
-| December 2026 | Landing Pages by Ads. First Click at ad set and campaign level. Tracker decision views (Offers, Audience, Budget Board). CPIS v2. Monthly Report. The Google Ads API as the spend source. A rebuilt tracker and a redesign draft of the dashboard on a component library. | Moving from "what happened" to "what to do next", and a more maintainable front end. |
+| December 2026 | Landing Pages by Ads. First Click at ad set and campaign level. Tracker decision views (Offers, Audience, Budget Board). CPIS v2. Monthly Report. The Google Ads API as the spend source. A rebuilt tracker and a redesign draft of the dashboard on a component library. CPIS as its own dashboard. Asset Analysis: an overall result, a product filter, lifetime frequency, first-click ROAS and an export. The live tracker's audience cards split by ad account. The Documentation page: knowledge base, SOP, flowcharts and search. | Moving from "what happened" to "what to do next", and a more maintainable front end. |
 
 ### How the work was done
 
@@ -122,7 +122,7 @@ The build order, in words: Meta and Google rosters, daily insights, ad lifecycle
 4. **Fetch:** orders and sessions from Shopify and spend from Meta are read for the day and written one row per hour. Each run replaces the hour's row. This is the only step that can fail the run.
 5. Missing ad landing links are filled.
 6. Hourly landing page and per-ad tables are refreshed.
-7. Meta audience split and campaign budgets are refreshed.
+7. Meta audience split and campaign budgets are refreshed. The audience split is read for two days, so yesterday settles on every run.
 8. Returns from Return Prime are refreshed.
 9. Live stock is refreshed from Shopify.
 10. A last step reports how far behind the newest hour is.
@@ -221,6 +221,25 @@ Do not mix the two systems: a "Winner" is an ad; "Scale" is an ad set or campaig
 
 An ad named without its asset id therefore makes its creative look untested. Ad naming is part of the data.
 
+### Two results for one asset
+
+| Result | How it is reached |
+| --- | --- |
+| Current | The verdict of the asset's newest ad |
+| Overall | The ad verdict rules of part 9 applied to the totals of all the asset's ads, as if they were one ad |
+
+1. Asset Analysis has a switch between the two. The lanes, the result strip, the "Show" filter and "won then fell" follow it.
+2. On the overall reading, a Winner with a single ad sits in First Time Ad Winners; with several ads, in Retesting Winners.
+3. Overall "Result Awaited" uses the newest ad's creation date.
+4. The overall rule is written out in `_ASSET_ROLLUP` in `app/api/routers/analytics.py`. It repeats the limits in `app/services/silver/ad_lifecycle.py`; change both together.
+
+### What else an asset carries
+
+1. **Products:** the products its ads sell, from `ad_product_map`. The product filter keeps assets with an ad selling that product.
+2. **Frequency:** impressions ÷ reach, summed over its ads. Reach is summed per ad, so a person reached by two ads counts twice.
+3. **First-click ROAS:** from the ads that have first-click orders only, their first-click revenue ÷ their spend, with the count of those ads beside it.
+4. Reach and the first-click figures are columns of `ad_asset_map`, filled by the nightly `ad_asset_map` step. That step runs before the night's orders are refreshed, so the first-click figures trail by one day.
+
 ## 11. CPIS logic
 
 CPIS is the ad spend given to a product divided by the units of that product sold. The hard part is deciding which product each ad's spend belongs to.
@@ -262,6 +281,10 @@ Cost per unit = spend given to the product ÷ units sold. Break-even cost is the
 
 The rules are in `app/services/gold/cpis.py` and `app/services/gold/cpis_value_weighted.py`.
 
+### The export
+
+The CSV export is built in the page (`Cpis.tsx`), one entry per table heading. It writes the table's columns in the table's order as plain numbers, and follows the attribution and match toggles. A column added to the table must be added to that mapping too.
+
 ## 12. Blended MER and customer logic
 
 | Measure | Rule |
@@ -298,6 +321,17 @@ The rules are in `app/services/gold/cpis.py` and `app/services/gold/cpis_value_w
 ### The newest hour
 
 The newest hour of today is still filling. Its change against the comparison day is withheld, and the comparison day is cut to the same hours.
+
+### Meta spend by audience type (live tracker)
+
+1. The hourly job reads Meta spend split by audience type (New, Engaged, Existing customers) into `tracker_meta_audience`, one row per account.
+2. The spend at the top of the tracker comes from a different read: account-level spend by the hour.
+3. Meta keeps adding to a day's spend after midnight. The audience read covers two days, so yesterday is final; the top figure is re-read for 30 days every night.
+4. A small part of Meta spend belongs to no audience type. The cards' note says how much.
+5. Each card lists the ad accounts under its figures: spend, share, today's ROAS and the 7-day ROAS. The list is hidden when there is one account.
+6. Account names come from the backend's `META_ACCOUNT_<N>_NAME` settings; the two main accounts are labelled Women and Men.
+
+The request is `/audience` in `app/api/routers/tracker_decision.py`; the cards are in `tracker-draft/src/components/tracker/hourly.tsx`.
 
 ### The Live P&L statement
 
@@ -380,6 +414,10 @@ This part is the reference for fixing a bug. Find the kind of bug first, then th
 | CPIS spend on the wrong product | `ad_product_map` for the ad; the ad's landing link in `ad_landing_map` | `app/services/gold/cpis.py` |
 | Live tracker page blank | Whether the site's address is in the backend's `EXTRA_APP_ORIGINS` | Whether the pages were pushed to `Live_Tracker_Dashboard` |
 | Assistant or connector fails | [`scripts/check_assistant_provider.py`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/check_assistant_provider.py); the `ASSISTANT_API_*` settings on Render | `app/services/assistant_mcp.py`, `assistant_api_auth.py` |
+| Every workflow fails in seconds, no step runs | The run's annotation: "account is locked due to a billing issue" | An organisation owner fixes billing on GitHub; then run "Hourly Tracker ingest" once and the nightly with "force refresh" |
+| Asset shows a different result than its newest ad | The Current / Overall switch in Asset Analysis | `overall_result` in `_ASSET_ROLLUP`; the limits in `ad_lifecycle.py` |
+| Audience cards do not add up to the top spend | Whether the day is closed; the note under the cards | `tracker_meta_audience` for that day; re-run [`fetch_tracker_meta.py`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/fetch_tracker_meta.py) for the days |
+| Documentation slow, or an edit not showing | Whether the dashboard deployed after the merge | `admin/src/app/user/docs/`; part 19, "Documentation page" |
 | Deploy failed | Render deploy log for the service | The last merge to `master`; `requirements.txt` or `admin/package.json` |
 
 ### Section reference: the code
@@ -397,7 +435,8 @@ Page files are in `admin/src/app/user/analytics/`. Backend functions are in `app
 | Comparative Analysis | `ComparativeAnalysis.tsx` | `get_dashboard_comparative` | `test_dashboard_comparative` |
 | Blended MER | `BlendedMerSection.tsx`, `BlendedMer.tsx`, `MerMonthly.tsx` | `get_dashboard_blended_mer`, `get_dashboard_mer_by_period` | `test_dashboard_blended_mer`, `test_dashboard_mer_by_period` |
 | Creative Testing | `CreativeTesting.tsx` | `get_creative_testing`, `get_creative_testing_ads` | `test_dam_filter` |
-| Asset Analysis | `AssetAnalysis.tsx` | `get_asset_analysis`, `get_asset_iterations` | `test_asset_analysis` |
+| Asset Analysis | `AssetAnalysis.tsx`, `AssetAnalysisDrawer.tsx` | `get_asset_analysis`, `get_asset_iterations` | `test_asset_analysis` |
+| Documentation | `admin/src/app/user/docs/`: `shared.tsx`, `[slug]/page.tsx`, `page.tsx` | None; reads `docs/*.md` when the dashboard is built | None |
 | Untested Assets | `UntestedAssets.tsx` | `get_untested_assets` | `test_untested_loading`, `test_untested_matched_ads` |
 | Campaign Tracker | `CampaignTracker.tsx`, `CampaignAnalysis.tsx` | `get_campaign_tracker`, `get_campaign_analysis` | `test_campaign_analysis` |
 | Instagram | `Instagram.tsx` | `get_instagram_posts` | None found |
@@ -494,6 +533,9 @@ Secrets for the scheduled jobs are stored in GitHub (repository settings, Action
 - **Timings on an idle database mislead.** The same query is many times slower when the dashboard is in use.
 - **Long single statements are dropped** by the connection pooler. Read and write in pieces.
 - **Verify spend against Meta's account-level figures** for the same dates, not an Ads Manager screenshot.
+- **A failed check is not always the code.** When every pull request and every scheduled run fails without starting, look at the GitHub account before the change.
+- **A pull request merged before its last commit is pushed leaves that commit behind.** Check the merge holds every commit; raise a second pull request for what was missed.
+- **The live tracker needs its own push.** A tracker change merged here shows only after the built pages are pushed to `Live_Tracker_Dashboard`.
 - **Some comments and Help articles are out of date.** When the document and the code disagree, the code is right.
 
 ### After the fix
@@ -584,7 +626,7 @@ What it updates: every raw, cleaned and report-ready table the nightly sections 
 5. **Fetch** ([`fetch_hourly_tracker.py`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/fetch_hourly_tracker.py)). The only step that can fail the run.
 6. Fill missing ad landing links ([`fill_ad_landing_map.py --write`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/fill_ad_landing_map.py)).
 7. Refresh hourly landing pages ([`refresh_hourly_landing.py --days 1`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/refresh_hourly_landing.py)).
-8. Refresh Meta audience split and budgets ([`fetch_tracker_meta.py --days 1`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/fetch_tracker_meta.py)).
+8. Refresh Meta audience split and budgets ([`fetch_tracker_meta.py --days 2`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/fetch_tracker_meta.py)).
 9. Refresh returns ([`fetch_return_prime.py --days 7`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/fetch_return_prime.py)).
 10. Refresh inventory ([`ingest_shopify.py --object-types products`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/ingest_shopify.py), then [`refresh_inventory_tracker.py --source live`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/refresh_inventory_tracker.py)).
 11. "How far behind is it now?": reports an error if today has no rows or the newest hour is over two hours old.
@@ -708,6 +750,18 @@ Check: open the backend's `/live` address, then load Ads Analyse on the dashboar
 4. Render starts it with `npm start`.
 
 Check: open the dashboard, hard-reload, and open the section you changed.
+
+### Documentation page
+
+1. The four documents are markdown files in `docs/`. The build copies them into the dashboard (step 3 above).
+2. Each document is turned into a finished page once, during the build, at `/user/docs/<name>`. Opening it does no work on the server.
+3. `/user/docs` itself only runs the search, or sends the reader on to a document. Old links of the form `/user/docs?doc=<name>` still work.
+4. An edit to a document therefore shows only after a merge to `master` and a deploy.
+5. To add a document: put the file in `docs/`, add it to the copy line in `admin/package.json`, and add an entry to `DOCS` in `admin/src/app/user/docs/shared.tsx`.
+6. A flowchart is a fenced block marked `flow`: one box per line; a line starting `(source)`, `(rule)`, `(table)` or `(screen)` sets the box's kind; a line starting `? ` is a question, and the `- label: outcome` lines under it are its answers.
+7. The redesign draft (`tool-draft`) keeps its own copies in `tool-draft/public/docs/`; copy the files there by hand.
+
+Rebuilding a document on every visit took many seconds on the live server and made the page look broken. Keep the documents pre-built.
 
 ### Live tracker deploy
 

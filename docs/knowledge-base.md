@@ -229,7 +229,7 @@ The scripts are in `scripts/`. The SQL each script runs is inside the script, or
 | Fetch | [`fetch_hourly_tracker.py`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/fetch_hourly_tracker.py) | `hourly_campaign_tracker`, `silver_coin_order` |
 | Fill missing ad landing links | [`fill_ad_landing_map.py --write`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/fill_ad_landing_map.py) | `ad_landing_map` |
 | Refresh hourly landing pages | [`refresh_hourly_landing.py --days 1`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/refresh_hourly_landing.py) | `hourly_landing_tracker`, `hourly_ad_tracker`, `landing_store_totals`, `ad_landing_seen` |
-| Refresh Meta audience and budgets | [`fetch_tracker_meta.py --days 1`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/fetch_tracker_meta.py) | `tracker_meta_audience`, `tracker_meta_budget` |
+| Refresh Meta audience and budgets | [`fetch_tracker_meta.py --days 2`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/fetch_tracker_meta.py) | `tracker_meta_audience`, `tracker_meta_budget` |
 | Refresh returns | [`fetch_return_prime.py --days 7`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/fetch_return_prime.py) | `return_prime_requests`, `return_prime_items` |
 | Refresh inventory | [`ingest_shopify.py --object-types products`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/ingest_shopify.py), [`refresh_inventory_tracker.py --source live`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/refresh_inventory_tracker.py) | `inventory_variant_current` |
 
@@ -741,38 +741,53 @@ An asset is in scope when at least one of its ads was created in your dates; the
 
 ### Asset Analysis
 
-- **What it answers:** Each asset's current result beside its first win, so assets that won and then fell are visible.
+- **What it answers:** Each asset's result beside its first win, so assets that won and then fell are visible. The result can be read two ways: by the asset's newest ad, or by all its ads combined.
 - **Open it:** [Asset Analysis](/user/analytics#asset-analysis)
 - **How the data is fetched:** `GET /asset-analysis` (`get_asset_analysis`); one asset's history from `GET /asset-analysis/{asset_id}/iterations` (`get_asset_iterations`). Kept until the next nightly ends.
+- **Filters sent with the request:** `basis` (`current` or `overall`), `product` (a master SKU), plus dates, media, account, status, search and lane.
 - **Queries:** `_ASSET_ROLLUP`, `_ASSET_WHERE`, `_ASSET_RANK`.
-- **Tables read:** `ad_asset_map`, `ad_lifecycle`, `ad_performance_summary`, and the content registers.
-- **How the data is updated:** Nightly. Steps `ad_lifecycle`, `ad_asset_map`, `gold_ad_performance`, `asset_sources`.
+- **Tables read:** `ad_asset_map`, `ad_product_map`, `ad_lifecycle`, `ad_performance_summary`, and the content registers.
+- **How the data is updated:** Nightly. Steps `ad_lifecycle`, `ad_asset_map`, `gold_ad_performance`, `asset_sources`. The `ad_asset_map` step ([`refresh_ad_asset_map.py`](https://github.com/saadaa-sustainable/Backend_Project/blob/master/scripts/refresh_ad_asset_map.py)) also fills each ad's lifetime reach and first-click revenue and orders.
+- **Notes:** The first-click figures trail by one day, because the asset map is built before the night's orders are refreshed.
 
 **How it works**
 
 ```flow
-(table) `ad_asset_map`: every ad with its asset and verdict
+(table) `ad_asset_map`: every ad with its asset, verdict, lifetime reach and first-click orders
+(table) `ad_product_map`: the product each ad sells; an asset's products are the products of its ads
 An asset's ads are numbered from oldest to newest: iteration 1, 2, 3 and so on
 (rule) First win = the first iteration rated Winner or Incremental Winner
-(rule) Current result = the verdict of the newest iteration
+? Which result is the section reading? (the Current / Overall switch)
+- Current: The verdict of the asset's newest ad
+- Overall: The ad verdict rules applied to the totals of all the asset's ads, as if they were one ad
 ? Which lane does the asset go in?
-- Current result is Incremental Winner: Incremental Winners
-- Won on iteration 1: First Time Ad Winners
-- Won on a later iteration: Retesting Winners
-- Never won: Its current result
+- The result is Incremental Winner: Incremental Winners
+- Current reading, won on iteration 1: First Time Ad Winners
+- Current reading, won on a later iteration: Retesting Winners
+- Overall reading, a Winner with a single ad: First Time Ad Winners
+- Overall reading, a Winner with several ads: Retesting Winners
+- Anything else: Its result
 ? Did it win and then fall?
-- It has a first win and its current result is not a winner: Won then fell
+- It has a first win and its result is not a winner: Won then fell
 - Otherwise: Not flagged
-(screen) Lanes of assets; opening one shows every iteration in date order
+(screen) Lanes of assets; opening one shows every iteration in date order. Export writes asset, current result and overall result
 ```
 
 **The rules**
 
 - **Verdict rank**, best first: Incremental Winner, Winner, P0, P1, P2, Result Awaited, Discarded.
+- **Current result** = the newest ad's verdict. **Overall result** = the same four tests and limits an ad is judged on, applied to the asset's summed impressions, spend, revenue, new customer purchases and first-time visitors.
+- **Overall "Result Awaited"** depends on the newest ad's creation date, not the oldest.
+- **An asset with a single ad** has the same current and overall result.
+- **The switch changes everything downstream:** the lanes, the result strip, the "Show" filter and "won then fell" all follow the chosen reading.
+- **Products** are the products the asset's ads sell. The product filter keeps assets with at least one ad selling that product, on either reading.
+- **Frequency** = impressions ÷ reach, summed over the asset's ads. A person reached by two ads of one asset is counted twice, so it reads slightly low.
+- **First-click ROAS** uses only the ads that have first-click orders: their first-click revenue ÷ their spend. **First-click ads** says how many of the asset's ads that is, as a count and a share.
 - **With dates chosen**, only ads created in those dates are numbered, so "iteration 1" means the first inside the period.
 - **Active** means the asset has at least one ad currently running.
 - **ROAS** = Meta's purchase value ÷ spend, over the asset's ads. **Cost per new customer** = spend ÷ new customer purchases.
-- **The iterations view** ignores the dates and always shows the asset's full history.
+- **The iterations view** ignores the dates and always shows the asset's full history. Each ad shows its own frequency, first-click ROAS and first-click orders.
+- **Export** has three columns only: asset, current result, overall result. It follows the filters, and "all rows" writes every matching asset, not only those loaded on screen.
 
 ### Untested Assets
 
@@ -1131,6 +1146,7 @@ Last-click ROAS is worked out for the last 3 days and the last 7 days of data
 - **"Ads that name it" spend** counts an ad for every product it sold, so it double-counts across products. Never add it up.
 - **Reconciliation strip:** Meta's total spend against the spend placed on products. The gap is split into ads we do not know, ads that brought no order, and timing lag.
 - **Ads to tag by hand** lists spending ads with no product, largest spend first.
+- **Export** writes the table's columns only, in the table's order and under its headings, as plain numbers. It follows the attribution and match toggles. "In-Stock" is the in-stock variant count alone, and "Spend Trend" is its percentage change, blank for rows that were never on screen.
 
 ### CPIS v2
 
@@ -1348,6 +1364,9 @@ Rows are grouped, sorted by the first measure, and cut at 1,000
 | A section is slow or times out | A heavy job is running on the database | Run heavy scripts outside working hours |
 | GA4 columns are blank | The Google credential expired | Renew it and update the GitHub secret |
 | A new creative is missing | Its ad name lacks the asset id, or the register copy failed | Check the ad name and the `asset_sources` step |
+| Every scheduled job fails within seconds and no step runs | GitHub has locked the account over billing | An organisation owner settles it under Settings, Billing and plans; then run the hourly job once by hand and the nightly with "force refresh" |
+| The live tracker's audience cards add up to less than the spend at the top | A small part of Meta spend belongs to no audience type; today's two reads are also minutes apart | Read the note under the cards; compare a closed day, not today |
+| An edit to a document does not show in Documentation | Documents are built when the dashboard deploys | Merge the edit to `master` and wait for the deploy |
 
 Compare ad spend against Meta's account-level figures for the exact same dates, not against an Ads Manager screenshot.
 
@@ -1378,7 +1397,7 @@ Compare ad spend against Meta's account-level figures for the exact same dates, 
 | Page | What it is for |
 | --- | --- |
 | [Assistant](/user/assistant) | Ask questions of the same data in plain language |
-| [Documentation](/user/docs) | This knowledge base, the Claude connector guide and the First Click guide |
+| [Documentation](/user/docs) | This knowledge base, the SOP, the Claude connector guide and the First Click guide, with a search across all four |
 | [Help](/user/analytics#help) | Short articles on definitions, attribution and freshness; each section's "?" opens its article |
 | `/fetch` | Start an ingest by hand; rebuild three CPIS tables |
 | `/cron` | Scheduler and sync status |
