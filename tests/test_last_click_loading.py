@@ -216,7 +216,8 @@ async def test_last_click_filter_changes_have_separate_cache_entries(client, ses
     if "from_date" in filters:
         assert row_params["from_date"] == date(2026, 9, 18)
         assert row_params["to_date"] == date(2026, 9, 19)
-        assert "soa.created_at >= :from_date" in str(row_query)
+        # The day is an IST day: a bare date would be read as midnight UTC, 05:30 IST.
+        assert "soa.created_at >= (CAST(:from_date AS date)::timestamp AT TIME ZONE 'Asia/Kolkata')" in str(row_query)
     elif "channel" in filters:
         assert "soa.utm_source" in str(row_query)
         assert any(key.startswith("ch_") for key in row_params)
