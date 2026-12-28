@@ -41,6 +41,10 @@ from scripts.dbq import connect  # noqa: E402
 _W = ("7d", "30d", "45d", "90d")
 _MASTER = [f"master_{m}_{w}" for m in ("orders", "units", "doh", "ad_spend",
                                        "cost_per_unit", "cost_per_order", "sell_through") for w in _W]
+# The CPIS section's creative columns (refresh_daily_doq.py CREATIVE).
+_MASTER += [f"master_{m}_{w}" for m in ("match_ads", "idle_video", "idle_graphic", "idle_influencer",
+                                        "req_creatives_week") for w in _W]
+_MASTER += ["master_active_ads", "master_active_winner_ads"]
 # Launch sell-through (from BigQuery, via daily_doq): first 7/15/30 days.
 _MASTER += [f"master_launch_{m}_{w}" for w in ("7d", "15d", "30d")
             for m in ("sales", "received", "str")]

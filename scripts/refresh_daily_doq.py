@@ -57,6 +57,16 @@ from scripts.dbq import connect  # noqa: E402
 IST = timezone(timedelta(hours=5, minutes=30))
 WINDOWS = (7, 30, 45, 90)
 
+#: The creative columns of the CPIS section, per master SKU (see CREATIVE).
+CREATIVE_METRICS = ("match_ads", "idle_video", "idle_graphic", "idle_influencer", "req_creatives_week")
+CREATIVE_DDL = "".join(
+    f"ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_{m}_{n}d integer;\n"
+    for m in CREATIVE_METRICS for n in (7, 30, 45, 90)
+) + "".join(
+    f"ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_{c} integer;\n"
+    for c in ("active_ads", "active_winner_ads"))
+
+
 DDL = """
 CREATE TABLE IF NOT EXISTS public.daily_doq (
     variant_sku     text PRIMARY KEY,
@@ -166,7 +176,7 @@ ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_order_7d n
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_order_30d numeric;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_order_45d numeric;
 ALTER TABLE public.daily_doq ADD COLUMN IF NOT EXISTS master_cost_per_order_90d numeric;
-"""
+""" + CREATIVE_DDL
 
 #: Master SKUs that are the same product under more than one code, from
 #: the merchandising team. A master not listed here is its own family.
@@ -285,6 +295,116 @@ UPDATE public.daily_doq d
          GROUP BY c.master_sku) s
  WHERE d.master_sku = s.master_sku;
 """
+
+#: The creative columns the CPIS section shows per master SKU, with the
+#: same rules as /cpis-utm (app/api/routers/analytics.py), for windows
+#: ending on as_of_date:
+#:   match_ads          ads whose id is on the SKU's UTM-attributed orders
+#:                      in the window (cpis_sku_ad_daily) -- "Match Ads (id)".
+#:   active_ads         ads named for the SKU that are ACTIVE now.
+#:   active_winner_ads  those of them categorised Winner / Incremental Winner.
+#:   idle_video/graphic/influencer
+#:                      assets that have run in an ad named for the SKU but
+#:                      whose ads spent nothing in the window.
+#:   req_creatives_week 1 per Rs 1L of weekly spend on ads named for the SKU.
+#: An ad is "named for" a SKU by the endpoint's name_match rule: the code
+#: bounded by non-alphanumerics with an optional 0-2 letter colour code,
+#: longest SKU of a nested family only. Active counts are as of the run,
+#: not windowed. SKUs CPIS does not know (cpis_sku_context) stay NULL.
+_CW = (7, 30, 45, 90)
+CREATIVE = """
+WITH a AS (SELECT MAX(as_of_date) AS as_of FROM public.daily_doq),
+iw AS (
+  SELECT i.ad_id, %(iw)s
+    FROM public.insights_daily_by_ad i CROSS JOIN a
+   WHERE i.day > a.as_of - 90 AND i.day <= a.as_of
+   GROUP BY i.ad_id
+),
+name_cand AS (
+  SELECT s.master_sku, al.ad_id
+    FROM public.cpis_sku_context s
+    JOIN public.ad_lifecycle al
+      ON al.ad_name ~* ('(^|[^A-Za-z0-9])' || s.master_sku || '[A-Z]?[A-Z]?([^A-Za-z0-9]|$)')
+),
+name_match AS (
+  SELECT c.master_sku, c.ad_id
+    FROM name_cand c
+   WHERE NOT EXISTS (SELECT 1 FROM name_cand o
+                      WHERE o.ad_id = c.ad_id
+                        AND length(o.master_sku) > length(c.master_sku)
+                        AND position(c.master_sku in o.master_sku) > 0)
+),
+name_ads AS (
+  SELECT nm.master_sku,
+         COUNT(DISTINCT al.ad_id) FILTER (WHERE al.ad_effective_status = 'ACTIVE') AS active_ads,
+         COUNT(DISTINCT al.ad_id) FILTER (WHERE al.ad_effective_status = 'ACTIVE'
+                                            AND al.category IN ('Winner', 'Incremental Winner')) AS active_winner_ads,
+         %(name_spend)s
+    FROM name_match nm
+    JOIN public.ad_lifecycle al ON al.ad_id = nm.ad_id
+    LEFT JOIN iw ON iw.ad_id = al.ad_id
+   GROUP BY nm.master_sku
+),
+utm AS (
+  SELECT u.master_sku, %(utm)s
+    FROM public.cpis_sku_ad_daily u CROSS JOIN a
+   WHERE u.day > a.as_of - 90 AND u.day <= a.as_of
+   GROUP BY u.master_sku
+),
+asset_media AS (
+  SELECT asset_id AS aid, 'video'::text AS media FROM public.content_asset_register WHERE asset_id IS NOT NULL
+  UNION ALL
+  SELECT requisition_id, 'video' FROM public.content_iterated_register WHERE requisition_id IS NOT NULL
+  UNION ALL
+  SELECT requisition_id, 'graphic' FROM public.content_graphic_register WHERE requisition_id IS NOT NULL
+  UNION ALL
+  SELECT post_id, 'influencer' FROM public.content_influencer_posts WHERE post_id IS NOT NULL
+),
+asset_spend AS (
+  SELECT am.aid, am.media, %(asset_spend)s
+    FROM asset_media am
+    JOIN public.ad_asset_map map ON map.asset_id = am.aid
+    LEFT JOIN iw ON iw.ad_id = map.ad_id
+   GROUP BY am.aid, am.media
+),
+asset_sku AS (
+  SELECT DISTINCT am.aid, am.media, nm.master_sku
+    FROM asset_media am
+    JOIN public.ad_asset_map map ON map.asset_id = am.aid
+    JOIN name_match nm ON nm.ad_id = map.ad_id
+),
+idle AS (
+  SELECT sk.master_sku, %(idle)s
+    FROM asset_sku sk
+    JOIN asset_spend w ON w.aid = sk.aid AND w.media = sk.media
+   GROUP BY sk.master_sku
+)
+SELECT s.master_sku,
+       COALESCE(na.active_ads, 0)::int AS master_active_ads,
+       COALESCE(na.active_winner_ads, 0)::int AS master_active_winner_ads,
+       %(out)s
+  FROM public.cpis_sku_context s
+  LEFT JOIN name_ads na USING (master_sku)
+  LEFT JOIN utm USING (master_sku)
+  LEFT JOIN idle USING (master_sku)
+""" % {
+    "iw": ", ".join(f"COALESCE(SUM(i.spend) FILTER (WHERE i.day > a.as_of - {n}), 0) AS s{n}" for n in _CW),
+    "name_spend": ", ".join(f"COALESCE(SUM(iw.s{n}), 0) AS spend{n}" for n in _CW),
+    "utm": ", ".join(f"COUNT(DISTINCT u.ad_id) FILTER (WHERE u.day > a.as_of - {n}) AS ads{n}" for n in _CW),
+    "asset_spend": ", ".join(f"COALESCE(SUM(iw.s{n}), 0) AS s{n}" for n in _CW),
+    "idle": ", ".join(f"COUNT(*) FILTER (WHERE sk.media = '{m}' AND w.s{n} = 0) AS {m}{n}"
+                      for m in ("video", "graphic", "influencer") for n in _CW),
+    "out": ",\n       ".join(
+        f"NULLIF(utm.ads{n}, 0)::int AS master_match_ads_{n}d, "
+        + ", ".join(f"COALESCE(idle.{m}{n}, 0)::int AS master_idle_{m}_{n}d" for m in ("video", "graphic", "influencer"))
+        + f", GREATEST(FLOOR(COALESCE(na.spend{n}, 0) * 7.0 / {n} / 100000.0), 0)::int AS master_req_creatives_week_{n}d"
+        for n in _CW),
+}
+CREATIVE_COLS = ["master_active_ads", "master_active_winner_ads",
+                 *[f"master_{m}_{n}d" for n in _CW for m in CREATIVE_METRICS]]
+CREATIVE_UPDATE = "UPDATE public.daily_doq d SET %s FROM (%s) c WHERE d.master_sku = c.master_sku" % (
+    ", ".join(f"{c} = c.{c}" for c in CREATIVE_COLS), CREATIVE)
+
 
 #: A discontinued PRODUCT tags every colour and size of its master SKU,
 #: listed or not; a discontinued COLOUR tags that colour's sizes only.
@@ -441,6 +561,7 @@ def main() -> int:
             page_size=1000)
         cur.execute(TAG)
         cur.execute(SPEND)
+        cur.execute(CREATIVE_UPDATE)
         cur.execute(FAMILY)
         cur.execute(MASTER)
         if launch:
