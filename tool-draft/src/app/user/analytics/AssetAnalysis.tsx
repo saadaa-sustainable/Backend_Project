@@ -148,15 +148,6 @@ function AssetCard({
               RESULT_CHIP[r.current_result ?? ""] ?? "bg-bg-muted text-text-secondary"}`}>
               {r.current_result ?? "—"}
             </span>
-            {r.overall_result && (
-              <span
-                title="All this asset's ads combined, judged by the same rules as a single ad"
-                className={`px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-[0.05em] ${
-                  RESULT_CHIP[r.overall_result] ?? "bg-bg-muted text-text-secondary"}`}
-              >
-                Overall: {r.overall_result}
-              </span>
-            )}
             {/* The win, kept whatever the current result says. */}
             {r.first_win_iter != null && (
               <span
@@ -175,7 +166,7 @@ function AssetCard({
           <div className="font-mono text-[11.5px] leading-[1.4] text-text-secondary break-words">
             {r.latest_ad_name ?? "—"}
           </div>
-          <div className="text-[11px] text-text-tertiary">{r.account_name ?? "—"}</div>
+          <div className="text-[11px] text-text-tertiary">{r.account_name ?? "—"}{r.products?.length ? ` · ${r.products.join(", ")}` : ""}</div>
         </div>
 
         <div className="mt-2.5 grid w-full grid-cols-3 border-t border-border-soft">
@@ -215,6 +206,9 @@ export function AssetAnalysis() {
   const [media, setMedia] = useState<string>("");
   const [account, setAccount] = useState<string>("");
   const [status, setStatus] = useState<"" | "active" | "inactive">("");
+  const [product, setProduct] = useState<string>("");
+  // Which verdict the whole section reads as an asset's result.
+  const [basis, setBasis] = useState<"current" | "overall">("current");
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   const [only, setOnly] = useState<string>("");
@@ -238,9 +232,10 @@ export function AssetAnalysis() {
     from_date: range.from || undefined, to_date: range.to || undefined,
     media: media || undefined, account_name: account || undefined,
     status: status || undefined, search: debounced || undefined,
+    product: product || undefined, basis,
     only: (only || undefined) as AssetAnalysisParams["only"], sort,
     limit: status ? 1000 : 400,
-  }), [range.from, range.to, media, account, status, debounced, only, sort]);
+  }), [range.from, range.to, media, account, status, product, basis, debounced, only, sort]);
   const data = response?.params === params ? response.data : null;
   const error = response?.params === params ? response.error : null;
   const loading = response?.params !== params;
@@ -280,7 +275,7 @@ export function AssetAnalysis() {
 
   function clearFilters() {
     setRange({ from: "", to: "" }); setPreset("lifetime"); setMedia(""); setAccount("");
-    setStatus(""); setSearch(""); setDebounced(""); setOnly(""); setSort("spend");
+    setStatus(""); setProduct(""); setSearch(""); setDebounced(""); setOnly(""); setSort("spend");
   }
 
   const toggleLane = useCallback((k: string) => {
@@ -303,7 +298,17 @@ export function AssetAnalysis() {
     <div className="flex flex-col gap-3">
       <FilterRule
         actions={
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Segmented
+              options={[
+                { value: "current", label: "Current result", title: "Each asset by the result of its newest ad." },
+                { value: "overall", label: "Overall result", title: "Each asset by all its ads combined, judged by the same rules as a single ad." },
+              ]}
+              value={basis}
+              onChange={(v) => setBasis(v as "current" | "overall")}
+            />
+            {/* A hairline, so the two switches do not read as one row of five. */}
+            <span aria-hidden className="h-4 w-px bg-border-primary" />
             <Segmented
               options={[
                 { value: "board", label: "Board", title: "Lanes as a queue: what to work on next." },
@@ -343,6 +348,12 @@ export function AssetAnalysis() {
             {(data?.accounts ?? []).map((a) => <option key={a} value={a}>{a}</option>)}
           </select>
         </FilterCell>
+        <FilterCell label="Product" htmlFor="aa-product">
+          <select id="aa-product" value={product} onChange={(e) => setProduct(e.target.value)} className={`${filterControlClass} min-w-[8rem]`}>
+            <option value="">All products</option>
+            {(data?.products ?? []).map((sku) => <option key={sku} value={sku}>{sku}</option>)}
+          </select>
+        </FilterCell>
         <FilterCell label="Asset" htmlFor="aa-search">
           <input id="aa-search" value={search} onChange={(e) => setSearch(e.target.value)}
             placeholder="Search…" className={`${filterControlClass} w-36`} />
@@ -377,7 +388,7 @@ export function AssetAnalysis() {
           </select>
         </FilterCell>
       </FilterRule>
-      <p className="text-[12px] text-text-secondary">Active assets have at least one active mapped ad, including older iterations and zero-spend ads. Ad created filters launch dates; metrics describe the selected ads’ lifetime. Overall result judges all of an asset’s ads combined by the same rules as a single ad. Frequency is lifetime impressions over reach. 1st-click ROAS uses only the ads that have first-click orders (their revenue over their spend); 1st-click ads shows how many of the asset’s ads that is.</p>
+      <p className="text-[12px] text-text-secondary">Active assets have at least one active mapped ad, including older iterations and zero-spend ads. Ad created filters launch dates; metrics describe the selected ads’ lifetime. Current result is the newest ad’s verdict; switch to Overall result to judge all of an asset’s ads combined by the same rules. Product is taken from the asset’s ads. Frequency is lifetime impressions over reach. 1st-click ROAS uses only the ads that have first-click orders (their revenue over their spend); 1st-click ads shows how many of the asset’s ads that is.</p>
 
       {error && (
         <div role="alert" className="border border-error-mid bg-error-bg p-3 text-sm text-error-text">{error}</div>
@@ -499,7 +510,7 @@ export function AssetAnalysis() {
           <table className="w-full min-w-[1460px] border-collapse">
             <thead>
               <tr className="border-b border-border-primary bg-bg-muted">
-                {([["Preview", "left"], ["Asset", "left"], ["Current result", "left"], ["Overall result", "left"], ["First win", "right"],
+                {([["Preview", "left"], ["Asset", "left"], [basis === "overall" ? "Overall result" : "Current result", "left"], ["Products", "left"], ["First win", "right"],
                    ["Iterations", "right"], ["Lane", "left"], ["Spend", "right"],
                    ["ROAS", "right"], ["Frequency", "right"], ["1st-click ROAS", "right"],
                    ["1st-click ads", "right"], ["NCP", "right"], ["Cost / NCP", "right"],
@@ -523,12 +534,7 @@ export function AssetAnalysis() {
                       {r.current_result ?? "—"}
                     </span>
                   </td>
-                  <td className="px-3 py-2">
-                    <span className={`px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-[0.05em] ${
-                      RESULT_CHIP[r.overall_result ?? ""] ?? "bg-bg-muted text-text-secondary"}`}>
-                      {r.overall_result ?? "—"}
-                    </span>
-                  </td>
+                  <td className="px-3 py-2 font-mono text-[12px] text-text-secondary">{r.products?.join(", ") || "—"}</td>
                   <td className="px-3 py-2 text-right font-mono text-[12.5px] tabular-nums">
                     {r.first_win_iter != null
                       ? <span className="text-success-text">ITE {r.first_win_iter}</span>
