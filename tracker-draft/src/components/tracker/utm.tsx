@@ -14,7 +14,6 @@ import { Chip, type ChipColor } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { InputBase } from "@/components/base/input/input";
-import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { Block, DataTable, Kpis, Loaded } from "@/components/tracker/kit";
 import { apiUrl, cmpNote, cmpWin, delta, inr, isLive, istToday, num, useApi, wakeFetch, winLabel, type Delta, type Rec, type Win } from "@/lib/tracker";
 import { cx } from "@/utils/cx";
@@ -54,8 +53,6 @@ const TIER: Record<Tier, { label: string; step: string; title: string; on: strin
     hint: "No step resolved. Scope to Meta or Google to read this as a real miss rate; across all orders it is mostly organic traffic." },
 };
 // adset_name_miss is step 2's failure branch, not a step: it has its own worklist below.
-const STEP_TILES = TIERS.filter((t) => t !== "adset_name_miss");
-const SCOPES = ["All", "Meta", "Google"] as const;
 
 const BATCH = 500, PAGE = 100;
 const dt = (s: string | null) => (s ? new Date(s).toISOString().slice(0, 16).replace("T", " ") : "—");
@@ -115,14 +112,6 @@ function Tile({ color, eyebrow, label, value, sub, was, change, badge, hint, sel
   );
 }
 
-function Seg<T extends string>({ label, value, onChange, options }: { label: string; value: T; onChange: (v: T) => void; options: readonly T[] }) {
-  return (
-    <SegmentedControl aria-label={label} selectedKeys={new Set([value])} onSelectionChange={(keys) => { const k = [...keys][0]; if (k) onChange(k as T); }}>
-      {options.map((o) => <SegmentedControlItem key={o} id={o}>{o}</SegmentedControlItem>)}
-    </SegmentedControl>
-  );
-}
-
 /** Comma-separated terms; a leading "!" excludes. The chips show how the field was read. */
 function TextFilter({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string }) {
   return (
@@ -144,13 +133,10 @@ export function UtmSection(w: Win) {
   const to = w.day ?? istToday(), from = w.from ?? to;
   const [channel, setChannel] = useState<string>("");
   const [drill, setDrill] = useState(false);
-  const [tier, setTier] = useState<Tier | "">("");
   const [sources, setSources] = useState<Set<string>>(new Set());
   const [medium, setMedium] = useState("");
   const [text, setText] = useState({ search: "", utm_campaign: "", utm_content: "", utm_term: "", matched_value: "" });
   const [only, setOnly] = useState<"" | "matched" | "unmatched">("");
-  const [scope, setScope] = useState<(typeof SCOPES)[number]>("Meta");
-  const [mode, setMode] = useState<"#" | "%">("#");
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 }>({ key: "created_at", dir: -1 });
   const [page, setPage] = useState(0);
   const [open, setOpen] = useState<"" | "sources" | "advanced">("");
@@ -164,13 +150,13 @@ export function UtmSection(w: Win) {
   const qs = useMemo(() => {
     const p = new URLSearchParams({ from_date: from, to_date: to });
     const put = (k: string, v: string) => v && p.set(k, v);
-    put("channel", channel); put("tier", tier); put("utm_source", [...sources].join(",")); put("utm_medium", medium);
+    put("channel", channel); put("utm_source", [...sources].join(",")); put("utm_medium", medium);
     Object.entries(typed).forEach(([k, v]) => put(k, v));
     if (only) p.set(`only_${only}`, "true");
     // The server sorts on these three; every other column is sorted over the rows loaded.
     p.set("sort", ["total_price", "customer_num_orders"].includes(sort.key) ? sort.key : "created_at");
     return p.toString();
-  }, [from, to, channel, tier, sources, medium, typed, only, sort.key]);
+  }, [from, to, channel, sources, medium, typed, only, sort.key]);
 
   const s = useApi(`tracker/last-click-utm?${qs}&limit=${BATCH}&offset=0`, w.tick);
   const misses = useApi(`tracker/last-click-utm/name-misses?from_date=${from}&to_date=${to}&limit=200`, w.tick).data;
@@ -237,18 +223,15 @@ export function UtmSection(w: Win) {
   // The channel tiles are the server's totals for the whole period; only the date range narrows them.
   const counts = (d?.channel_counts ?? {}) as Record<string, { count: number; sales: number }>;
   const allOrders = Object.values(counts).reduce((n, c) => n + c.count, 0), allSales = Object.values(counts).reduce((n, c) => n + c.sales, 0);
-  const steps = ((scope === "All" ? d?.tier_summary : d?.tier_by_channel?.[scope]) ?? {}) as Record<string, { count: number; sales: number }>;
   // The comparison window's totals; one row is asked for because only the summaries are read.
   const cw = cmpWin(w), cd = useApi(cw ? `tracker/last-click-utm?from_date=${cw.from ?? cw.day}&to_date=${cw.day}&limit=1&offset=0` : null, w.tick).data;
   type Counts = Record<string, { count: number; sales: number }>;
-  const wasCounts = (cd?.channel_counts ?? null) as Counts | null, wasSteps = (cd ? (scope === "All" ? cd.tier_summary : cd.tier_by_channel?.[scope]) ?? {} : null) as Counts | null;
+  const wasCounts = (cd?.channel_counts ?? null) as Counts | null;
   const live = isLive(w), cmpText = cd ? cmpNote(cw, live) : null;
   const against = (now: number, m: Counts | null, k: string) => (m && cw ? { was: `${num(m[k]?.count ?? 0)} on ${winLabel(cw)}`, change: live ? undefined : delta(now, m[k]?.count) } : {});
-  const scopeOrders = Object.values(steps).reduce((n, c) => n + c.count, 0), scopeSales = Object.values(steps).reduce((n, c) => n + c.sales, 0);
-  const matched = TIERS.filter((t) => t !== "unmatched").reduce((n, t) => n + (steps[t]?.count ?? 0), 0);
   const drillRows = ((d?.channel_sources?.[channel] ?? []) as Rec[]);
   const advanced = [typed.utm_campaign, typed.utm_content, typed.utm_term, typed.matched_value, only].filter(Boolean).length;
-  const clear = () => { setChannel(""); setDrill(false); setTier(""); setSources(new Set()); setMedium(""); setOnly(""); setText({ search: "", utm_campaign: "", utm_content: "", utm_term: "", matched_value: "" }); };
+  const clear = () => { setChannel(""); setDrill(false); setSources(new Set()); setMedium(""); setOnly(""); setText({ search: "", utm_campaign: "", utm_content: "", utm_term: "", matched_value: "" }); };
   const pickSources = (next: Set<string>) => { setSources(next); setPage(0); };
 
   return (
@@ -278,27 +261,6 @@ export function UtmSection(w: Win) {
               ]} />
             </div>
           )}
-        </Block>
-
-        <Block title="Stepwise matching"
-               note={`${num(scopeOrders)} ${scope === "All" ? "orders" : `${scope} orders`} in range · ${(scopeOrders ? (matched / scopeOrders) * 100 : 0).toFixed(1)}% resolved to a campaign or better · ${inr(scopeSales)}`}
-               aside={<span className="flex flex-wrap items-center gap-2">
-                 <Seg label="Which orders the cascade is read over" value={scope} onChange={setScope} options={SCOPES} />
-                 <Seg label="Lead with the count or its share" value={mode} onChange={setMode} options={["#", "%"] as const} />
-               </span>}>
-          {scopeOrders > 0 && matched === 0 && (
-            <p className="text-body-regular text-text-secondary">No {scope} order resolves to an ad, so everything here lands at Unmatched.</p>
-          )}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7">
-            {STEP_TILES.map((t) => {
-              const c = steps[t] ?? { count: 0, sales: 0 }, share = `${(scopeOrders ? (c.count / scopeOrders) * 100 : 0).toFixed(1)}%`;
-              return (
-                <Tile key={t} color={TIER[t].color} eyebrow={TIER[t].step} label={TIER[t].title} hint={TIER[t].hint} value={mode === "#" ? num(c.count) : share}
-                      sub={`${mode === "#" ? share : num(c.count)} · ${inr(c.sales)}`} {...against(c.count, wasSteps, t)} dim={!c.count} selected={tier === t}
-                      onPress={() => { if (tier === t) { setTier(""); return; } setTier(t); setPage(0); if (scope !== "All") { setChannel(scope); setDrill(false); } }} />
-              );
-            })}
-          </div>
         </Block>
 
         <Block title="Adset matched · ad name failed" note="Step 2's failures, not a step of their own: the adset matched, the ad name did not">
@@ -368,9 +330,8 @@ export function UtmSection(w: Win) {
                 </div>
               )}
             </div>
-            {(channel || tier) && <span className="flex flex-wrap gap-1">
+            {channel && <span className="flex flex-wrap gap-1">
               {channel && <Chip variant="subtle" color={CHANNEL_COLOR[channel] ?? "neutral"}>{channel}</Chip>}
-              {tier && <Chip variant="subtle" color={TIER[tier].color}>{TIER[tier].label}</Chip>}
             </span>}
             <Button variant="ghost" size="small" className="ms-auto" onClick={clear}>Clear filters</Button>
           </div>
