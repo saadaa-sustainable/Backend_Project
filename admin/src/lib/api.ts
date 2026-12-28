@@ -3312,6 +3312,8 @@ export interface AssetAnalysisRow {
   current_result: string | null;
   /** The framework's verdict on all the asset's ads combined. */
   overall_result?: string | null;
+  /** Master SKUs the asset's ads sell. */
+  products?: string[];
   first_win_iter: number | null;
   first_win_date: string | null;
   iterations: number;
@@ -3356,6 +3358,7 @@ export interface AssetAnalysisResponse {
    *  Retesting so a winner never appears under its own verdict. */
   result_counts?: Record<string, { count: number; spend: number }>;
   accounts: string[];
+  products?: string[];
 }
 
 export interface AssetAnalysisParams {
@@ -3368,6 +3371,10 @@ export interface AssetAnalysisParams {
    *  campaign-paused, adset-paused, archived, with issues, or carrying no
    *  status at all. The two partition the set. */
   status?: "active" | "inactive";
+  /** Which verdict is the asset's result: its newest ad's, or all its ads combined. */
+  basis?: "current" | "overall";
+  /** Master SKU. */
+  product?: string;
   search?: string;
   only?: "ever_won" | "won_fell" | "never";
   sort?: "spend" | "roas" | "iterations" | "last_tested" | "ncp";
