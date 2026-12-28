@@ -3310,6 +3310,8 @@ export interface AssetAnalysisRow {
   account_name: string | null;
   lane: string;
   current_result: string | null;
+  /** The framework's verdict on all the asset's ads combined. */
+  overall_result?: string | null;
   first_win_iter: number | null;
   first_win_date: string | null;
   iterations: number;

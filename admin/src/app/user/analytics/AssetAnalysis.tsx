@@ -148,6 +148,15 @@ function AssetCard({
               RESULT_CHIP[r.current_result ?? ""] ?? "bg-bg-muted text-text-secondary"}`}>
               {r.current_result ?? "—"}
             </span>
+            {r.overall_result && (
+              <span
+                title="All this asset's ads combined, judged by the same rules as a single ad"
+                className={`px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-[0.05em] ${
+                  RESULT_CHIP[r.overall_result] ?? "bg-bg-muted text-text-secondary"}`}
+              >
+                Overall: {r.overall_result}
+              </span>
+            )}
             {/* The win, kept whatever the current result says. */}
             {r.first_win_iter != null && (
               <span
@@ -368,7 +377,7 @@ export function AssetAnalysis() {
           </select>
         </FilterCell>
       </FilterRule>
-      <p className="text-[12px] text-text-secondary">Active assets have at least one active mapped ad, including older iterations and zero-spend ads. Ad created filters launch dates; metrics describe the selected ads’ lifetime. Frequency is lifetime impressions over reach. 1st-click ROAS uses only the ads that have first-click orders (their revenue over their spend); 1st-click ads shows how many of the asset’s ads that is.</p>
+      <p className="text-[12px] text-text-secondary">Active assets have at least one active mapped ad, including older iterations and zero-spend ads. Ad created filters launch dates; metrics describe the selected ads’ lifetime. Overall result judges all of an asset’s ads combined by the same rules as a single ad. Frequency is lifetime impressions over reach. 1st-click ROAS uses only the ads that have first-click orders (their revenue over their spend); 1st-click ads shows how many of the asset’s ads that is.</p>
 
       {error && (
         <div role="alert" className="border border-error-mid bg-error-bg p-3 text-sm text-error-text">{error}</div>
@@ -487,10 +496,10 @@ export function AssetAnalysis() {
 
       {view === "table" && (
         <div className="-mx-1 overflow-x-auto px-1">
-          <table className="w-full min-w-[1320px] border-collapse">
+          <table className="w-full min-w-[1460px] border-collapse">
             <thead>
               <tr className="border-b border-border-primary bg-bg-muted">
-                {([["Preview", "left"], ["Asset", "left"], ["Current result", "left"], ["First win", "right"],
+                {([["Preview", "left"], ["Asset", "left"], ["Current result", "left"], ["Overall result", "left"], ["First win", "right"],
                    ["Iterations", "right"], ["Lane", "left"], ["Spend", "right"],
                    ["ROAS", "right"], ["Frequency", "right"], ["1st-click ROAS", "right"],
                    ["1st-click ads", "right"], ["NCP", "right"], ["Cost / NCP", "right"],
@@ -512,6 +521,12 @@ export function AssetAnalysis() {
                     <span className={`px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-[0.05em] ${
                       RESULT_CHIP[r.current_result ?? ""] ?? "bg-bg-muted text-text-secondary"}`}>
                       {r.current_result ?? "—"}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2">
+                    <span className={`px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-[0.05em] ${
+                      RESULT_CHIP[r.overall_result ?? ""] ?? "bg-bg-muted text-text-secondary"}`}>
+                      {r.overall_result ?? "—"}
                     </span>
                   </td>
                   <td className="px-3 py-2 text-right font-mono text-[12.5px] tabular-nums">

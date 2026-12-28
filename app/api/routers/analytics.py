@@ -13171,6 +13171,23 @@ prev AS (
 laned AS (
   SELECT r.*, w.first_win_iter, w.first_win_date,
          pv.preview_url, pv.thumbnail_url,
+         -- The asset judged as ONE ad: the framework's own rules and
+         -- thresholds (app/services/silver/ad_lifecycle.py) applied to
+         -- the totals of all its ads. Keep the two in step.
+         CASE
+           WHEN r.impressions >= 50000
+            AND (r.conv_value / NULLIF(r.spend, 0) >= 3.0 OR r.spend / NULLIF(r.ncp, 0) <= 525)
+            AND r.spend / NULLIF(r.ftewv, 0) <= 12            THEN 'Incremental Winner'
+           WHEN r.impressions >= 50000
+            AND (r.conv_value / NULLIF(r.spend, 0) >= 3.0 OR r.spend / NULLIF(r.ncp, 0) <= 525)
+                                                              THEN 'Winner'
+           WHEN r.impressions >= 50000
+            AND r.spend / NULLIF(r.ftewv, 0) <= 12            THEN 'P0 analysis'
+           WHEN r.impressions >= 50000                        THEN 'P1 analysis'
+           WHEN r.conv_value / NULLIF(r.spend, 0) >= 3.0      THEN 'P2 analysis'
+           WHEN r.last_tested > CURRENT_DATE - 14             THEN 'Result Awaited'
+           ELSE 'Discarded'
+         END AS overall_result,
          CASE
            WHEN r.current_result = 'Incremental Winner' THEN 'Incremental Winners'
            WHEN w.first_win_iter = 1                    THEN 'First Time Ad Winners'
@@ -13234,6 +13251,8 @@ class AssetAnalysisRow(BaseModel):
     lane: str
     #: What the asset's newest iteration earned.
     current_result: str | None
+    #: What the asset earns with all its ads' figures combined.
+    overall_result: str | None = None
     #: The first iteration that reached winner grade, and when. None when
     #: the asset has never won -- which is most of them.
     first_win_iter: int | None
@@ -13405,6 +13424,7 @@ async def get_asset_analysis(
         rows.append(AssetAnalysisRow(
             asset_id=r["asset_id"], media=r["media"], account_name=r["account_name"],
             lane=r["lane"], current_result=r["current_result"],
+            overall_result=r["overall_result"],
             first_win_iter=r["first_win_iter"], first_win_date=r["first_win_date"],
             iterations=int(r["iterations"] or 0), ads=int(r["ads"] or 0),
             latest_ad_name=r["latest_ad_name"],
