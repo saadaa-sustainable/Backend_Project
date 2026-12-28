@@ -174,3 +174,13 @@ async def test_result_narrows_rows_and_total_but_not_the_counts(client, session)
     data = response.json()
     assert data["total"] == 7
     assert data["result_counts"]["Winner"]["count"] == 3
+
+
+def test_asset_reach_calls_meta_only_for_groups_that_can_move():
+    from scripts.fetch_asset_reach import needs_call
+    assert not needs_call(1, True, None)          # one ad is already de-duplicated
+    assert needs_call(3, False, None)             # never measured
+    assert needs_call(3, False, 2)                # an ad was added since
+    assert needs_call(3, True, 3)                 # still running
+    assert not needs_call(3, False, 3)            # settled
+    assert needs_call(3, False, 3, force=True)

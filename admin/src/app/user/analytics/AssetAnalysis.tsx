@@ -172,9 +172,10 @@ export function AssetCard({
 
         <div className="mt-2.5 grid w-full grid-cols-3 border-t border-border-soft">
           {([["Spend", money(r.spend)], ["ROAS", times(r.roas)], ["Ads", num(r.ads)],
-             ["Frequency", times(r.frequency)], ["1st-click ROAS", times(r.fc_roas)],
-             ["1st-click ads", fcShare(r)]] as const).map(([k, v], i) => (
-            <div key={k} className={`px-3 py-2 ${i % 3 ? "border-l border-border-soft" : ""} ${i > 2 ? "border-t border-border-soft" : ""}`}>
+             ["Avg. frequency", times(r.frequency)], ["1st-click ROAS", times(r.fc_roas)],
+             ["1st-click ads", fcShare(r)],
+             ["Impressions / Meta deduplicated reach", times(r.dedup_frequency)]] as const).map(([k, v], i) => (
+            <div key={k} className={`px-3 py-2 ${i % 3 ? "border-l border-border-soft" : ""} ${i > 2 ? "border-t border-border-soft" : ""} ${i === 6 ? "col-span-3" : ""}`}>
               <div className="text-[9px] font-semibold uppercase tracking-[0.07em] text-text-tertiary">{k}</div>
               <div className="mt-0.5 font-mono text-[14px] text-text-primary tabular-nums">{v}</div>
             </div>
@@ -410,7 +411,7 @@ export function AssetAnalysis() {
           </select>
         </FilterCell>
       </FilterRule>
-      <p className="text-[12px] text-text-secondary">Active assets have at least one active mapped ad, including older iterations and zero-spend ads. Ad created filters launch dates; metrics describe the selected ads’ lifetime. Current result is the newest ad’s verdict; switch to Overall result to judge all of an asset’s ads combined by the same rules. Product is taken from the asset’s ads. Frequency is lifetime impressions over reach. 1st-click ROAS uses only the ads that have first-click orders (their revenue over their spend); 1st-click ads shows how many of the asset’s ads that is.</p>
+      <p className="text-[12px] text-text-secondary">Active assets have at least one active mapped ad, including older iterations and zero-spend ads. Ad created filters launch dates; metrics describe the selected ads’ lifetime. Current result is the newest ad’s verdict; switch to Overall result to judge all of an asset’s ads combined by the same rules. Product is taken from the asset’s ads. Avg. frequency is lifetime impressions over the ads’ reach added up, so a person who saw several of the asset’s ads counts once per ad. Impressions / Meta deduplicated reach counts that person once; it is blank where an Ad created filter is on or Meta’s figure is not in yet. 1st-click ROAS uses only the ads that have first-click orders (their revenue over their spend); 1st-click ads shows how many of the asset’s ads that is.</p>
 
       {error && (
         <div role="alert" className="border border-error-mid bg-error-bg p-3 text-sm text-error-text">{error}</div>
@@ -529,12 +530,12 @@ export function AssetAnalysis() {
 
       {view === "table" && (
         <div className="-mx-1 overflow-x-auto px-1">
-          <table className="w-full min-w-[1460px] border-collapse">
+          <table className="w-full min-w-[1600px] border-collapse">
             <thead>
               <tr className="border-b border-border-primary bg-bg-muted">
                 {([["Preview", "left"], ["Asset", "left"], [basis === "overall" ? "Overall result" : "Current result", "left"], ["Products", "left"], ["First win", "right"],
                    ["Iterations", "right"], ["Lane", "left"], ["Spend", "right"],
-                   ["ROAS", "right"], ["Frequency", "right"], ["1st-click ROAS", "right"],
+                   ["ROAS", "right"], ["Avg. frequency", "right"], ["Impr. / Meta dedup. reach", "right"], ["1st-click ROAS", "right"],
                    ["1st-click ads", "right"], ["NCP", "right"], ["Cost / NCP", "right"],
                    ["Last tested", "right"]] as const).map(([h, a]) => (
                   <th key={h} className={`px-3 py-2.5 text-[10px] font-semibold uppercase tracking-[0.07em] text-text-tertiary ${
@@ -569,6 +570,7 @@ export function AssetAnalysis() {
                     {r.roas == null ? "—" : r.roas.toFixed(2)}
                   </td>
                   <td className="px-3 py-2 text-right font-mono text-[12.5px] tabular-nums">{times(r.frequency)}</td>
+                  <td className="px-3 py-2 text-right font-mono text-[12.5px] tabular-nums">{times(r.dedup_frequency)}</td>
                   <td className="px-3 py-2 text-right font-mono text-[12.5px] tabular-nums">{times(r.fc_roas)}</td>
                   <td className="px-3 py-2 text-right font-mono text-[12.5px] tabular-nums">{fcShare(r)}</td>
                   <td className="px-3 py-2 text-right font-mono text-[12.5px] tabular-nums">{num(r.ncp)}</td>

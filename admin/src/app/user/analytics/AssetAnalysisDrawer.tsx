@@ -83,7 +83,7 @@ function MappedAd({ ad, assetId, latest }: { ad: AssetIteration; assetId: string
  *  combined. A cost range passes at or under its top; ROAS passes at or
  *  above its bottom. A check with no data (a graphic has no video plays)
  *  is neither pass nor fail. */
-function Scorecard({ ads }: { ads: AssetIteration[] }) {
+function Scorecard({ ads, reach }: { ads: AssetIteration[]; reach: number | null }) {
   const t = (key: "spend" | "impressions" | "conv_value" | "reach" | "purchases" | "link_clicks" | "thruplays"
     | "three_sec_plays" | "post_engagements" | "add_to_cart" | "atc_spend" | "daily_outbound_clicks" | "daily_impressions") =>
     ads.reduce((n, ad) => n + Number(ad[key] ?? 0), 0);
@@ -101,7 +101,7 @@ function Scorecard({ ads }: { ads: AssetIteration[] }) {
     check("Click", "Cost per click", "< ₹10", divide(spend, t("link_clicks")), cost, (n) => n < 10),
     check("Delivery", "Impressions", "> 50,000", ads.length ? imp : null, number, (n) => n > 50000),
     check("Delivery", "CPM", "₹150 to ₹250", divide(spend, imp, 1000), cost, (n) => n <= 250),
-    check("Delivery", "Frequency", "< 2", divide(imp, t("reach")), ratio, (n) => n < 2),
+    check("Delivery", "Frequency", "< 2", divide(imp, reach ?? t("reach")), ratio, (n) => n < 2),
     check("Sales", "Cost per add to cart", "₹80 to ₹100", divide(t("atc_spend"), t("add_to_cart")), cost, (n) => n <= 100),
     check("Sales", "Cost per purchase", "₹350 to ₹400", divide(spend, t("purchases")), cost, (n) => n <= 400),
     check("Sales", "ROAS", "3.5x to 6x", divide(t("conv_value"), spend), ratio, (n) => n >= 3.5),
@@ -129,6 +129,8 @@ function Scorecard({ ads }: { ads: AssetIteration[] }) {
 
 export function AssetAnalysisDrawer({ row, onClose, scorecard = false }: { row: AssetAnalysisRow; onClose: () => void; scorecard?: boolean }) {
   const [ads, setAds] = useState<AssetIteration[] | null>(null);
+  // People counted once across the asset's ads; null where Meta's figure is missing.
+  const [reach, setReach] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("all");
   const visible = useAnalyticsSectionVisible();
@@ -138,7 +140,7 @@ export function AssetAnalysisDrawer({ row, onClose, scorecard = false }: { row: 
   useEffect(() => {
     let cancelled = false;
     fetchAssetIterations(row.asset_id)
-      .then((data) => { if (!cancelled) setAds(data.iterations); })
+      .then((data) => { if (!cancelled) { setAds(data.iterations); setReach(data.reach ?? null); } })
       .catch((e: unknown) => { if (!cancelled) setError(e instanceof ApiError ? e.message : "Could not load mapped ads."); });
     return () => { cancelled = true; };
   }, [row.asset_id]);
@@ -196,11 +198,12 @@ export function AssetAnalysisDrawer({ row, onClose, scorecard = false }: { row: 
         { label: "NCP", value: number(ncp) }, { label: "Cost / NCP", value: cost(divide(spend, ncp)) },
         { label: "Mapped ads", value: ads ? number(ads.length) : "—" },
         { label: "Active ads", value: ads ? number(ads.filter(isActive).length) : "—" },
-        { label: "Lifetime frequency", value: ads ? ratio(divide(total(ads, "impressions"), total(ads, "reach"))) : "—" },
+        { label: "Avg. frequency", value: ads ? ratio(divide(total(ads, "impressions"), total(ads, "reach"))) : "—" },
+        { label: "Impressions / Meta dedup. reach", value: ads ? ratio(divide(total(ads, "impressions"), reach)) : "—" },
         { label: "First-click ROAS", value: ratio(divide(total(fcAds, "fc_revenue"), total(fcAds, "spend"))) },
         { label: "Ads in first click", value: ads?.length ? `${fcAds.length} of ${ads.length} · ${Math.round(fcAds.length / ads.length * 100)}%` : "—" },
       ]} />
-      {scorecard && ads && <Scorecard ads={ads} />}
+      {scorecard && ads && <Scorecard ads={ads} reach={reach} />}
       <section className="mt-5" aria-label="Mapped ads" aria-busy={!ads && !error}>
         <div className="flex flex-wrap items-center gap-3 border-b border-border-primary pb-2">
           <h4 className="text-[15px] font-semibold">Mapped ads</h4>
@@ -211,7 +214,7 @@ export function AssetAnalysisDrawer({ row, onClose, scorecard = false }: { row: 
         </div>
         <p className="mt-2 text-[12px] leading-relaxed text-text-secondary">
           Lifetime metrics · oldest ad first · {filter === "active" ? "active ads, including older iterations and zero-spend ads" : "includes paused and zero-spend ads"}.<br />
-          Asset totals above include all mapped ads. Meta ROAS uses Meta conversion value; Shopify ROAS uses the existing attribution summary. First-click ROAS counts only the ads marked “In first-click ROAS” — those with at least one first-click order — as their first-click revenue over their spend. Missing values appear as —.
+          Asset totals above include all mapped ads. Meta ROAS uses Meta conversion value; Shopify ROAS uses the existing attribution summary. Avg. frequency adds the ads’ reach up; Impressions / Meta dedup. reach counts a person once across the asset’s ads. First-click ROAS counts only the ads marked “In first-click ROAS” — those with at least one first-click order — as their first-click revenue over their spend. Missing values appear as —.
         </p>
         {error && <p role="alert" className="py-5 text-[13px] text-error-text">{error}</p>}
         {!ads && !error && <p role="status" className="py-5 text-[13px] text-text-secondary">Loading mapped ad details…</p>}
