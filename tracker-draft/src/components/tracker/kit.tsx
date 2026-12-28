@@ -24,7 +24,7 @@ export function Kpis({ items }: { items: Kpi[] }) {
             <p className={cx("text-title-2-medium whitespace-nowrap tabular-nums", k.tone ?? "text-text-primary")}>{k.value}</p>
             {k.delta && <Chip variant="bold" color={k.delta.color}>{k.delta.text}</Chip>}
           </div>
-          {k.note && <p className="truncate text-body-2-medium text-text-tertiary tabular-nums">{k.note}</p>}
+          {k.note && <p className="text-body-2-medium text-text-tertiary tabular-nums">{k.note}</p>}
         </section>
       ))}
     </div>
