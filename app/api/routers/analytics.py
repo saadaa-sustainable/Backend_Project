@@ -13119,12 +13119,16 @@ WITH it AS (
          COALESCE(m.conv_value, 0) AS conv_value, COALESCE(m.ncp_count, 0) AS ncp,
          COALESCE(m.ftewv_count, 0) AS ftewv, COALESCE(m.purchases, 0) AS purchases,
          COALESCE(m.reach, 0) AS reach, m.fc_revenue, COALESCE(m.fc_orders, 0) AS fc_orders,
+         pm.master_sku,
          row_number() OVER (PARTITION BY m.asset_id
                             ORDER BY m.ad_created_date ASC NULLS LAST, m.ad_id) AS iter_no,
          row_number() OVER (PARTITION BY m.asset_id
                             ORDER BY m.ad_created_date DESC NULLS LAST, m.ad_id) AS newest,
          count(*) OVER (PARTITION BY m.asset_id) AS iterations
     FROM public.ad_asset_map m
+    -- One row per ad, so this cannot multiply. An asset's products are
+    -- the products its ads sell.
+    LEFT JOIN public.ad_product_map pm ON pm.ad_id = m.ad_id
    WHERE m.asset_id IS NOT NULL
      AND (CAST(:from_date AS date) IS NULL OR m.ad_created_date >= CAST(:from_date AS date))
      AND (CAST(:to_date   AS date) IS NULL OR m.ad_created_date <= CAST(:to_date   AS date))
@@ -13140,7 +13144,9 @@ roll AS (
          max(i.iterations)                               AS iterations,
          max(i.media)                                    AS media,
          max(i.account_name)                             AS account_name,
-         max(CASE WHEN i.newest = 1 THEN i.category END) AS current_result,
+         max(CASE WHEN i.newest = 1 THEN i.category END) AS newest_result,
+         COALESCE(array_agg(DISTINCT i.master_sku) FILTER (WHERE i.master_sku IS NOT NULL),
+                  CAST(ARRAY[] AS text[]))                AS products,
          max(CASE WHEN i.newest = 1 THEN i.ad_name END)  AS latest_ad_name,
          min(i.ad_created_date)                          AS first_tested,
          max(i.ad_created_date)                          AS last_tested,
@@ -13168,9 +13174,8 @@ prev AS (
   SELECT asset_id, max(preview_url) AS preview_url, max(thumbnail_url) AS thumbnail_url
     FROM ({_CT_ASSET_DATES}) p GROUP BY asset_id
 ),
-laned AS (
-  SELECT r.*, w.first_win_iter, w.first_win_date,
-         pv.preview_url, pv.thumbnail_url,
+judged AS (
+  SELECT r.*,
          -- The asset judged as ONE ad: the framework's own rules and
          -- thresholds (app/services/silver/ad_lifecycle.py) applied to
          -- the totals of all its ads. Keep the two in step.
@@ -13187,14 +13192,34 @@ laned AS (
            WHEN r.conv_value / NULLIF(r.spend, 0) >= 3.0      THEN 'P2 analysis'
            WHEN r.last_tested > CURRENT_DATE - 14             THEN 'Result Awaited'
            ELSE 'Discarded'
-         END AS overall_result,
+         END AS overall_result
+    FROM roll r
+),
+shown AS (
+  -- `basis` picks which verdict the whole section reads as the asset's
+  -- result: its newest ad's, or the combined one. Everything downstream
+  -- (lanes, verdict strip, "won, then fell") follows from this column.
+  SELECT j.*, CASE WHEN CAST(:basis AS text) = 'overall' THEN j.overall_result
+                   ELSE j.newest_result END AS current_result
+    FROM judged j
+),
+laned AS (
+  SELECT r.*, w.first_win_iter, w.first_win_date,
+         pv.preview_url, pv.thumbnail_url,
          CASE
            WHEN r.current_result = 'Incremental Winner' THEN 'Incremental Winners'
+           -- On the overall basis the lane is the combined verdict alone:
+           -- a combined win on one ad is a first-time win, on several a
+           -- retest that worked.
+           WHEN CAST(:basis AS text) = 'overall' THEN
+             CASE WHEN r.current_result <> 'Winner' THEN r.current_result
+                  WHEN r.iterations = 1             THEN 'First Time Ad Winners'
+                  ELSE 'Retesting Winners' END
            WHEN w.first_win_iter = 1                    THEN 'First Time Ad Winners'
            WHEN w.first_win_iter IS NOT NULL            THEN 'Retesting Winners'
            ELSE COALESCE(r.current_result, 'Unrated')
          END AS lane
-    FROM roll r
+    FROM shown r
     LEFT JOIN wins w  ON w.asset_id  = r.asset_id
     LEFT JOIN prev pv ON pv.asset_id = r.asset_id
 )
@@ -13211,6 +13236,7 @@ laned AS (
 #: for the same reason.
 _ASSET_WHERE = """
   (CAST(:media AS text) IS NULL OR media = CAST(:media AS text))
+  AND (CAST(:product AS text) IS NULL OR CAST(:product AS text) = ANY(products))
   AND (CAST(:status AS text) IS NOT NULL OR CAST(:account_name AS text) IS NULL
        OR account_name = CAST(:account_name AS text))
   -- Qualify the asset on whether ANY mapped ad is currently ACTIVE;
@@ -13249,10 +13275,13 @@ class AssetAnalysisRow(BaseModel):
     media: str | None
     account_name: str | None
     lane: str
-    #: What the asset's newest iteration earned.
+    #: The asset's result on the requested `basis`: what its newest
+    #: iteration earned, or what all its ads earn combined.
     current_result: str | None
-    #: What the asset earns with all its ads' figures combined.
+    #: The combined verdict, whatever the basis.
     overall_result: str | None = None
+    #: Master SKUs the asset's ads sell. Empty where none is tied to one.
+    products: list[str] = []
     #: The first iteration that reached winner grade, and when. None when
     #: the asset has never won -- which is most of them.
     first_win_iter: int | None
@@ -13316,6 +13345,8 @@ class AssetAnalysisResponse(BaseModel):
     #: itself, so every lane keeps its true size while one is open.
     lane_counts: dict[str, int]
     accounts: list[str]
+    #: Every product some mapped asset can be filtered to.
+    products: list[str] = []
 
 
 class AssetIteration(BaseModel):
@@ -13358,7 +13389,7 @@ class AssetIterationsResponse(BaseModel):
 def _asset_params(
     media: str | None, account_name: str | None, search: str | None,
     only: str | None, from_date: date | None, to_date: date | None,
-    status: str | None = None,
+    status: str | None = None, basis: str = "current", product: str | None = None,
 ) -> dict[str, object]:
     return {
         "media": media,
@@ -13368,6 +13399,8 @@ def _asset_params(
         "from_date": from_date,
         "to_date": to_date,
         "status": status,
+        "basis": basis,
+        "product": product,
     }
 
 
@@ -13395,11 +13428,18 @@ async def get_asset_analysis(
                     "won_fell: reached it and has since fallen out -- the "
                     "assets whose current result hides a win. never: the rest.",
     ),
+    basis: Literal["current", "overall"] = Query(
+        default="current",
+        description="Which verdict is the asset's result. current: its newest "
+                    "ad's. overall: the framework applied to all its ads combined. "
+                    "Lanes, result counts and `only` all follow it.",
+    ),
+    product: str | None = Query(default=None, description="Master SKU: assets with an ad selling it."),
     sort: Literal["spend", "roas", "iterations", "last_tested", "ncp"] = Query(default="spend"),
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
 ) -> AssetAnalysisResponse:
-    params = _asset_params(media, account_name, search, only, from_date, to_date, status)
+    params = _asset_params(media, account_name, search, only, from_date, to_date, status, basis, product)
     sort_sql = {
         "spend": "spend DESC NULLS LAST",
         "roas": "(conv_value / NULLIF(spend, 0)) DESC NULLS LAST",
@@ -13424,7 +13464,7 @@ async def get_asset_analysis(
         rows.append(AssetAnalysisRow(
             asset_id=r["asset_id"], media=r["media"], account_name=r["account_name"],
             lane=r["lane"], current_result=r["current_result"],
-            overall_result=r["overall_result"],
+            overall_result=r["overall_result"], products=list(r["products"] or []),
             first_win_iter=r["first_win_iter"], first_win_date=r["first_win_date"],
             iterations=int(r["iterations"] or 0), ads=int(r["ads"] or 0),
             latest_ad_name=r["latest_ad_name"],
@@ -13503,6 +13543,12 @@ async def get_asset_analysis(
         lane_counts=lane_counts,
         result_counts=result_counts,
         accounts=accounts,
+        products=[
+            r[0] for r in (await session.execute(text(
+                "SELECT DISTINCT pm.master_sku FROM public.ad_asset_map m "
+                "JOIN public.ad_product_map pm ON pm.ad_id = m.ad_id "
+                "WHERE m.asset_id IS NOT NULL AND pm.master_sku IS NOT NULL ORDER BY 1"))).all()
+        ],
     )
 
 
