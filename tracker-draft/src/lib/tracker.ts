@@ -35,6 +35,9 @@ export type Win = {
   from: string | null;
   /** The comparison as query text ("", "&compare=false", "&compare_to=…"). */
   cmp: string;
+  /** The same choice, for sections that ask for the comparison window themselves. */
+  cmpMode: "prev" | "week" | "custom" | "none";
+  cmpRange: { start: string; end: string } | null;
   tick: number;
 };
 /** The window as a query string. Sections that cannot take a range or a comparison leave them off. */
@@ -42,7 +45,42 @@ export const winQs = (w: Win, opts: { range?: boolean; cmp?: boolean } = { range
   const s = [w.day && `day=${w.day}`, opts.range && w.day && w.from && `from_day=${w.from}`, opts.cmp && w.cmp.slice(1)].filter(Boolean).join("&");
   return s ? `?${s}` : "";
 };
-console.assert(winQs({ day: "2026-12-10", from: "2026-12-04", cmp: "&compare=false", tick: 0 }, { range: true, cmp: true }) === "?day=2026-12-10&from_day=2026-12-04&compare=false", "winQs");
+console.assert(winQs({ day: "2026-12-10", from: "2026-12-04", cmp: "&compare=false", cmpMode: "none", cmpRange: null, tick: 0 }, { range: true, cmp: true }) === "?day=2026-12-10&from_day=2026-12-04&compare=false", "winQs");
+
+export const istToday = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+const shiftDay = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+/** The comparison as a window of its own, for an endpoint that answers one window at a time.
+ *  `base` is the day a section shows when none is picked, if that is not today. null = no comparison. */
+export function cmpWin(w: Win, base?: string | null): Win | null {
+  const end = w.day ?? base ?? istToday(), start = w.from ?? end;
+  const len = Math.round((Date.parse(end) - Date.parse(start)) / 864e5) + 1;
+  const win = (day: string, from: string | null): Win => ({ ...w, day, from: from && from !== day ? from : null });
+  if (w.cmpMode === "none") return null;
+  if (w.cmpMode === "custom" && w.cmpRange) return win(w.cmpRange.end, w.cmpRange.start);
+  if (w.cmpMode === "week") return win(shiftDay(end, -7), shiftDay(start, -7));
+  return win(shiftDay(start, -1), shiftDay(start, -len));
+}
+{
+  const w: Win = { day: "2026-12-10", from: "2026-12-04", cmp: "", cmpMode: "prev", cmpRange: null, tick: 0 };
+  const got = (x: Win | null) => x && `${x.from}..${x.day}`;
+  console.assert(got(cmpWin(w)) === "2026-11-27..2026-12-03" && got(cmpWin({ ...w, from: null })) === "null..2026-12-09"
+    && got(cmpWin({ ...w, cmpMode: "week" })) === "2026-11-27..2026-12-03" && got(cmpWin({ ...w, day: null, from: null, cmpMode: "week" }, "2026-12-08")) === "null..2026-12-01"
+    && cmpWin({ ...w, cmpMode: "none" }) === null, "cmpWin");
+}
+/** A window in words: "27 Dec" or "20 Dec – 27 Dec". */
+export const winLabel = (w: Win) => (w.from ? `${nice(w.from)} – ${nice(w.day)}` : nice(w.day));
+/** Whether a window is still filling up, i.e. it ends today. */
+export const isLive = (w: Win, base?: string | null) => (w.day ?? base ?? istToday()) >= istToday();
+
+/** One sentence saying what a section is compared with, and how far the comparison can be trusted. */
+export const cmpNote = (cw: Win | null, live: boolean, sameHours = false) => (!cw ? null
+  : `Compared with ${winLabel(cw)}${sameHours ? ", same hours" : live ? ", a finished day. This one is still filling up, so counts show that day's figure without a change" : ""}.`);
+
+/** A KPI's comparison: what the figure was, and the change. `fair` false is a count still
+ *  filling up set against a finished day: the figure is shown, without a verdict. */
+export const versus = (now: number | null | undefined, then: number | null | undefined, format: (v: number) => string, when: string, fair = true) =>
+  (then == null ? {} : { delta: fair ? delta(now, then) : undefined, note: `${format(then)} ${when}` });
 
 /** A Meta ad account as the team knows it: which line it advertises.
  *  shortcut: matched on the account's name, move to config if a third account needs a label. */

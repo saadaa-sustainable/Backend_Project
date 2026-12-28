@@ -4,8 +4,8 @@ import { useState } from "react";
 import { Chip } from "@/components/base/badges/chip";
 import { Meter } from "@/components/base/meter/meter";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
-import { Block, DataTable, Kpis, Loaded, chipFor } from "@/components/tracker/kit";
-import { delta, hh, inr, nice, num, pct, ratio, useApi, winQs, x2, type Rec, type Win } from "@/lib/tracker";
+import { Block, DataTable, Kpis, Loaded, Vs, chipFor } from "@/components/tracker/kit";
+import { cmpNote, cmpWin, delta, hh, inr, isLive, nice, num, pct, ratio, useApi, versus, winLabel, winQs, x2, type Rec, type Win } from "@/lib/tracker";
 
 type P = Win;
 
@@ -158,43 +158,59 @@ export function CoinsSection({ tick }: P) {
 
 /* ----------------------------------------------------- Landing · by page */
 
+/** Sums over a comparison's hourly rows: all of them, or only up to the hour the live window has reached. */
+function sameHoursOf(now: Rec[] | undefined, then: Rec[] | undefined, cut: boolean) {
+  if (!then) return null;
+  const upTo = cut ? Math.max(-1, ...(now ?? []).map((r) => r.hour_of_day)) : 23;
+  return (k: string) => then.filter((r) => r.hour_of_day <= upTo).reduce((n, r) => n + (Number(r[k]) || 0), 0);
+}
+
 export function LandingPagesSection(w: P) {
   const s = useApi(`landing-hourly${winQs(w)}`, w.tick);
   const d = s.data, t = (d?.totals ?? {}) as Rec;
+  const cw = cmpWin(w), c = useApi(cw ? `landing-hourly${winQs(cw)}` : null, w.tick).data;
+  // A day still running is set against the same hours of the other day, rebuilt from its hourly rows.
+  const sameHours = isLive(w) && !w.from, then = sameHoursOf(d?.hours, c?.hours, sameHours);
+  const on = cw ? `on ${winLabel(cw)}` : "", note = c ? `${cmpNote(cw, isLive(w), sameHours)}${sameHours ? " The tables show that day in full, so their counts carry no change." : ""}` : null;
+  // The tables have no hourly rows to cut, so on a running day only their rates are judged.
+  const fair = !isLive(w), by = (list: Rec[] | undefined, k: string) => new Map((list ?? []).map((r) => [r[k] ?? "", r]));
+  const wasPage = by(c?.pages, "landing_page_path"), wasSrc = by(c?.sources, "source");
+  const vs = (m: Map<unknown, Rec>, id: string, k: string, format: (v: number) => string, ok = fair) => function cell(r: Rec) { return <Vs now={r[k]} then={m.get(r[id] ?? "")?.[k]} format={format} fair={ok} />; };
   return (
     <Loaded state={s}>
       {d && <>
         <Kpis items={[
-          { label: "Sessions", value: num(t.sessions) },
-          { label: "Bounce rate", value: pct(t.bounce_rate) },
-          { label: "Add-to-cart rate", value: pct(t.atc_rate) },
-          { label: "Orders", value: num(t.orders) },
-          { label: "Revenue", value: inr(t.revenue) },
-          { label: "Page ROAS", value: x2(t.page_roas) },
+          { label: "Sessions", value: num(t.sessions), ...versus(t.sessions, then?.("sessions"), num, on) },
+          { label: "Bounce rate", value: pct(t.bounce_rate), ...versus(t.bounce_rate, then && ratio(then("bounces"), then("sessions")), pct, on) },
+          { label: "Add-to-cart rate", value: pct(t.atc_rate), ...versus(t.atc_rate, then && ratio(then("cart_additions"), then("sessions")), pct, on) },
+          { label: "Orders", value: num(t.orders), ...versus(t.orders, then?.("orders"), num, on) },
+          { label: "Revenue", value: inr(t.revenue), ...versus(t.revenue, then?.("revenue"), inr, on) },
+          { label: "Page ROAS", value: x2(t.page_roas), ...versus(t.page_roas, then && ratio(then("revenue"), then("order_spend")), x2, on) },
         ]} />
+        {note && <p className="text-body-2-medium text-text-tertiary">{note}</p>}
         <Block title="By landing page">
           <DataTable label="Landing pages" rows={d.pages ?? []} cols={[
             { h: "Page", cell: (r) => r.landing_page_path || "(none)" },
-            { h: "Sessions", cell: (r) => num(r.sessions) },
-            { h: "Bounce", cell: (r) => pct(r.bounce_rate) },
-            { h: "Add to cart", cell: (r) => pct(r.atc_rate) },
-            { h: "Orders", cell: (r) => num(r.orders) },
-            { h: "Revenue", cell: (r) => inr(r.revenue) },
+            { h: "Sessions", cell: vs(wasPage, "landing_page_path", "sessions", num) },
+            { h: "Bounce", cell: vs(wasPage, "landing_page_path", "bounce_rate", pct, true) },
+            { h: "Add to cart", cell: vs(wasPage, "landing_page_path", "atc_rate", pct, true) },
+            { h: "Orders", cell: vs(wasPage, "landing_page_path", "orders", num) },
+            { h: "Revenue", cell: vs(wasPage, "landing_page_path", "revenue", inr) },
             { h: "New-customer sales", cell: (r) => inr(r.new_customer_sales) },
             { h: "Spend", cell: (r) => inr(r.order_spend) },
-            { h: "Page ROAS", cell: (r) => x2(r.page_roas) },
+            { h: "Page ROAS", cell: vs(wasPage, "landing_page_path", "page_roas", x2, true) },
           ]} />
         </Block>
         <Block title="By traffic source">
           <DataTable label="Traffic sources" rows={d.sources ?? []} cols={[
             { h: "Source", cell: (r) => r.source ?? "—" },
-            { h: "Sessions", cell: (r) => num(r.sessions) },
-            { h: "Bounce", cell: (r) => pct(r.bounce_rate) },
-            { h: "Add to cart", cell: (r) => pct(r.atc_rate) },
-            { h: "Orders", cell: (r) => num(r.orders) },
-            { h: "Revenue", cell: (r) => inr(r.revenue) },
+            { h: "Sessions", cell: vs(wasSrc, "source", "sessions", num) },
+            { h: "Bounce", cell: vs(wasSrc, "source", "bounce_rate", pct, true) },
+            { h: "Add to cart", cell: vs(wasSrc, "source", "atc_rate", pct, true) },
+            { h: "Orders", cell: vs(wasSrc, "source", "orders", num) },
+            { h: "Revenue", cell: vs(wasSrc, "source", "revenue", inr) },
             { h: "Meta spend", cell: (r) => inr(r.meta_spend) },
-            { h: "Shopify ROAS", cell: (r) => x2(r.shopify_roas) },
+            { h: "Shopify ROAS", cell: vs(wasSrc, "source", "shopify_roas", x2, true) },
           ]} />
         </Block>
       </>}
@@ -209,39 +225,52 @@ const PAGE_STATUS: Record<string, "lime" | "yellow" | "rose" | "neutral"> = { ma
 export function LandingAdsSection(w: P) {
   const s = useApi(`landing-creatives${winQs(w)}`, w.tick);
   const d = s.data, t = (d?.totals ?? {}) as Rec, f = (d?.funnel ?? {}) as Rec;
+  const cw = cmpWin(w), c = useApi(cw ? `landing-creatives${winQs(cw)}` : null, w.tick).data, cf = (c?.funnel ?? {}) as Rec;
+  const live = isLive(w), sameHours = live && !w.from, then = sameHoursOf(d?.hours, c?.hours, sameHours);
+  const on = cw ? `on ${winLabel(cw)}` : "";
+  // The three sales figures have no hourly rows, so on a running day they stay unjudged.
+  const whole = (now: number, was: number | undefined, orders: number) => {
+    const v = c ? versus(now, was, inr, on, !live) : {};
+    return { ...v, note: [`${num(orders)} orders`, v.note].filter(Boolean).join(" · ") };
+  };
+  const note = c ? `${cmpNote(cw, live, sameHours)}${sameHours ? " The three sales figures and the tables show that day in full, so their counts carry no change." : ""}` : null;
+  const by = (list: Rec[] | undefined, k: string) => new Map((list ?? []).map((r) => [r[k] ?? "", r]));
+  const wasAd = by(c?.ads, "ad_id"), wasPage = by(c?.pages, "landing_page_path");
+  const vs = (m: Map<unknown, Rec>, id: string, k: string, format: (v: number) => string, ok = !live) => function cell(r: Rec) { return <Vs now={r[k]} then={m.get(r[id] ?? "")?.[k]} format={format} fair={ok} />; };
   return (
     <Loaded state={s}>
       {d && <>
         <Kpis items={[
-          { label: "Store sales", value: inr(f.store_sales), note: `${num(f.store_orders)} orders` },
-          { label: "Sales from ads", value: inr(f.ad_sales), note: `${num(f.ad_orders)} orders` },
-          { label: "Matched to an ad", value: inr(f.mapped_sales), note: `${num(f.mapped_orders)} orders` },
-          { label: "Spend", value: inr(t.spend), note: `${num(d.ad_count)} ads` },
-          { label: "Conversion rate", value: pct(t.cvr, 2) },
-          { label: "ROAS", value: x2(t.roas) },
+          { label: "Store sales", value: inr(f.store_sales), ...whole(f.store_sales, cf.store_sales, f.store_orders) },
+          { label: "Sales from ads", value: inr(f.ad_sales), ...whole(f.ad_sales, cf.ad_sales, f.ad_orders) },
+          { label: "Matched to an ad", value: inr(f.mapped_sales), ...whole(f.mapped_sales, cf.mapped_sales, f.mapped_orders) },
+          { label: "Spend", value: inr(t.spend), ...versus(t.spend, then?.("spend"), inr, on) },
+          { label: "Conversion rate", value: pct(t.cvr, 2), ...versus(t.cvr, then && ratio(then("orders"), then("sessions")), (v) => pct(v, 2), on) },
+          { label: "ROAS", value: x2(t.roas), ...versus(t.roas, then && ratio(then("revenue"), then("spend")), x2, on) },
         ]} />
+        {note && <p className="text-body-2-medium text-text-tertiary">{note}</p>}
         <Block title="By ad" note="Ranked as the tracker returns them; the top 300 ads">
           <DataTable label="Ads" rows={d.ads ?? []} cols={[
             { h: "Ad", cell: (r) => r.ad_name || r.ad_id },
             { h: "Page seen", text: true, cell: (r) => r.seen_page ?? r.landing_page_path ?? "—" },
             { h: "Page check", text: true, cell: (r) => (r.page_status ? <Chip variant="subtle" color={PAGE_STATUS[r.page_status] ?? "neutral"}>{r.page_status}</Chip> : "—") },
-            { h: "Spend", cell: (r) => inr(r.spend) },
-            { h: "Sessions", cell: (r) => num(r.sessions) },
-            { h: "Bounce", cell: (r) => pct(r.bounce_rate) },
-            { h: "Orders", cell: (r) => num(r.orders) },
-            { h: "Revenue", cell: (r) => inr(r.revenue) },
-            { h: "ROAS", cell: (r) => x2(r.roas) },
+            { h: "Spend", cell: vs(wasAd, "ad_id", "spend", inr) },
+            { h: "Sessions", cell: vs(wasAd, "ad_id", "sessions", num) },
+            { h: "Bounce", cell: vs(wasAd, "ad_id", "bounce_rate", pct, true) },
+            { h: "Orders", cell: vs(wasAd, "ad_id", "orders", num) },
+            { h: "Revenue", cell: vs(wasAd, "ad_id", "revenue", inr) },
+            { h: "ROAS", cell: vs(wasAd, "ad_id", "roas", x2, true) },
           ]} />
         </Block>
         <Block title="By landing page of the ads">
           <DataTable label="Landing pages of ads" rows={d.pages ?? []} cols={[
             { h: "Page", cell: (r) => r.landing_page_path || "(no page on the ad)" },
             { h: "Ads", cell: (r) => num(r.ad_count) },
-            { h: "Spend", cell: (r) => inr(r.spend) },
-            { h: "Sessions", cell: (r) => num(r.sessions) },
-            { h: "Orders", cell: (r) => num(r.orders) },
-            { h: "Revenue", cell: (r) => inr(r.revenue) },
-            { h: "ROAS", cell: (r) => x2(r.roas) },
+            { h: "Spend", cell: vs(wasPage, "landing_page_path", "spend", inr) },
+            { h: "Sessions", cell: vs(wasPage, "landing_page_path", "sessions", num) },
+            { h: "Orders", cell: vs(wasPage, "landing_page_path", "orders", num) },
+            { h: "Revenue", cell: vs(wasPage, "landing_page_path", "revenue", inr) },
+            { h: "ROAS", cell: vs(wasPage, "landing_page_path", "roas", x2, true) },
           ]} />
         </Block>
       </>}
@@ -251,28 +280,39 @@ export function LandingAdsSection(w: P) {
 
 /* ---------------------------------------------------------------- Offers */
 
-export function OffersSection({ tick }: P) {
-  const s = useApi("tracker/offers", tick);
-  const d = s.data, days = (d?.days ?? []) as Rec[], last = days[days.length - 1] ?? {}, prev = days[days.length - 2] ?? {};
+export function OffersSection(w: P) {
+  // No day picked = the latest day whose orders are all in, which the API chooses.
+  const s = useApi(`tracker/offers${winQs(w, {})}`, w.tick);
+  const d = s.data, days = (d?.days ?? []) as Rec[], last = days[days.length - 1] ?? {};
+  const cw = d ? cmpWin({ ...w, from: null }, d.day) : null;
+  const c = useApi(cw ? `tracker/offers?day=${cw.day}` : null, w.tick).data;
+  const prev = c ? ((c.days as Rec[])[c.days.length - 1] ?? {}) : null, live = isLive(w, d?.day);
+  const on = cw ? `on ${nice(cw.day)}` : "";
+  // The picker can sit on a day whose orders are not all in yet; say which day is on screen.
+  const note = [!w.day && d ? `Showing ${nice(d.day)}, the latest day with all its orders loaded.` : null, c ? cmpNote(cw && { ...cw, from: null }, live) : null].filter(Boolean).join(" ") || null;
+  const codeRow = (r: unknown[]): Rec => ({ code: r[0], orders: r[1], sales: r[2], given: r[3], units: r[4] });
+  const wasCode = new Map<unknown, Rec>(((c?.rows ?? []) as unknown[][]).map((r) => [r[0], codeRow(r)]));
+  const rate = (r: Rec | null, a: string, b: string, plus = false) => (r ? ratio(r[a], r[b] + (plus ? r[a] : 0)) : null);
   return (
     <Loaded state={s}>
       {d && <>
         <Kpis items={[
-          { label: `Sales · ${last.day ? nice(last.day) : ""}`, value: inr(last.sales), delta: delta(last.sales, prev.sales) },
-          { label: "Orders", value: num(last.orders), delta: delta(last.orders, prev.orders) },
-          { label: "Discount given", value: inr(last.given), delta: delta(last.given, prev.given, "none") },
-          { label: "Discount rate", value: pct(ratio(last.given, last.sales + last.given)) },
-          { label: "Orders with a discount", value: pct(ratio(last.dorders, last.orders)) },
-          { label: "Sales with a discount", value: pct(ratio(last.dsales, last.sales)) },
+          { label: "Sales", value: inr(last.sales), ...versus(last.sales, prev?.sales, inr, on, !live) },
+          { label: "Orders", value: num(last.orders), ...versus(last.orders, prev?.orders, num, on, !live) },
+          { label: "Discount given", value: inr(last.given), ...versus(last.given, prev?.given, inr, on, !live) },
+          { label: "Discount rate", value: pct(rate(last, "given", "sales", true)), ...versus(rate(last, "given", "sales", true), rate(prev, "given", "sales", true), pct, on) },
+          { label: "Orders with a discount", value: pct(rate(last, "dorders", "orders")), ...versus(rate(last, "dorders", "orders"), rate(prev, "dorders", "orders"), pct, on) },
+          { label: "Sales with a discount", value: pct(rate(last, "dsales", "sales")), ...versus(rate(last, "dsales", "sales"), rate(prev, "dsales", "sales"), pct, on) },
         ]} />
+        {note && <p className="text-body-2-medium text-text-tertiary">{note}</p>}
         <Block title="By discount code" note={d.day ? `Orders of ${nice(d.day)}` : undefined}>
-          <DataTable label="Discount codes" rows={(d.rows ?? []).map((r: unknown[]) => ({ code: r[0], orders: r[1], sales: r[2], given: r[3], units: r[4] }))} cols={[
+          <DataTable label="Discount codes" rows={(d.rows ?? []).map(codeRow)} cols={[
             { h: "Code", cell: (r) => r.code },
-            { h: "Orders", cell: (r) => num(r.orders) },
-            { h: "Sales", cell: (r) => inr(r.sales) },
-            { h: "Discount given", cell: (r) => inr(r.given) },
-            { h: "Discount rate", cell: (r) => pct(ratio(r.given, r.sales + r.given)) },
-            { h: "Units", cell: (r) => num(r.units) },
+            { h: "Orders", cell: (r) => <Vs now={r.orders} then={wasCode.get(r.code)?.orders} format={num} fair={!live} /> },
+            { h: "Sales", cell: (r) => <Vs now={r.sales} then={wasCode.get(r.code)?.sales} format={inr} fair={!live} /> },
+            { h: "Discount given", cell: (r) => <Vs now={r.given} then={wasCode.get(r.code)?.given} format={inr} fair={!live} /> },
+            { h: "Discount rate", cell: (r) => { const p = wasCode.get(r.code); return <Vs now={ratio(r.given, r.sales + r.given)} then={p && ratio(p.given, p.sales + p.given)} format={pct} />; } },
+            { h: "Units", cell: (r) => <Vs now={r.units} then={wasCode.get(r.code)?.units} format={num} fair={!live} /> },
           ]} />
         </Block>
         <Block title="The last seven days">
@@ -298,22 +338,34 @@ export function AudienceSection(w: P) {
   const [win, setWin] = useState<"today" | "d7">("today");
   const d = s.data, seg = (d?.[win] ?? {}) as Record<string, Rec>;
   const rows: Rec[] = Object.entries(seg).map(([name, v]) => ({ name, ...v }));
-  const all = rows.reduce((a, r) => ({ spend: a.spend + r.spend, value: a.value + r.value }), { spend: 0, value: 0 });
+  const total = (m: Record<string, Rec>) => Object.values(m).reduce((a, r) => ({ spend: a.spend + r.spend, value: a.value + r.value }), { spend: 0, value: 0 });
+  const all = total(seg);
+  const cw = cmpWin({ ...w, from: null }), c = useApi(cw ? `tracker/audience?day=${cw.day}` : null, w.tick).data;
+  const was = (c?.[win] ?? null) as Record<string, Rec> | null, wasAll = was && total(was);
+  // The seven-day window is made of finished days, so only "today" can be still filling up.
+  const live = win === "today" && isLive(w), on = cw ? `on ${nice(cw.day)}` : "";
+  const note = c ? cmpNote(cw && { ...cw, from: null }, live) : null;
+  const campRow = (r: unknown[]): Rec => ({ name: r[0], seg: r[1], spend: r[2], value: r[3], freq: r[4], impr: r[5] });
+  // The campaign table is always the selected day, whichever window the audience table is on.
+  const wasCamp = new Map<unknown, Rec>(((c?.camps ?? []) as unknown[][]).map((r) => [r[0], campRow(r)])), dayLive = isLive(w);
   return (
     <Loaded state={s}>
       {d && <>
         <Kpis items={[
-          { label: "Meta spend", value: inr(all.spend) },
-          { label: "Meta purchase value", value: inr(all.value) },
-          { label: "Meta ROAS", value: x2(ratio(all.value, all.spend)) },
-          ...rows.map((r) => ({ label: `${r.name} · share of spend`, value: pct(ratio(r.spend, all.spend)), note: `ROAS ${x2(ratio(r.value, r.spend))}` })),
+          { label: "Meta spend", value: inr(all.spend), ...versus(all.spend, wasAll?.spend, inr, on, !live) },
+          { label: "Meta purchase value", value: inr(all.value), ...versus(all.value, wasAll?.value, inr, on, !live) },
+          { label: "Meta ROAS", value: x2(ratio(all.value, all.spend)), ...versus(ratio(all.value, all.spend), wasAll && ratio(wasAll.value, wasAll.spend), x2, on) },
+          ...rows.map((r) => ({ label: `${r.name} · share of spend`, value: pct(ratio(r.spend, all.spend)),
+            delta: delta(ratio(r.spend, all.spend), was?.[r.name] && wasAll ? ratio(was[r.name].spend, wasAll.spend) : null),
+            note: [`ROAS ${x2(ratio(r.value, r.spend))}`, was?.[r.name] && wasAll && `${pct(ratio(was[r.name].spend, wasAll.spend))} ${on}`].filter(Boolean).join(" · ") })),
         ]} />
+        {note && <p className="text-body-2-medium text-text-tertiary">{note}</p>}
         <Block title="By audience" aside={<Pick label="Window" value={win} onChange={setWin} options={[["today", "Selected day"], ["d7", "Last 7 days"]]} />}>
           <DataTable label="Audiences" rows={rows} cols={[
             { h: "Audience", cell: (r) => r.name },
-            { h: "Spend", cell: (r) => inr(r.spend) },
-            { h: "Purchase value", cell: (r) => inr(r.value) },
-            { h: "ROAS", cell: (r) => x2(ratio(r.value, r.spend)) },
+            { h: "Spend", cell: (r) => <Vs now={r.spend} then={was?.[r.name]?.spend} format={inr} fair={!live} /> },
+            { h: "Purchase value", cell: (r) => <Vs now={r.value} then={was?.[r.name]?.value} format={inr} fair={!live} /> },
+            { h: "ROAS", cell: (r) => <Vs now={ratio(r.value, r.spend)} then={was?.[r.name] && ratio(was[r.name].value, was[r.name].spend)} format={x2} /> },
             { h: "Impressions", cell: (r) => num(r.impr) },
             { h: "Reach", cell: (r) => num(r.reach) },
             { h: "Frequency", cell: (r) => (r.reach ? (r.impr / r.reach).toFixed(2) : "—") },
@@ -321,12 +373,12 @@ export function AudienceSection(w: P) {
           ]} />
         </Block>
         <Block title="By campaign" note="The selected day">
-          <DataTable label="Campaigns by audience" rows={(d.camps ?? []).map((r: unknown[]) => ({ name: r[0], seg: r[1], spend: r[2], value: r[3], freq: r[4], impr: r[5] }))} cols={[
+          <DataTable label="Campaigns by audience" rows={(d.camps ?? []).map(campRow)} cols={[
             { h: "Campaign", cell: (r) => r.name },
             { h: "Audience", text: true, cell: (r) => <Chip variant="subtle" color={r.seg === "New" ? "blue" : r.seg === "Engaged" ? "purple" : "cyan"}>{r.seg}</Chip> },
-            { h: "Spend", cell: (r) => inr(r.spend) },
-            { h: "Purchase value", cell: (r) => inr(r.value) },
-            { h: "ROAS", cell: (r) => x2(ratio(r.value, r.spend)) },
+            { h: "Spend", cell: (r) => <Vs now={r.spend} then={wasCamp.get(r.name)?.spend} format={inr} fair={!dayLive} /> },
+            { h: "Purchase value", cell: (r) => <Vs now={r.value} then={wasCamp.get(r.name)?.value} format={inr} fair={!dayLive} /> },
+            { h: "ROAS", cell: (r) => { const p = wasCamp.get(r.name); return <Vs now={ratio(r.value, r.spend)} then={p && ratio(p.value, p.spend)} format={x2} />; } },
             { h: "Frequency", cell: (r) => (r.freq == null ? "—" : Number(r.freq).toFixed(2)) },
             { h: "Impressions", cell: (r) => num(r.impr) },
           ]} />
@@ -343,27 +395,34 @@ export function BudgetSection(w: P) {
   const rows = (s.data?.rows ?? []) as Rec[];
   const daily = rows.filter((r) => !r.life);
   const sum = (list: Rec[], k: string) => list.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+  const cw = cmpWin({ ...w, from: null }), c = useApi(cw ? `tracker/budget?day=${cw.day}` : null, w.tick).data;
+  const was = (c?.rows ?? null) as Rec[] | null, wasDaily = was?.filter((r) => !r.life) ?? null;
+  const then = (list: Rec[] | null, k: string) => (list ? sum(list, k) : null);
+  const key = (r: Rec) => `${r.src}|${r.level}|${r.name}`, wasBy = new Map((was ?? []).map((r) => [key(r), r])), wasRow = (r: Rec) => wasBy.get(key(r));
+  const live = isLive(w), on = cw ? `on ${nice(cw.day)}` : "", note = c ? cmpNote(cw && { ...cw, from: null }, live) : null;
   return (
     <Loaded state={s}>
       {s.data && <>
         <Kpis items={[
-          { label: "Daily budget", value: inr(sum(daily, "budget")), note: `${daily.length} with a daily budget` },
-          { label: "Spent so far", value: inr(sum(rows, "spend")) },
-          { label: "Budget used", value: pct(ratio(sum(daily, "spend"), sum(daily, "budget"))) },
-          { label: "Purchase value", value: inr(sum(rows, "value")) },
-          { label: "ROAS today", value: x2(ratio(sum(rows, "value"), sum(rows, "spend"))) },
-          { label: "ROAS · last 7 days", value: x2(ratio(sum(rows, "v7"), sum(rows, "sp7"))) },
+          { label: "Daily budget", value: inr(sum(daily, "budget")), delta: delta(sum(daily, "budget"), then(wasDaily, "budget")),
+            note: [`${daily.length} with a daily budget`, was && `${inr(then(wasDaily, "budget"))} ${on}`].filter(Boolean).join(" · ") },
+          { label: "Spent so far", value: inr(sum(rows, "spend")), ...versus(sum(rows, "spend"), then(was, "spend"), inr, on, !live) },
+          { label: "Budget used", value: pct(ratio(sum(daily, "spend"), sum(daily, "budget"))), ...versus(ratio(sum(daily, "spend"), sum(daily, "budget")), ratio(then(wasDaily, "spend"), then(wasDaily, "budget")), pct, on, !live) },
+          { label: "Purchase value", value: inr(sum(rows, "value")), ...versus(sum(rows, "value"), then(was, "value"), inr, on, !live) },
+          { label: "ROAS today", value: x2(ratio(sum(rows, "value"), sum(rows, "spend"))), ...versus(ratio(sum(rows, "value"), sum(rows, "spend")), ratio(then(was, "value"), then(was, "spend")), x2, on) },
+          { label: "ROAS · last 7 days", value: x2(ratio(sum(rows, "v7"), sum(rows, "sp7"))), ...versus(ratio(sum(rows, "v7"), sum(rows, "sp7")), ratio(then(was, "v7"), then(was, "sp7")), x2, on) },
         ]} />
+        {note && <p className="text-body-2-medium text-text-tertiary">{note}</p>}
         <Block title="Every budget" note="Campaigns and ad sets that hold a budget, on Meta and Google">
           <DataTable label="Budgets" rows={rows} cols={[
             { h: "Name", cell: (r) => r.name },
             { h: "Platform", text: true, cell: (r) => <Chip variant="subtle" color={r.src === "Meta" ? "blue" : "orange"}>{r.src}</Chip> },
             { h: "Level", text: true, cell: (r) => r.level },
             { h: "Bidding", text: true, cell: (r) => r.bid ?? "—" },
-            { h: "Budget", cell: (r) => `${inr(r.budget)}${r.life ? " lifetime" : ""}` },
-            { h: "Spent", cell: (r) => inr(r.spend) },
+            { h: "Budget", cell: (r) => (r.life ? `${inr(r.budget)} lifetime` : <Vs now={r.budget} then={wasRow(r)?.budget} format={inr} />) },
+            { h: "Spent", cell: (r) => <Vs now={r.spend} then={wasRow(r)?.spend} format={inr} fair={!live} /> },
             { h: "Used", cell: (r) => (r.life ? "—" : pct(ratio(r.spend, r.budget), 0)) },
-            { h: "ROAS today", cell: (r) => x2(ratio(r.value, r.spend)) },
+            { h: "ROAS today", cell: (r) => { const p = wasRow(r); return <Vs now={ratio(r.value, r.spend)} then={p && ratio(p.value, p.spend)} format={x2} />; } },
             { h: "Spend · 7 days", cell: (r) => inr(r.sp7) },
             { h: "ROAS · 7 days", cell: (r) => x2(ratio(r.v7, r.sp7)) },
           ]} />

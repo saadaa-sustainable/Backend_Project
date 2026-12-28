@@ -14,9 +14,8 @@ import { Chip, type ChipColor } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { InputBase } from "@/components/base/input/input";
-import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { Block, DataTable, Kpis, Loaded } from "@/components/tracker/kit";
-import { apiUrl, inr, num, useApi, wakeFetch, type Rec, type Win } from "@/lib/tracker";
+import { apiUrl, cmpNote, cmpWin, delta, inr, isLive, istToday, num, useApi, wakeFetch, winLabel, type Delta, type Rec, type Win } from "@/lib/tracker";
 import { cx } from "@/utils/cx";
 
 // One colour per channel and per step, the same in the tile and in the table's chips. Meta and Google keep the tracker's own source colours.
@@ -58,7 +57,6 @@ const TIER: Record<Tier, { label: string; step: string; title: string; on: strin
 const BATCH = 500, PAGE = 100;
 const dt = (s: string | null) => (s ? new Date(s).toISOString().slice(0, 16).replace("T", " ") : "—");
 const tail = (id: string | null) => (id ? id.replace(/^gid:\/\/shopify\/\w+\//, "") : "—");
-const istToday = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 const clip = (v: string | null, w: string) => <span className={cx("inline-block truncate align-bottom", w)} title={v ?? ""}>{v ?? "—"}</span>;
 
 type ColDef = { key: string; h: string; right?: boolean; get: (r: Rec) => unknown; cell: (r: Rec) => ReactNode };
@@ -92,8 +90,8 @@ const CSV: [string, (r: Rec) => unknown][] = [
 ];
 
 /** A figure that is also a filter: press to select, as the dashboard's tiles do. */
-function Tile({ color, eyebrow, label, value, sub, badge, hint, selected, dim, onPress }: {
-  color: ChipColor; eyebrow?: string; label: string; value: string; sub: string; badge?: string; hint?: string; selected: boolean; dim: boolean; onPress: () => void;
+function Tile({ color, eyebrow, label, value, sub, was, change, badge, hint, selected, dim, onPress }: {
+  color: ChipColor; /** The comparison: what the figure was, and the change when the two are comparable. */ was?: string; change?: Delta; eyebrow?: string; label: string; value: string; sub: string; badge?: string; hint?: string; selected: boolean; dim: boolean; onPress: () => void;
 }) {
   return (
     <button type="button" aria-pressed={selected} title={hint} onClick={onPress}
@@ -104,8 +102,12 @@ function Tile({ color, eyebrow, label, value, sub, badge, hint, selected, dim, o
         <span className={cx("text-body-medium text-text-secondary", !eyebrow && "truncate")}>{label}</span>
         {badge && <Chip variant="subtle" color={color}>{badge}</Chip>}
       </span>
-      <span className={cx("text-title-2-medium tabular-nums", ACCENT[color][1])}>{value}</span>
+      <span className="flex flex-wrap items-center gap-2">
+        <span className={cx("text-title-2-medium tabular-nums", ACCENT[color][1])}>{value}</span>
+        {change && <Chip variant="bold" color={change.color}>{change.text}</Chip>}
+      </span>
       <span className="truncate text-body-2-medium tabular-nums text-text-tertiary">{sub}</span>
+      {was && <span className="truncate text-body-2-medium tabular-nums text-text-tertiary">{was}</span>}
     </button>
   );
 }
@@ -221,6 +223,12 @@ export function UtmSection(w: Win) {
   // The channel tiles are the server's totals for the whole period; only the date range narrows them.
   const counts = (d?.channel_counts ?? {}) as Record<string, { count: number; sales: number }>;
   const allOrders = Object.values(counts).reduce((n, c) => n + c.count, 0), allSales = Object.values(counts).reduce((n, c) => n + c.sales, 0);
+  // The comparison window's totals; one row is asked for because only the summaries are read.
+  const cw = cmpWin(w), cd = useApi(cw ? `tracker/last-click-utm?from_date=${cw.from ?? cw.day}&to_date=${cw.day}&limit=1&offset=0` : null, w.tick).data;
+  type Counts = Record<string, { count: number; sales: number }>;
+  const wasCounts = (cd?.channel_counts ?? null) as Counts | null;
+  const live = isLive(w), cmpText = cd ? cmpNote(cw, live) : null;
+  const against = (now: number, m: Counts | null, k: string) => (m && cw ? { was: `${num(m[k]?.count ?? 0)} on ${winLabel(cw)}`, change: live ? undefined : delta(now, m[k]?.count) } : {});
   const drillRows = ((d?.channel_sources?.[channel] ?? []) as Rec[]);
   const advanced = [typed.utm_campaign, typed.utm_content, typed.utm_term, typed.matched_value, only].filter(Boolean).length;
   const clear = () => { setChannel(""); setDrill(false); setSources(new Set()); setMedium(""); setOnly(""); setText({ search: "", utm_campaign: "", utm_content: "", utm_term: "", matched_value: "" }); };
@@ -229,11 +237,11 @@ export function UtmSection(w: Win) {
   return (
     <Loaded state={s}>
       {d && <>
-        <Block title="Orders by channel" note="Last click, from the order's UTM · refreshed hourly"
+        <Block title="Orders by channel" note={`Last click, from the order's UTM · refreshed hourly${cmpText ? ` · ${cmpText}` : ""}`}
                aside={<Button variant="ghost" size="small" onClick={() => { setChannel(""); setDrill(false); }}>all channels · {num(allOrders)} orders · {inr(allSales)}</Button>}>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             {CHANNELS.map((ch) => ({ ch, c: counts[ch] ?? { count: 0, sales: 0 } })).sort((a, b) => b.c.count - a.c.count).map(({ ch, c }) => (
-              <Tile key={ch} color={CHANNEL_COLOR[ch]} label={ch} value={num(c.count)} sub={inr(c.sales)} badge={`${(allOrders ? (c.count / allOrders) * 100 : 0).toFixed(1)}%`}
+              <Tile key={ch} color={CHANNEL_COLOR[ch]} label={ch} value={num(c.count)} sub={inr(c.sales)} {...against(c.count, wasCounts, ch)} badge={`${(allOrders ? (c.count / allOrders) * 100 : 0).toFixed(1)}%`}
                     dim={!c.count} selected={channel === ch}
                     onPress={() => { if (channel === ch) setDrill((v) => !v); else { setChannel(ch); setDrill(true); setPage(0); } }} />
             ))}
