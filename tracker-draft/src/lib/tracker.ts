@@ -48,7 +48,7 @@ export const winQs = (w: Win, opts: { range?: boolean; cmp?: boolean } = { range
 console.assert(winQs({ day: "2026-12-10", from: "2026-12-04", cmp: "&compare=false", cmpMode: "none", cmpRange: null, tick: 0 }, { range: true, cmp: true }) === "?day=2026-12-10&from_day=2026-12-04&compare=false", "winQs");
 
 export const istToday = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
-const shiftDay = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+export const shiftDay = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 
 /** The comparison as a window of its own, for an endpoint that answers one window at a time.
  *  `base` is the day a section shows when none is picked, if that is not today. null = no comparison. */
