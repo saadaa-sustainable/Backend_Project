@@ -80,9 +80,10 @@ function MappedAd({ ad, assetId, latest }: { ad: AssetIteration; assetId: string
 }
 
 /** The benchmarks of the Winning Content deck, on all the asset's ads
- *  combined. A cost range passes at or under its top; ROAS passes at or
- *  above its bottom. A check with no data (a graphic has no video plays)
- *  is neither pass nor fail. */
+ *  combined. A cost range passes at or under its top. A check with no
+ *  data (a graphic has no video plays) is neither pass nor fail. The
+ *  asset passes the scorecard on PASS_AT met checks. */
+const PASS_AT = 3;
 function Scorecard({ ads, reach }: { ads: AssetIteration[]; reach: number | null }) {
   const t = (key: "spend" | "impressions" | "conv_value" | "reach" | "purchases" | "link_clicks" | "thruplays"
     | "three_sec_plays" | "post_engagements" | "add_to_cart" | "atc_spend" | "daily_outbound_clicks" | "daily_impressions") =>
@@ -99,18 +100,21 @@ function Scorecard({ ads, reach }: { ads: AssetIteration[]; reach: number | null
     check("Attention", "Engagement rate", "≥ 5%", divide(t("post_engagements"), imp, 100), pct, (n) => n >= 5),
     check("Click", "Outbound CTR", "≥ 1.5%", divide(t("daily_outbound_clicks"), t("daily_impressions"), 100), pct, (n) => n >= 1.5),
     check("Click", "Cost per click", "< ₹10", divide(spend, t("link_clicks")), cost, (n) => n < 10),
-    check("Delivery", "Impressions", "> 50,000", ads.length ? imp : null, number, (n) => n > 50000),
     check("Delivery", "CPM", "₹150 to ₹250", divide(spend, imp, 1000), cost, (n) => n <= 250),
-    check("Delivery", "Frequency", "< 2", divide(imp, reach ?? t("reach")), ratio, (n) => n < 2),
+    check("Delivery", "Cumulative frequency", "< 2", divide(imp, reach ?? t("reach")), ratio, (n) => n < 2),
+    // Lifetime incremental reach is the reach itself: nobody was reached before the first day.
+    check("Delivery", "Cost per 1,000 incremental reach", "< ₹400 good, < ₹600 fair", divide(spend, reach ?? t("reach"), 1000), cost, (n) => n < 600),
     check("Sales", "Cost per add to cart", "₹80 to ₹100", divide(t("atc_spend"), t("add_to_cart")), cost, (n) => n <= 100),
     check("Sales", "Cost per purchase", "₹350 to ₹400", divide(spend, t("purchases")), cost, (n) => n <= 400),
-    check("Sales", "ROAS", "3.5x to 6x", divide(t("conv_value"), spend), ratio, (n) => n >= 3.5),
+    check("Sales", "ROAS", "≥ 3x", divide(t("conv_value"), spend), ratio, (n) => n >= 3),
   ];
   const judged = checks.filter((c) => c.pass != null);
+  const met = judged.filter((c) => c.pass).length;
   return <section className="mt-5" aria-label="Benchmark scorecard">
     <div className="flex flex-wrap items-baseline gap-3 border-b border-border-primary pb-2">
       <h4 className="text-[15px] font-semibold">Benchmark scorecard</h4>
-      <span className="text-[12px] text-text-secondary">{judged.filter((c) => c.pass).length} of {judged.length} checks passed · all ads combined, lifetime</span>
+      <span className={`px-1.5 py-0.5 text-[11px] font-semibold ${met >= PASS_AT ? "bg-success-bg text-success-text" : "bg-error-bg text-error-text"}`}>{met >= PASS_AT ? "Passed" : "Not passed"}</span>
+      <span className="text-[12px] text-text-secondary">{met} of {judged.length} checks met, {PASS_AT} needed · all ads combined, lifetime</span>
     </div>
     <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
       {checks.map((c) => <div key={c.label} className="border border-border-primary px-3 py-2">
@@ -123,7 +127,7 @@ function Scorecard({ ads, reach }: { ads: AssetIteration[]; reach: number | null
         <div className="mt-0.5 text-[11px] text-text-tertiary">Benchmark {c.benchmark}</div>
       </div>)}
     </div>
-    <p className="mt-2 text-[12px] leading-relaxed text-text-secondary">A cost passes at or under the top of its range; ROAS passes at or above the bottom. Outbound CTR and cost per add to cart use daily data, which starts on 29 Dec 2025. Video checks show No data for an asset with no video plays.</p>
+    <p className="mt-2 text-[12px] leading-relaxed text-text-secondary">A cost passes at or under the top of its range. Reach is counted once per person across the asset’s ads where Meta’s figure is in. Outbound CTR and cost per add to cart use daily data, which starts on 29 Dec 2025. Video checks show No data for an asset with no video plays.</p>
   </section>;
 }
 

@@ -176,6 +176,16 @@ async def test_result_narrows_rows_and_total_but_not_the_counts(client, session)
     assert data["result_counts"]["Winner"]["count"] == 3
 
 
+async def test_overall_limits_are_the_requests_and_default_to_the_framework(client, session):
+    session.execute.side_effect = empty_asset_results()
+    await client.get("/admin/analytics/asset-analysis", params={"roas": 4, "sort": "impressions"})
+    query, bound = session.execute.call_args_list[0].args
+    assert (bound["roas"], bound["min_impressions"], bound["ncp_cost"]) == (4, 50000, 525)
+    assert (bound["signal_ncp_cost"], bound["visit_cost"], bound["test_days"]) == (550, 12, 14)
+    assert ":signal_ncp_cost" in str(query) and "impressions DESC" in str(query)
+    assert session.execute.call_args_list[1].args[1]["roas"] == 4
+
+
 def test_asset_reach_calls_meta_only_for_groups_that_can_move():
     from scripts.fetch_asset_reach import needs_call
     assert not needs_call(1, True, None)          # one ad is already de-duplicated

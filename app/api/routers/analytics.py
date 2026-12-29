@@ -13224,21 +13224,24 @@ prev AS (
 ),
 judged AS (
   SELECT r.*,
-         -- The asset judged as ONE ad: the framework's own rules and
-         -- thresholds (app/services/silver/ad_lifecycle.py) applied to
-         -- the totals of all its ads. Keep the two in step.
+         -- The asset judged as ONE ad: the framework's rules
+         -- (app/services/silver/ad_lifecycle.py) applied to the totals
+         -- of all its ads. The limits are the request's, defaulting to
+         -- the framework's. Below the impression floor a cheap new
+         -- customer is a signal too, at its own, looser limit.
          CASE
-           WHEN r.impressions >= 50000
-            AND (r.conv_value / NULLIF(r.spend, 0) >= 3.0 OR r.spend / NULLIF(r.ncp, 0) <= 525)
-            AND r.spend / NULLIF(r.ftewv, 0) <= 12            THEN 'Incremental Winner'
-           WHEN r.impressions >= 50000
-            AND (r.conv_value / NULLIF(r.spend, 0) >= 3.0 OR r.spend / NULLIF(r.ncp, 0) <= 525)
+           WHEN r.impressions >= :min_impressions
+            AND (r.conv_value / NULLIF(r.spend, 0) >= :roas OR r.spend / NULLIF(r.ncp, 0) <= :ncp_cost)
+            AND r.spend / NULLIF(r.ftewv, 0) <= :visit_cost   THEN 'Incremental Winner'
+           WHEN r.impressions >= :min_impressions
+            AND (r.conv_value / NULLIF(r.spend, 0) >= :roas OR r.spend / NULLIF(r.ncp, 0) <= :ncp_cost)
                                                               THEN 'Winner'
-           WHEN r.impressions >= 50000
-            AND r.spend / NULLIF(r.ftewv, 0) <= 12            THEN 'P0 analysis'
-           WHEN r.impressions >= 50000                        THEN 'P1 analysis'
-           WHEN r.conv_value / NULLIF(r.spend, 0) >= 3.0      THEN 'P2 analysis'
-           WHEN r.last_tested > CURRENT_DATE - 14             THEN 'Result Awaited'
+           WHEN r.impressions >= :min_impressions
+            AND r.spend / NULLIF(r.ftewv, 0) <= :visit_cost   THEN 'P0 analysis'
+           WHEN r.impressions >= :min_impressions             THEN 'P1 analysis'
+           WHEN r.conv_value / NULLIF(r.spend, 0) >= :roas
+             OR r.spend / NULLIF(r.ncp, 0) <= :signal_ncp_cost THEN 'P2 analysis'
+           WHEN r.last_tested > CURRENT_DATE - CAST(:test_days AS integer) THEN 'Result Awaited'
            ELSE 'Discarded'
          END AS overall_result
     FROM roll r
@@ -13457,8 +13460,12 @@ def _asset_params(
     media: str | None, account_name: str | None, search: str | None,
     only: str | None, from_date: date | None, to_date: date | None,
     status: str | None = None, basis: str = "current", product: str | None = None,
+    min_impressions: float = 50000, roas: float = 3.0, ncp_cost: float = 525,
+    signal_ncp_cost: float = 550, visit_cost: float = 12, test_days: int = 14,
 ) -> dict[str, object]:
     return {
+        "min_impressions": min_impressions, "roas": roas, "ncp_cost": ncp_cost,
+        "signal_ncp_cost": signal_ncp_cost, "visit_cost": visit_cost, "test_days": test_days,
         "media": media,
         "account_name": account_name,
         "search": f"%{search}%" if search else None,
@@ -13507,12 +13514,20 @@ async def get_asset_analysis(
         description="Comma-separated results (on the requested basis) to list. "
                     "Narrows `rows` and `total` only, so `result_counts` keeps every result's size.",
     ),
-    sort: Literal["spend", "roas", "iterations", "last_tested", "ncp"] = Query(default="spend"),
+    min_impressions: float = Query(default=50000, ge=0, description="Overall verdict: impressions an asset needs to win or fail."),
+    roas: float = Query(default=3.0, ge=0, description="Overall verdict: ROAS that counts as selling."),
+    ncp_cost: float = Query(default=525, ge=0, description="Overall verdict: cost per new customer that counts as selling."),
+    signal_ncp_cost: float = Query(default=550, ge=0, description="Overall verdict: cost per new customer that is a signal below the impression floor."),
+    visit_cost: float = Query(default=12, ge=0, description="Overall verdict: cost per first-time visit that counts as cheap."),
+    test_days: int = Query(default=14, ge=0, le=3650, description="Overall verdict: days an asset with no signal stays Result Awaited."),
+    sort: Literal["spend", "roas", "iterations", "last_tested", "ncp", "impressions"] = Query(default="spend"),
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
 ) -> AssetAnalysisResponse:
-    params = _asset_params(media, account_name, search, only, from_date, to_date, status, basis, product)
+    params = _asset_params(media, account_name, search, only, from_date, to_date, status, basis, product,
+                           min_impressions, roas, ncp_cost, signal_ncp_cost, visit_cost, test_days)
     sort_sql = {
+        "impressions": "impressions DESC NULLS LAST, purchases DESC NULLS LAST",
         "spend": "spend DESC NULLS LAST",
         "roas": "(conv_value / NULLIF(spend, 0)) DESC NULLS LAST",
         "ncp": "ncp DESC NULLS LAST",
