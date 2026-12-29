@@ -118,7 +118,7 @@ export function HourlySection(w: Win) {
   const [error, setError] = useState<string | null>(null);
   const [metric, setMetric] = useState<MetricKey>("revenue");
   const [showChange, setShowChange] = useState(true);
-  const aud = useApi(day ?? data?.today.day ? `tracker/audience?day=${day ?? data?.today.day}` : null, tick).data;
+  const aud = useApi(day ?? data?.today?.day ? `tracker/audience?day=${day ?? data?.today?.day}` : null, tick).data;
 
   const load = useCallback(() => {
     wakeFetch(apiUrl(`hourly-tracker${query}`))
