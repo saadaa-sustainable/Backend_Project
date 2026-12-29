@@ -3387,7 +3387,14 @@ export interface AssetAnalysisParams {
   result?: string;
   search?: string;
   only?: "ever_won" | "won_fell" | "never";
-  sort?: "spend" | "roas" | "iterations" | "last_tested" | "ncp";
+  sort?: "spend" | "roas" | "iterations" | "last_tested" | "ncp" | "impressions";
+  /** Limits of the overall verdict; each defaults to the framework's. */
+  min_impressions?: number;
+  roas?: number;
+  ncp_cost?: number;
+  signal_ncp_cost?: number;
+  visit_cost?: number;
+  test_days?: number;
   limit?: number;
   offset?: number;
 }

@@ -4,11 +4,12 @@
  * Asset Reporting — every asset placed by one flow of questions.
  *
  * The asset is judged as ONE ad (all its ads combined, the API's
- * `overall` basis) and asked, in order: enough reach, does it sell, does
- * it bring cheap new visits. The tabs are the results of that flow, each
- * with its definition and live count; the flow chart itself sits behind
- * a disclosure. Opening an asset shows its benchmark scorecard. Same
- * endpoint, cards and drawer as Asset Analysis.
+ * `overall` basis) and asked, in order: enough impressions, does it
+ * sell, does it bring cheap new visits; below the impression floor,
+ * is there a purchase signal and is it still being tested. The tabs are
+ * the results of that flow; its limits are editable here and travel
+ * with the request. An asset over the floor opens with its benchmark
+ * scorecard. Same endpoint, cards and drawer as Asset Analysis.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -22,33 +23,47 @@ import { AssetAnalysisDrawer } from "./AssetAnalysisDrawer";
 
 const nf = new Intl.NumberFormat("en-IN");
 
-/** The six results of the flow. `values` are the framework's stored
- *  names; "No result" is the two that never reached a verdict. */
-const RESULTS = [
-  { key: "iw", x: 70, name: "Incremental Winner", rule: "Reach, sells, cheap new visits", sub: ["Sells and brings", "cheap new visits"], values: ["Incremental Winner"], ink: "#2F6B3A" },
-  { key: "w", x: 210, name: "Winner", rule: "Reach and sells", sub: ["Sells"], values: ["Winner"], ink: "#2F6B3A" },
-  { key: "p0", x: 350, name: "P0", rule: "Reach and cheap new visits, no sales", sub: ["Pre-click winner,", "no sales yet"], values: ["P0 analysis"], ink: "#1D4E89" },
-  { key: "p1", x: 490, name: "P1", rule: "Reach, but no sales and no cheap visits", sub: ["Failed result"], values: ["P1 analysis"], ink: "#9E0C24" },
-  { key: "p2", x: 690, name: "P2", rule: "No reach yet, ROAS ≥ 3.0", sub: ["Some signal,", "result awaited"], values: ["P2 analysis"], ink: "#8E6608" },
-  { key: "none", x: 830, name: "No result", rule: "No reach and no sales signal", sub: ["Not enough data,", "or nothing to show"], values: ["Result Awaited", "Discarded"], ink: "#6B7280" },
-] as const;
-type ResultKey = (typeof RESULTS)[number]["key"];
-const ALL: ResultKey[] = RESULTS.map((r) => r.key);
-
-const QUESTIONS: [number, number, number, string, string][] = [
-  // x, y, width, question, rule
-  [410, 96, 220, "1. Enough reach?", "Impressions ≥ 50,000"],
-  [160, 200, 240, "2. Does it sell?", "ROAS ≥ 3.0, or cost per new customer ≤ ₹525"],
-  [670, 200, 180, "Early sales signal?", "ROAS ≥ 3.0"],
-  [45, 310, 190, "3. Cheap new visits?", "Cost per first-time visit ≤ ₹12"],
-  [325, 310, 190, "3. Cheap new visits?", "Cost per first-time visit ≤ ₹12"],
+/** The limits of the flow; the API's own defaults. */
+const DEFAULTS = { min_impressions: 50000, roas: 3, ncp_cost: 525, signal_ncp_cost: 550, visit_cost: 12, test_days: 14 };
+type Limits = typeof DEFAULTS;
+const LIMIT_FIELDS: [keyof Limits, string][] = [
+  ["min_impressions", "Impressions needed"], ["roas", "ROAS"], ["ncp_cost", "Cost per new customer, ₹"],
+  ["signal_ncp_cost", "P2 cost per new customer, ₹"], ["visit_cost", "Cost per first-time visit, ₹"],
+  ["test_days", "Result awaited, days"],
 ];
+
+type ResultKey = "iw" | "w" | "p0" | "p1" | "p2" | "awaited" | "none";
+/** The seven results of the flow. `values` are the framework's stored names. */
+const results = (l: Limits): { key: ResultKey; x: number; name: string; rule: string; sub: string[]; values: string[]; ink: string }[] => [
+  { key: "iw", x: 66, name: "Incremental Winner", rule: "Impressions, sells, cheap new visits", sub: ["More new-customer", "sales, net new reach"], values: ["Incremental Winner"], ink: "#2F6B3A" },
+  { key: "w", x: 204, name: "Winner", rule: "Impressions and sells", sub: ["Sells"], values: ["Winner"], ink: "#2F6B3A" },
+  { key: "p0", x: 342, name: "P0", rule: "Impressions and cheap new visits, no sales", sub: ["Pre-click winner,", "post-click issue"], values: ["P0 analysis"], ink: "#1D4E89" },
+  { key: "p1", x: 480, name: "P1", rule: "Impressions, but no sales and no cheap visits", sub: ["Failed result"], values: ["P1 analysis"], ink: "#9E0C24" },
+  { key: "p2", x: 618, name: "P2", rule: `Under ${nf.format(l.min_impressions)} impressions, ROAS ≥ ${l.roas} or new customer ≤ ₹${nf.format(l.signal_ncp_cost)}`, sub: ["Signal, not enough", `data. Over ${l.test_days} days:`, "retest"], values: ["P2 analysis"], ink: "#8E6608" },
+  { key: "awaited", x: 756, name: "Result Awaited", rule: `No signal yet, newest ad within ${l.test_days} days`, sub: [`Within ${l.test_days} days,`, "no signal yet"], values: ["Result Awaited"], ink: "#6B7280" },
+  { key: "none", x: 894, name: "No result", rule: `No signal in ${l.test_days} days`, sub: ["No result", `in ${l.test_days} days`], values: ["Discarded"], ink: "#6B7280" },
+];
+const ALL: ResultKey[] = ["iw", "w", "p0", "p1", "p2", "awaited", "none"];
+
+const questions = (l: Limits): [number, number, number, string, string][] => {
+  const sells = `ROAS ≥ ${l.roas}, or cost per new customer ≤ ₹`;
+  const visits = `Cost per first-time visit ≤ ₹${nf.format(l.visit_cost)}`;
+  return [ // x, y, width, question, rule
+    [388, 96, 220, "1. Enough impressions?", `Impressions ≥ ${nf.format(l.min_impressions)}`],
+    [153, 200, 240, "2. Does it sell?", sells + nf.format(l.ncp_cost)],
+    [597, 200, 250, "2. Any purchase signal?", sells + nf.format(l.signal_ncp_cost)],
+    [40, 310, 190, "3. Cheap new visits?", visits],
+    [316, 310, 190, "3. Cheap new visits?", visits],
+    [735, 310, 180, "3. Still being tested?", `Newest ad within ${l.test_days} days`],
+  ];
+};
 const EDGES = [
-  "M520 54 V96", "M520 144 V172 H280 V200", "M520 172 H760 V200",
-  "M280 252 V282 H140 V310", "M280 282 H420 V310",
-  "M140 362 V396 H70 V430", "M140 396 H210 V430",
-  "M420 362 V396 H350 V430", "M420 396 H490 V430",
-  "M760 252 V396 H690 V430", "M760 396 H830 V430", "M450 548 V570",
+  "M498 54 V96", "M498 144 V172 H273 V200", "M498 172 H722 V200",
+  "M273 252 V282 H135 V310", "M273 282 H411 V310",
+  "M135 362 V396 H66 V430", "M135 396 H204 V430",
+  "M411 362 V396 H342 V430", "M411 396 H480 V430",
+  "M722 252 V282 H618 V430", "M722 282 H825 V310",
+  "M825 362 V396 H756 V430", "M825 396 H894 V430", "M273 560 V582",
 ];
 
 export function AssetReporting() {
@@ -58,10 +73,18 @@ export function AssetReporting() {
   const [response, setResponse] = useState<{ params: AssetAnalysisParams; data: AssetAnalysisResponse | null; error: string | null } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const closeDrawer = useCallback(() => setOpen(null), []);
+  const [limits, setLimits] = useState(DEFAULTS);
+  const [now] = useState(() => Date.now());
+  const RESULTS = useMemo(() => results(limits), [limits]);
   const result = RESULTS.find((r) => r.key === picked);
   const params = useMemo<AssetAnalysisParams>(() => ({
     basis: "overall", product: product || undefined, result: result?.values.join(","), limit: 200,
-  }), [product, result]);
+    // P2 is a retest queue: the most-served, most-converting first.
+    sort: picked === "p2" ? "impressions" : undefined,
+    ...(limits === DEFAULTS ? {} : limits),
+  }), [product, result, picked, limits]);
+  const stale = (r: AssetAnalysisRow) => picked === "p2" && r.last_tested != null
+    && now - new Date(r.last_tested).getTime() > limits.test_days * 864e5;
   const data = response?.params === params ? response.data : null;
   const error = response?.params === params ? response.error : null;
   const loading = response?.params !== params;
@@ -92,15 +115,17 @@ export function AssetReporting() {
   }
 
   // The last counts stay on the chart while the next result's list loads.
-  const counts = (data ?? (response?.params.product === params.product ? response?.data : null))?.result_counts;
+  const counts = (data ?? (response?.params.product === params.product && response?.params.roas === params.roas ? response?.data : null))?.result_counts;
   const n = (key: ResultKey) => counts
     ? RESULTS.find((r) => r.key === key)!.values.reduce((sum, v) => sum + (counts[v]?.count ?? 0), 0) : null;
   const add = (...keys: ResultKey[]) => counts ? keys.reduce((sum, k) => sum + (n(k) ?? 0), 0) : null;
   const show = (v: number | null) => (v == null ? "—" : nf.format(v));
   const edgeLabels: [number, number, string][] = [
-    [400, 166, `Yes · ${show(add("iw", "w", "p0", "p1"))}`], [640, 166, `No · ${show(add("p2", "none"))}`],
-    [210, 276, `Yes · ${show(add("iw", "w"))}`], [350, 276, `No · ${show(add("p0", "p1"))}`],
-    [105, 390, "Yes"], [175, 390, "No"], [385, 390, "Yes"], [455, 390, "No"], [725, 390, "Yes"], [795, 390, "No"],
+    [385, 166, `Yes · ${show(add("iw", "w", "p0", "p1"))}`], [610, 166, `No · ${show(add("p2", "awaited", "none"))}`],
+    [204, 276, `Yes · ${show(add("iw", "w"))}`], [342, 276, `No · ${show(add("p0", "p1"))}`],
+    [100, 390, "Yes"], [170, 390, "No"], [376, 390, "Yes"], [446, 390, "No"],
+    [664, 276, `Yes · ${show(n("p2"))}`], [778, 276, `No · ${show(add("awaited", "none"))}`],
+    [786, 390, `Yes · ${show(n("awaited"))}`], [864, 390, `No · ${show(n("none"))}`],
   ];
 
   return (
@@ -117,11 +142,11 @@ export function AssetReporting() {
           </select>
         </FilterCell>
       </FilterRule>
-      <p className="text-[12px] text-text-secondary">Each asset is judged on all its ads combined, lifetime, and lands in one result. Pick a result to list its assets; open an asset to see its benchmark scorecard.</p>
+      <p className="text-[12px] text-text-secondary">Each asset is judged on all its ads combined, lifetime, and lands in one result. Pick a result to list its assets; an asset with enough impressions opens with its benchmark scorecard.</p>
 
       {error && <div role="alert" className="border border-error-mid bg-error-bg p-3 text-sm text-error-text">{error}</div>}
 
-      <div role="tablist" aria-label="Result" className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+      <div role="tablist" aria-label="Result" className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
         {([{ key: "all", name: "All assets", rule: "Every result", ink: "#111111" }, ...RESULTS] as const).map((r) => {
           const on = r.key === picked;
           return (
@@ -140,24 +165,44 @@ export function AssetReporting() {
       </div>
 
       <details className="text-[12px] text-text-secondary">
+        <summary className="w-fit cursor-pointer py-1 hover:text-text-primary focus-visible:outline-2">Limits{limits === DEFAULTS ? "" : " · changed"}</summary>
+        {/* Keyed on the applied limits so Reset refills the inputs. */}
+        <form key={JSON.stringify(limits)} className="mt-2 flex flex-wrap items-end gap-3 border border-border-primary bg-bg-white p-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const form = new FormData(e.currentTarget);
+            setLimits(Object.fromEntries(LIMIT_FIELDS.map(([k]) => [k, Math.max(0, Number(form.get(k)) || 0)])) as Limits);
+          }}>
+          {LIMIT_FIELDS.map(([k, label]) => <label key={k} className="flex flex-col gap-1 text-[11px] text-text-secondary">
+            {label}
+            <input name={k} type="number" min="0" step="any" required defaultValue={limits[k]} className={`${filterControlClass} w-[9rem]`} />
+          </label>)}
+          <button type="submit" className="border border-text-primary bg-text-primary px-3 py-2 text-[12px] text-bg-white">Apply</button>
+          <button type="button" onClick={() => setLimits(DEFAULTS)} disabled={limits === DEFAULTS}
+            className="border border-border-primary px-3 py-2 text-[12px] text-text-secondary hover:bg-bg-surface disabled:opacity-50">Reset</button>
+          <p className="basis-full text-[11px] text-text-tertiary">Changes apply to this page for you, until it is reloaded. Other sections keep the standard limits.</p>
+        </form>
+      </details>
+
+      <details className="text-[12px] text-text-secondary">
         <summary className="w-fit cursor-pointer py-1 hover:text-text-primary focus-visible:outline-2">How a result is decided</summary>
         <div className="mt-2 overflow-x-auto border border-border-primary bg-bg-white p-3">
-        <svg viewBox="0 0 900 624" className="block h-auto w-full min-w-[760px] text-text-primary" role="group"
-          aria-label="Result flow: reach, then sales, then cheap new visits.">
+        <svg viewBox="0 0 960 636" className="block h-auto w-full min-w-[820px] text-text-primary" role="group"
+          aria-label="Result flow: impressions, then sales and cheap new visits; below the impression floor, a purchase signal, then whether it is still being tested.">
           <defs>
             <marker id="ar-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
               <path d="M0 0 L10 5 L0 10 z" fill="currentColor" opacity=".55" />
             </marker>
           </defs>
           {EDGES.map((d) => <path key={d} d={d} fill="none" stroke="currentColor" strokeOpacity=".55" strokeWidth="1.2" markerEnd="url(#ar-arrow)" />)}
-          <path d="M70 526 V548 H830 V526 M210 526 V548 M350 526 V548 M490 526 V548 M690 526 V548" fill="none" stroke="currentColor" strokeOpacity=".55" strokeWidth="1.2" />
+          <path d="M66 538 V560 H480 V538 M204 538 V560 M342 538 V560" fill="none" stroke="currentColor" strokeOpacity=".55" strokeWidth="1.2" />
           {edgeLabels.map(([x, y, label]) => <text key={`${x}-${y}`} x={x} y={y} textAnchor="middle" fontSize="11" fill="currentColor" opacity=".7">{label}</text>)}
 
-          <rect x="400" y="10" width="240" height="44" rx="22" fill="none" stroke="currentColor" strokeWidth="1.2" />
-          <text x="520" y="29" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="currentColor">Asset, all its ads combined</text>
-          <text x="520" y="45" textAnchor="middle" fontSize="11" fill="currentColor" opacity=".7">{show(add(...ALL))} assets</text>
+          <rect x="378" y="10" width="240" height="44" rx="22" fill="none" stroke="currentColor" strokeWidth="1.2" />
+          <text x="498" y="29" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="currentColor">Asset, all its ads combined</text>
+          <text x="498" y="45" textAnchor="middle" fontSize="11" fill="currentColor" opacity=".7">{show(add(...ALL))} assets</text>
 
-          {QUESTIONS.map(([x, y, w, q, rule]) => <g key={`${x}-${y}`}>
+          {questions(limits).map(([x, y, w, q, rule]) => <g key={`${x}-${y}`}>
             <rect x={x} y={y} width={w} height="52" rx="6" fill="none" stroke="currentColor" strokeWidth="1.2" />
             <text x={x + w / 2} y={y + 21} textAnchor="middle" fontSize="12.5" fontWeight="600" fill="currentColor">{q}</text>
             <text x={x + w / 2} y={y + 39} textAnchor="middle" fontSize="11" fill="currentColor" opacity=".7">{rule}</text>
@@ -170,16 +215,16 @@ export function AssetReporting() {
               onClick={() => setPicked(r.key)}
               onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPicked(r.key); } }}
               className="cursor-pointer outline-none [&:focus-visible>rect]:stroke-[3] [&:hover>rect]:[fill-opacity:.22]">
-              <rect x={r.x - 64} y="430" width="128" height="96" rx="8" fill={r.ink} fillOpacity={on ? 0.28 : 0.1} stroke={r.ink} strokeWidth={on ? 2.6 : 1.3} />
+              <rect x={r.x - 64} y="430" width="128" height="108" rx="8" fill={r.ink} fillOpacity={on ? 0.28 : 0.1} stroke={r.ink} strokeWidth={on ? 2.6 : 1.3} />
               <text x={r.x} y="452" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="currentColor">{r.name}</text>
               {r.sub.map((line, i) => <text key={line} x={r.x} y={470 + i * 14} textAnchor="middle" fontSize="11" fill="currentColor" opacity=".7">{line}</text>)}
-              <text x={r.x} y="514" textAnchor="middle" fontSize="13" fontWeight="600" fill="currentColor" className="font-mono">{show(n(r.key))}</text>
+              <text x={r.x} y="526" textAnchor="middle" fontSize="13" fontWeight="600" fill="currentColor" className="font-mono">{show(n(r.key))}</text>
             </g>;
           })}
 
-          <rect x="6" y="570" width="888" height="44" rx="8" fill="none" stroke="currentColor" strokeWidth="1.2" />
-          <text x="450" y="589" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="currentColor">4. Benchmark scorecard</text>
-          <text x="450" y="605" textAnchor="middle" fontSize="11" fill="currentColor" opacity=".7">Open any asset: 12 checks on attention, click, delivery and sales, each marked pass or fail</text>
+          <rect x="2" y="582" width="956" height="44" rx="8" fill="none" stroke="currentColor" strokeWidth="1.2" />
+          <text x="480" y="601" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="currentColor">4. Benchmark scorecard, for assets with enough impressions</text>
+          <text x="480" y="617" textAnchor="middle" fontSize="11" fill="currentColor" opacity=".7">Open the asset: 12 checks on attention, click, delivery and sales. It passes when at least 3 are met.</text>
         </svg>
       </div>
       </details>
@@ -187,12 +232,14 @@ export function AssetReporting() {
       <div className="flex flex-wrap items-baseline gap-3 border-b border-border-primary pb-2">
         <h3 className="text-[15px] font-semibold text-text-primary">{result ? `${result.name} · ${result.sub.join(" ")}` : "All assets"}</h3>
         <span role="status" className="text-[12px] text-text-secondary">
-          {loading ? "Loading…" : `Showing ${nf.format(data?.rows.length ?? 0)} of ${nf.format(data?.total ?? 0)} assets, highest spend first`}
+          {loading ? "Loading…" : `Showing ${nf.format(data?.rows.length ?? 0)} of ${nf.format(data?.total ?? 0)} assets, ${picked === "p2" ? "most impressions first, then purchases" : "highest spend first"}`}
         </span>
       </div>
+      {picked === "p0" && <p className="max-w-[80ch] text-[12px] leading-relaxed text-text-secondary">The messaging and angle work, and Meta is taking the data well: the problem is after the click. Check the post-click funnel for poor or bot traffic, then the landing page: a message or offer that does not match the content, or stock that has run out.</p>}
+      {picked === "p2" && <p className="max-w-[80ch] text-[12px] leading-relaxed text-text-secondary">A purchase signal on too small a test. An asset last tested over {limits.test_days} days ago is marked Retest: a prime candidate for a new test.</p>}
       {!loading && data?.rows.length === 0 && <p className="py-5 text-[13px] text-text-tertiary">No assets in this result.</p>}
       <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
-        {(data?.rows ?? []).map((r) => <AssetCard key={r.asset_id} r={r} onOpen={() => setOpen(r)} showPreview />)}
+        {(data?.rows ?? []).map((r) => <AssetCard key={r.asset_id} r={r} onOpen={() => setOpen(r)} showPreview note={stale(r) ? "Retest" : undefined} />)}
       </div>
       {data && data.rows.length < data.total && (
         <button type="button" disabled={loadingMore} onClick={loadMore}
@@ -200,7 +247,7 @@ export function AssetReporting() {
           {loadingMore ? "Loading more…" : "Load more assets"}
         </button>
       )}
-      {open && <AssetAnalysisDrawer key={open.asset_id} row={open} onClose={closeDrawer} scorecard />}
+      {open && <AssetAnalysisDrawer key={open.asset_id} row={open} onClose={closeDrawer} scorecard={open.impressions >= limits.min_impressions} />}
     </div>
   );
 }

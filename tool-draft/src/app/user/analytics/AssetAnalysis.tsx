@@ -129,8 +129,8 @@ const LANE_RULE: Record<string, string> = {
 /* ── the card ─────────────────────────────────────────────────── */
 
 export function AssetCard({
-  r, onOpen, showPreview = false,
-}: { r: AssetAnalysisRow; onOpen: () => void; showPreview?: boolean }) {
+  r, onOpen, showPreview = false, note,
+}: { r: AssetAnalysisRow; onOpen: () => void; showPreview?: boolean; note?: string }) {
   const winnerNow = r.current_result === "Winner" || r.current_result === "Incremental Winner";
   const days = spanDays(r.first_tested, r.last_tested);
   return (
@@ -163,6 +163,7 @@ export function AssetCard({
                 ITER ×{r.iterations}
               </span>
             )}
+            {note && <span className="border border-text-primary px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-[0.05em] text-text-primary">{note}</span>}
           </div>
           <div className="font-mono text-[11.5px] leading-[1.4] text-text-secondary break-words">
             {r.latest_ad_name ?? "—"}
