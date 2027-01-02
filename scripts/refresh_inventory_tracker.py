@@ -98,7 +98,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
+import urllib.request
+from itertools import groupby
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -350,6 +354,50 @@ SELECT %(at)s,
  WHERE n.units IS DISTINCT FROM o.units
 """
 
+#: This run's variants that sold through: had stock, now have none, on a
+#: listing customers can see. Read before `incoming` drops with the commit.
+SOLD_OUT = f"""
+SELECT COALESCE(n.product_title, c.master_sku), c.colour_sku, COALESCE(c.size, c.variant_sku), c.units_from
+  FROM {CHANGES} c
+  JOIN incoming n USING (variant_sku)
+ WHERE c.observed_at = %(at)s
+   AND c.units_from > 0 AND c.units_to <= 0
+   AND c.product_status = 'ACTIVE'
+ ORDER BY 1, 2, n.size_rank NULLS LAST, 3
+"""
+
+
+def stock_messages(rows, limit: int = 3000) -> list[str]:
+    """Slack texts for SOLD_OUT rows: one line per colour, split to stay under `limit`."""
+    lines = [f"• *{title}* ({colour}): " + ", ".join(f"{size} (had {had})" for _, _, size, had in grp)
+             for (title, colour), grp in groupby(rows, key=lambda r: (r[0], r[1]))]
+    if not lines:
+        return []
+    out = [f":red_circle: *{len(rows)} variant(s) went out of stock*"]
+    for line in lines:
+        if len(out[-1]) + len(line) + 1 > limit:
+            out.append(line)
+        else:
+            out[-1] += "\n" + line
+    return out
+
+
+def notify_slack(rows) -> None:
+    """Post to the SLACK_STOCK_WEBHOOK_URL incoming webhook; unset means no alert."""
+    url = os.environ.get("SLACK_STOCK_WEBHOOK_URL", "").strip()
+    if not url or not rows:
+        return
+    # shortcut: a failed post loses this run's alert (the change log keeps
+    # the rows); add a "notified" marker if alerts must never be missed.
+    try:
+        for text in stock_messages(rows):
+            req = urllib.request.Request(url, data=json.dumps({"text": text}).encode(),
+                                         headers={"Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=15).close()
+        print(f"     Slack: {len(rows)} out-of-stock variant(s) posted")
+    except Exception as e:  # the URL is a secret: name the error, never print it
+        print(f"     [warn] Slack alert failed: {type(e).__name__}")
+
 
 COLS = ("variant_sku, colour_sku, master_sku, size, size_rank, units, "
         "in_stock, oversold, product_status, listing_ct, product_title, "
@@ -404,9 +452,12 @@ def main() -> int:
             skip_why = "previous rows came from the daily source"
 
         changed = 0
+        sold_out = []
         if not skip_why:
             cur.execute(DIFF, {"at": observed_at})
             changed = cur.rowcount
+            cur.execute(SOLD_OUT, {"at": observed_at})
+            sold_out = cur.fetchall()
 
         # Replaced whole, not upserted: a SKU that leaves Shopify must
         # leave this table too, or it lingers as phantom stock.
@@ -432,6 +483,7 @@ def main() -> int:
         print(f"     change log skipped: {skip_why}")
     else:
         print(f"     {changed:,} sku(s) moved since the last run")
+    notify_slack(sold_out)
     return 0
 
 
