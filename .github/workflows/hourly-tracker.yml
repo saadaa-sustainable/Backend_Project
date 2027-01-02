@@ -294,6 +294,10 @@ jobs:
           SHOP_DOMAIN: ${{ secrets.SHOP_DOMAIN }}
           ADMIN_ACCESS_TOKEN: ${{ secrets.ADMIN_ACCESS_TOKEN }}
           SHOPIFY_API_VERSION: ${{ secrets.SHOPIFY_API_VERSION }}
+          # Optional: out-of-stock alerts are skipped while either is unset.
+          # The variable lists who is messaged: comma-separated Slack member IDs.
+          SLACK_STOCK_BOT_TOKEN: ${{ secrets.SLACK_STOCK_BOT_TOKEN }}
+          SLACK_STOCK_ALERT_USERS: ${{ vars.SLACK_STOCK_ALERT_USERS }}
         run: |
           # NOT --incremental. Incremental only re-pulls products whose
           # updated_at moved, which leaves most listings carrying the

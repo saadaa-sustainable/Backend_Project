@@ -98,7 +98,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
+import urllib.request
+from itertools import groupby
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -350,6 +354,64 @@ SELECT %(at)s,
  WHERE n.units IS DISTINCT FROM o.units
 """
 
+#: This run's variants that sold through: had stock, now have none, on a
+#: listing customers can see. Read before `incoming` drops with the commit.
+SOLD_OUT = f"""
+SELECT COALESCE(n.product_title, c.master_sku), c.colour_sku, COALESCE(c.size, c.variant_sku), c.units_from
+  FROM {CHANGES} c
+  JOIN incoming n USING (variant_sku)
+ WHERE c.observed_at = %(at)s
+   AND c.units_from > 0 AND c.units_to <= 0
+   AND c.product_status = 'ACTIVE'
+ ORDER BY 1, 2, n.size_rank NULLS LAST, 3
+"""
+
+
+def stock_messages(rows, limit: int = 3000) -> list[str]:
+    """Slack texts for SOLD_OUT rows: one line per colour, split to stay under `limit`."""
+    lines = [f"• *{title}* ({colour}): " + ", ".join(f"{size} (had {had})" for _, _, size, had in grp)
+             for (title, colour), grp in groupby(rows, key=lambda r: (r[0], r[1]))]
+    if not lines:
+        return []
+    out = [f":red_circle: *{len(rows)} variant(s) went out of stock*"]
+    for line in lines:
+        if len(out[-1]) + len(line) + 1 > limit:
+            out.append(line)
+        else:
+            out[-1] += "\n" + line
+    return out
+
+
+def notify_slack(rows) -> None:
+    """DM each member in SLACK_STOCK_ALERT_USERS as the bot; either setting unset means no alert.
+
+    SLACK_STOCK_ALERT_USERS is comma-separated Slack member IDs (U...); a
+    channel ID (C...) works too if the bot is in that channel.
+    """
+    token = os.environ.get("SLACK_STOCK_BOT_TOKEN", "").strip()
+    users = [u.strip() for u in os.environ.get("SLACK_STOCK_ALERT_USERS", "").split(",") if u.strip()]
+    if not token or not users or not rows:
+        return
+    # shortcut: a failed post loses this run's alert (the change log keeps
+    # the rows); add a "notified" marker if alerts must never be missed.
+    sent = 0
+    for user in users:
+        try:
+            for text in stock_messages(rows):
+                req = urllib.request.Request(
+                    "https://slack.com/api/chat.postMessage",
+                    data=json.dumps({"channel": user, "text": text}).encode(),
+                    headers={"Content-Type": "application/json; charset=utf-8",
+                             "Authorization": f"Bearer {token}"})
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    answer = json.load(r)
+                if not answer.get("ok"):
+                    raise RuntimeError(answer.get("error", "unknown"))
+            sent += 1
+        except Exception as e:  # Slack's error code only; the token is never printed
+            print(f"     [warn] Slack alert to {user} failed: {e if isinstance(e, RuntimeError) else type(e).__name__}")
+    print(f"     Slack: {len(rows)} out-of-stock variant(s) sent to {sent} of {len(users)} member(s)")
+
 
 COLS = ("variant_sku, colour_sku, master_sku, size, size_rank, units, "
         "in_stock, oversold, product_status, listing_ct, product_title, "
@@ -404,9 +466,12 @@ def main() -> int:
             skip_why = "previous rows came from the daily source"
 
         changed = 0
+        sold_out = []
         if not skip_why:
             cur.execute(DIFF, {"at": observed_at})
             changed = cur.rowcount
+            cur.execute(SOLD_OUT, {"at": observed_at})
+            sold_out = cur.fetchall()
 
         # Replaced whole, not upserted: a SKU that leaves Shopify must
         # leave this table too, or it lingers as phantom stock.
@@ -432,6 +497,7 @@ def main() -> int:
         print(f"     change log skipped: {skip_why}")
     else:
         print(f"     {changed:,} sku(s) moved since the last run")
+    notify_slack(sold_out)
     return 0
 
 
