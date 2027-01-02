@@ -383,20 +383,34 @@ def stock_messages(rows, limit: int = 3000) -> list[str]:
 
 
 def notify_slack(rows) -> None:
-    """Post to the SLACK_STOCK_WEBHOOK_URL incoming webhook; unset means no alert."""
-    url = os.environ.get("SLACK_STOCK_WEBHOOK_URL", "").strip()
-    if not url or not rows:
+    """DM each member in SLACK_STOCK_ALERT_USERS as the bot; either setting unset means no alert.
+
+    SLACK_STOCK_ALERT_USERS is comma-separated Slack member IDs (U...); a
+    channel ID (C...) works too if the bot is in that channel.
+    """
+    token = os.environ.get("SLACK_STOCK_BOT_TOKEN", "").strip()
+    users = [u.strip() for u in os.environ.get("SLACK_STOCK_ALERT_USERS", "").split(",") if u.strip()]
+    if not token or not users or not rows:
         return
     # shortcut: a failed post loses this run's alert (the change log keeps
     # the rows); add a "notified" marker if alerts must never be missed.
-    try:
-        for text in stock_messages(rows):
-            req = urllib.request.Request(url, data=json.dumps({"text": text}).encode(),
-                                         headers={"Content-Type": "application/json"})
-            urllib.request.urlopen(req, timeout=15).close()
-        print(f"     Slack: {len(rows)} out-of-stock variant(s) posted")
-    except Exception as e:  # the URL is a secret: name the error, never print it
-        print(f"     [warn] Slack alert failed: {type(e).__name__}")
+    sent = 0
+    for user in users:
+        try:
+            for text in stock_messages(rows):
+                req = urllib.request.Request(
+                    "https://slack.com/api/chat.postMessage",
+                    data=json.dumps({"channel": user, "text": text}).encode(),
+                    headers={"Content-Type": "application/json; charset=utf-8",
+                             "Authorization": f"Bearer {token}"})
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    answer = json.load(r)
+                if not answer.get("ok"):
+                    raise RuntimeError(answer.get("error", "unknown"))
+            sent += 1
+        except Exception as e:  # Slack's error code only; the token is never printed
+            print(f"     [warn] Slack alert to {user} failed: {e if isinstance(e, RuntimeError) else type(e).__name__}")
+    print(f"     Slack: {len(rows)} out-of-stock variant(s) sent to {sent} of {len(users)} member(s)")
 
 
 COLS = ("variant_sku, colour_sku, master_sku, size, size_rank, units, "
